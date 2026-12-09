@@ -40,4 +40,1170 @@
         radial-gradient(ellipse 80% 50% at 50% -15%, rgba(34, 211, 238, 0.14), transparent 70%),
         radial-gradient(ellipse 55% 40% at 88% 12%, rgba(245, 158, 11, 0.09), transparent 65%),
         linear-gradient(rgba(148, 163, 184, 0.03) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(148, 163,
+        linear-gradient(90deg, rgba(148, 163, 184, 0.03) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    code, pre { font-family: var(--mono); }
+    code {
+      font-size: 0.86em;
+      background: rgba(148, 163, 184, 0.12);
+      color: #e2e8f0;
+      padding: 0.15em 0.42em;
+      border-radius: 5px;
+    }
+
+    /* Sticky Top Nav */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      background: rgba(7, 9, 13, 0.78);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 1140px;
+      margin: 0 auto;
+      padding: 0.85rem 1.25rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--text);
+      text-decoration: none !important;
+    }
+
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--cyan), var(--amber));
+      box-shadow: 0 0 12px rgba(34, 211, 238, 0.7);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 1.35rem;
+      font-size: 0.9rem;
+    }
+
+    .nav-links a { color: var(--muted); transition: color 0.15s; }
+    .nav-links a:hover { color: var(--text); text-decoration: none; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      padding: 0.68rem 1.2rem;
+      border-radius: 9px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+      text-decoration: none !important;
+    }
+
+    .btn:active { transform: translateY(1px); }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #06b6d4, #22d3ee);
+      color: #041218;
+      box-shadow: 0 0 24px rgba(34, 211, 238, 0.25);
+    }
+    .btn-primary:hover {
+      box-shadow: 0 0 30px rgba(34, 211, 238, 0.42);
+      filter: brightness(1.05);
+    }
+
+    .btn-secondary {
+      background: var(--surface-solid);
+      color: var(--text);
+      border-color: var(--border-strong);
+    }
+    .btn-secondary:hover {
+      background: var(--surface-hover);
+      border-color: rgba(148, 163, 184, 0.45);
+    }
+
+    .btn-sm { padding: 0.45rem 0.9rem; font-size: 0.84rem; }
+
+    /* Layout Container */
+    .container {
+      max-width: 1140px;
+      margin: 0 auto;
+      padding: 0 1.25rem;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 4.5rem 0 3rem;
+    }
+
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 1.25rem;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      padding: 0.28rem 0.68rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(18, 24, 35, 0.85);
+      color: var(--text-soft);
+    }
+
+    .pill.cyan { border-color: rgba(34, 211, 238, 0.35); color: var(--cyan); background: var(--cyan-dim); }
+    .pill.amber { border-color: rgba(245, 158, 11, 0.35); color: var(--amber); background: var(--amber-dim); }
+    .pill.green { border-color: rgba(52, 211, 153, 0.35); color: var(--green); background: var(--green-dim); }
+
+    h1 {
+      margin: 0 0 1rem;
+      font-size: clamp(2.15rem, 4.8vw, 3.45rem);
+      line-height: 1.08;
+      letter-spacing: -0.03em;
+      max-width: 18ch;
+    }
+
+    .gradient-text {
+      background: linear-gradient(110deg, #ffffff 15%, #67e8f9 62%, #fbbf24 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .hero-lead {
+      margin: 0 0 2rem;
+      color: var(--muted);
+      font-size: clamp(1rem, 1.45vw, 1.15rem);
+      max-width: 68ch;
+    }
+
+    .hero-lead strong { color: var(--text-soft); font-weight: 600; }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      margin-bottom: 2.75rem;
+    }
+
+    /* Stat Strip */
+    .stat-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 0.85rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 0.95rem 1.1rem;
+    }
+
+    .stat-label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin-bottom: 0.25rem;
+    }
+
+    .stat-value {
+      font-family: var(--mono);
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    /* Sections */
+    section { padding: 2.75rem 0; }
+
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .eyebrow {
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--cyan);
+      margin-bottom: 0.35rem;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: clamp(1.45rem, 2.5vw, 1.9rem);
+      letter-spacing: -0.02em;
+    }
+
+    .section-sub {
+      margin: 0.35rem 0 0;
+      color: var(--muted);
+      max-width: 62ch;
+      font-size: 0.96rem;
+    }
+
+    /* Companion App Cards */
+    .tools-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 1rem;
+    }
+
+    .tool-card {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.4rem;
+      color: inherit;
+      text-decoration: none !important;
+      transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+    }
+
+    .tool-card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(34, 211, 238, 0.45);
+      background: var(--surface-hover);
+    }
+
+    .tool-card.amber:hover { border-color: rgba(245, 158, 11, 0.45); }
+    .tool-card.green:hover { border-color: rgba(52, 211, 153, 0.45); }
+
+    .tool-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0.9rem;
+    }
+
+    .tool-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      font-family: var(--mono);
+      font-size: 1.05rem;
+      background: var(--cyan-dim);
+      color: var(--cyan);
+      border: 1px solid rgba(34, 211, 238, 0.25);
+    }
+
+    .tool-card.amber .tool-icon {
+      background: var(--amber-dim);
+      color: var(--amber);
+      border-color: rgba(245, 158, 11, 0.25);
+    }
+
+    .tool-card.green .tool-icon {
+      background: var(--green-dim);
+      color: var(--green);
+      border-color: rgba(52, 211, 153, 0.25);
+    }
+
+    .tool-card h3 {
+      margin: 0 0 0.45rem;
+      font-size: 1.12rem;
+      letter-spacing: -0.01em;
+    }
+
+    .tool-card p {
+      margin: 0 0 1.2rem;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .tool-cta {
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: var(--cyan);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+
+    .tool-card.amber .tool-cta { color: var(--amber); }
+    .tool-card.green .tool-cta { color: var(--green); }
+
+    /* Dual Engine Showcase */
+    .engine-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+      gap: 1.25rem;
+    }
+
+    .engine-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.6rem;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .engine-card::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 3px;
+      background: linear-gradient(90deg, var(--cyan), transparent);
+    }
+
+    .engine-card.lxr::before {
+      background: linear-gradient(90deg, var(--amber), transparent);
+    }
+
+    .engine-tag {
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--cyan);
+      margin-bottom: 0.3rem;
+    }
+
+    .engine-card.lxr .engine-tag { color: var(--amber); }
+
+    .engine-card h3 {
+      margin: 0 0 0.4rem;
+      font-size: 1.32rem;
+      letter-spacing: -0.02em;
+    }
+
+    .engine-summary {
+      margin: 0 0 1.15rem;
+      color: var(--muted);
+      font-size: 0.93rem;
+    }
+
+    .algo-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      margin-bottom: 1.15rem;
+    }
+
+    .algo-chip {
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      padding: 0.22rem 0.55rem;
+      border-radius: 6px;
+      background: rgba(148, 163, 184, 0.08);
+      border: 1px solid var(--border);
+      color: var(--text-soft);
+    }
+
+    .feature-list {
+      margin: 0;
+      padding-left: 1.1rem;
+      font-size: 0.92rem;
+      color: var(--text-soft);
+    }
+
+    .feature-list li { margin-bottom: 0.5rem; }
+    .feature-list li:last-child { margin-bottom: 0; }
+    .feature-list strong { color: var(--text); }
+
+    /* Quick Start */
+    .steps-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1.25rem;
+    }
+
+    .step-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.25rem;
+    }
+
+    .step-num {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--cyan);
+      background: var(--cyan-dim);
+      border: 1px solid rgba(34, 211, 238, 0.25);
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      display: grid;
+      place-items: center;
+      margin-bottom: 0.85rem;
+    }
+
+    .step-card h3 {
+      margin: 0 0 0.45rem;
+      font-size: 1rem;
+    }
+
+    .step-card p {
+      margin: 0;
+      font-size: 0.89rem;
+      color: var(--muted);
+    }
+
+    /* Legal Banner */
+    .legal-banner {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.85rem 1.25rem;
+      align-items: flex-start;
+      background: rgba(52, 211, 153, 0.06);
+      border: 1px solid rgba(52, 211, 153, 0.26);
+      border-radius: var(--radius);
+      padding: 1.15rem 1.35rem;
+      font-size: 0.9rem;
+      color: var(--text-soft);
+    }
+
+    .legal-banner strong { color: var(--green); }
+
+    /* Controls & Tables */
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+
+    .table-wrap { overflow-x: auto; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+    }
+
+    th, td {
+      padding: 0.85rem 1rem;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      background: rgba(148, 163, 184, 0.06);
+      color: var(--muted);
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      font-weight: 600;
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    .page-badge {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      padding: 0.14rem 0.45rem;
+      border-radius: 5px;
+      background: rgba(148, 163, 184, 0.12);
+      color: var(--text);
+      margin-right: 0.25rem;
+    }
+
+    /* Highlights Grid */
+    .highlights-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 0.9rem;
+      margin-bottom: 1.25rem;
+    }
+
+    .mini-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 1.1rem 1.2rem;
+    }
+
+    .mini-card h4 {
+      margin: 0 0 0.35rem;
+      font-size: 0.96rem;
+    }
+
+    .mini-card p {
+      margin: 0;
+      font-size: 0.87rem;
+      color: var(--muted);
+    }
+
+    /* Accordion */
+    details {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0.95rem 1.25rem;
+    }
+
+    summary {
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.94rem;
+      color: var(--text);
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    summary::-webkit-details-marker { display: none; }
+    summary::after {
+      content: "+";
+      font-family: var(--mono);
+      color: var(--cyan);
+      font-size: 1.15rem;
+    }
+    details[open] summary::after { content: "−"; }
+
+    .changelog-list {
+      margin: 1rem 0 0;
+      padding-left: 1.15rem;
+      font-size: 0.89rem;
+      color: var(--text-soft);
+    }
+
+    .changelog-list li { margin-bottom: 0.48rem; }
+
+    /* Memory Meter */
+    .meter-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.25rem 1.4rem;
+      margin-bottom: 1rem;
+    }
+
+    .meter-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.5rem;
+      margin-bottom: 0.65rem;
+      font-size: 0.88rem;
+    }
+
+    .meter-bar {
+      height: 10px;
+      background: rgba(148, 163, 184, 0.14);
+      border-radius: 999px;
+      overflow: hidden;
+      display: flex;
+    }
+
+    .meter-seg-stock { width: 66.5%; background: #475569; }
+    .meter-seg-warps { width: 18.5%; background: var(--cyan); }
+    .meter-seg-lxr { width: 12.8%; background: var(--amber); }
+
+    .meter-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem;
+      margin-top: 0.65rem;
+      font-size: 0.8rem;
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 0.35rem;
+    }
+
+    /* Code & Copy */
+    .code-wrap {
+      position: relative;
+    }
+
+    pre {
+      margin: 0;
+      background: #05070b;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.15rem 1.25rem;
+      overflow-x: auto;
+      font-size: 0.83rem;
+      line-height: 1.55;
+      color: #cfe0f5;
+    }
+
+    .copy-btn {
+      position: absolute;
+      top: 0.65rem;
+      right: 0.65rem;
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid var(--border-strong);
+      color: var(--text-soft);
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      padding: 0.28rem 0.6rem;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .copy-btn:hover { color: var(--text); border-color: var(--cyan); }
+
+    .hash-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      flex-wrap: wrap;
+    }
+
+    .hash-copy {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      padding: 0.14rem 0.45rem;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .hash-copy:hover { color: var(--cyan); border-color: var(--cyan); }
+
+    /* Footer */
+    footer {
+      margin-top: 2rem;
+      padding: 2.5rem 0 3.5rem;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+
+    .footer-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 1.5rem;
+      margin-bottom: 1.75rem;
+    }
+
+    footer h4 {
+      margin: 0 0 0.6rem;
+      color: var(--text);
+      font-size: 0.92rem;
+    }
+
+    footer ul {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    footer li { margin-bottom: 0.42rem; }
+
+    .footer-bottom {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding-top: 1.25rem;
+      border-top: 1px solid var(--border);
+      font-size: 0.82rem;
+    }
+
+    @media (max-width: 720px) {
+      .nav-links { display: none; }
+      .hero { padding: 3rem 0 2rem; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>Dual-Drums</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#tools">Web Tools</a>
+        <a href="#engines">Engines</a>
+        <a href="#quickstart">Quick Start</a>
+        <a href="#controls">Controls</a>
+        <a href="#specs">Specs &amp; Source</a>
+      </nav>
+      <a class="btn btn-primary btn-sm" href="ct_uploader.html">Launch Patcher</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- HERO -->
+    <section class="hero">
+      <div class="pill-row">
+        <span class="pill cyan">v5.2.7 · BUILDING</span>
+        <span class="pill">Novation Circuit Tracks 1.2.1 (build 4486)</span>
+        <span class="pill green">Zero Stock Firmware Bytes</span>
+      </div>
+      <h1><span class="gradient-text">Dual Native DSP Engines</span> for Circuit Tracks.</h1>
+      <p class="hero-lead">
+        Run <strong>Mutable Instruments Warps (Parasites)</strong> and <strong>Erica Synths LXR-02</strong> side-by-side inside Core 0 DSP56300 P-RAM—while preserving stock <strong>PCM Drums 1–4</strong>, <strong>MIDI Tracks 1–2</strong>, sequences, Master FX, and native pack compatibility.
+      </p>
+
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="ct_uploader.html">Patch &amp; Flash Firmware →</a>
+        <a class="btn btn-secondary" href="ct_live.html">Open Live Knob Monitor</a>
+        <a class="btn btn-secondary" href="manual.html">Interactive User Manual</a>
+      </div>
+
+      <div class="stat-strip">
+        <div class="stat">
+          <div class="stat-label">Synth 1 Engine</div>
+          <div class="stat-value">Warps Parasites (4-Voice)</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Synth 2 Engine</div>
+          <div class="stat-value">LXR-02 (16-Pad / 6-Voice)</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">DSP56300 P-RAM</div>
+          <div class="stat-value">16,022 / 16,384 w</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Legal Audit</div>
+          <div class="stat-value">leaks8 = 0 · Byte-Exact</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- COMPANION TOOLS -->
+    <section id="tools">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Companion Suite</div>
+          <h2>Browser Tools &amp; Documentation</h2>
+          <p class="section-sub">Everything runs locally in Chrome or Edge over standard USB-C Web-MIDI—no extra hardware or desktop drivers required.</p>
+        </div>
+      </div>
+
+      <div class="tools-grid">
+        <a class="tool-card" href="ct_uploader.html">
+          <div>
+            <div class="tool-top">
+              <div class="tool-icon">⚡</div>
+              <span class="pill cyan">Web-MIDI · Offline Ready</span>
+            </div>
+            <h3>Firmware Patcher &amp; Flasher</h3>
+            <p>Patch your own official <code>1.2.1 (4486)</code> file locally in the browser, export a personal backup, and flash straight into bootloader mode.</p>
+          </div>
+          <span class="tool-cta">Open Firmware Patcher →</span>
+        </a>
+
+        <a class="tool-card amber" href="ct_live.html">
+          <div>
+            <div class="tool-top">
+              <div class="tool-icon">◉</div>
+              <span class="pill amber">USB-MIDI + SysEx</span>
+            </div>
+            <h3>Live USB-MIDI Knob Monitor</h3>
+            <p>Real-time companion display showing active presets, knob pages, selected LXR-02 pad, Warps audio routing, and staggered encoder telemetry.</p>
+          </div>
+          <span class="tool-cta">Launch Live Monitor →</span>
+        </a>
+
+        <a class="tool-card green" href="manual.html">
+          <div>
+            <div class="tool-top">
+              <div class="tool-icon">▤</div>
+              <span class="pill green">Full Reference</span>
+            </div>
+            <h3>Interactive User Manual &amp; MIDI Map</h3>
+            <p>Complete per-page knob tables, shifted functions, pad LED legends, Audio Input Matrix wiring, and full MIDI CC / NRPN specifications.</p>
+          </div>
+          <span class="tool-cta">Read Interactive Manual →</span>
+        </a>
+      </div>
+    </section>
+
+    <!-- DUAL ENGINES -->
+    <section id="engines">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Core 0 Architecture</div>
+          <h2>Two Native Freescale DSP56300 Engines</h2>
+          <p class="section-sub">Calibrated to Q20 (<code>±0x0FFFFF</code>, −6.02 dB) headroom to sit cleanly alongside stock tracks with unity <code>LXR-02 → Warps</code> live chaining.</p>
+        </div>
+      </div>
+
+      <div class="engine-grid">
+        <article class="engine-card">
+          <div class="engine-tag">Synth 1 · 4-Voice Synth &amp; Live Audio FX</div>
+          <h3>Mutable Instruments Warps (Parasites)</h3>
+          <p class="engine-summary">Poly, mono, legato, or unison synthesizer and real-time audio processor with 64 factory presets and 32 native-pack user slots.</p>
+          <div class="algo-chips">
+            <span class="algo-chip">Cross-Fold</span>
+            <span class="algo-chip">Ring Mod</span>
+            <span class="algo-chip">TZ-FM</span>
+            <span class="algo-chip">Vocoder (±16 semi)</span>
+            <span class="algo-chip">Chebyshev</span>
+            <span class="algo-chip">Freq Shifter</span>
+            <span class="algo-chip">Binaural Doppler</span>
+            <span class="algo-chip">Bit / Cmp</span>
+          </div>
+          <ul class="feature-list">
+            <li><strong>Post-Shaper ZDF Filter:</strong> Cytomic SVF (<code>LP12 / BP12 / HP12</code>) and bass-compensated self-oscillating <code>Ladder 24 dB</code>, keytracking, ADSR + split mod envelope, glide, pan, pitch bend, and 1 ms HAL-clocked LFO.</li>
+            <li><strong>10-Source Audio Input Matrix (Page <code>-1</code>):</strong> Route Internal, <code>LXR-02</code>, Codec Audio In 1/2/1+2, pre-fader Drum 1–4, or All Drums as Carrier or Modulator, with Mixer-Mute Wet-Only Pre-Fader routing and Open vs. Keyed Gate.</li>
+          </ul>
+        </article>
+
+        <article class="engine-card lxr">
+          <div class="engine-tag">Synth 2 · 16-Pad Pooled Drum Machine</div>
+          <h3>Erica Synths LXR-02</h3>
+          <p class="engine-summary">16 independent drum pads dynamically pooled across 6 universal DSP56300 voices, with 85 factory kits and 11 native-pack user slots.</p>
+          <div class="algo-chips">
+            <span class="algo-chip">6 Pooled Voices</span>
+            <span class="algo-chip">0.66 ms Anti-Click</span>
+            <span class="algo-chip">Inline C¹ Soft-Sat</span>
+            <span class="algo-chip">8:1 Master Limiter</span>
+            <span class="algo-chip">Kit Morph</span>
+            <span class="algo-chip">6-Microstep Ratchets</span>
+          </div>
+          <ul class="feature-list">
+            <li><strong>Per-Pad or Control-All:</strong> Tap any bottom-grid pad (17–32 / MIDI 36–51) to sculpt individually, or hold <strong>Shift</strong> while turning an encoder to morph the entire kit.</li>
+            <li><strong>1:1 Sequencer Bypass:</strong> Bypasses Novation scale quantization and project root transposition on Synth 2 so every drum pad stays locked 1:1 across all scales, with full MIDI CC and per-pad NRPN control.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <!-- QUICK START -->
+    <section id="quickstart">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Get Running in 2 Minutes</div>
+          <h2>Quick Start: Patch &amp; Flash in Browser</h2>
+        </div>
+      </div>
+
+      <div class="steps-grid">
+        <div class="step-card">
+          <div class="step-num">01</div>
+          <h3>Download Stock Firmware</h3>
+          <p>Grab official <code>1.2.1 (build 4486)</code> (<code>432,961 B</code>) from <a href="https://components.novationmusic.com/" target="_blank" rel="noopener">Novation Components</a>.</p>
+        </div>
+        <div class="step-card">
+          <div class="step-num">02</div>
+          <h3>Patch Locally</h3>
+          <p>Open the <a href="ct_uploader.html">Firmware Patcher &amp; Flasher</a> in Chrome or Edge, load your stock file, and select <strong>v5.2.7</strong> (or <strong>STOCK</strong> to revert).</p>
+        </div>
+        <div class="step-card">
+          <div class="step-num">03</div>
+          <h3>Bootloader &amp; Flash</h3>
+          <p>Power on Circuit Tracks holding <strong>Scales + Preset + Note</strong>, connect USB-C, and click <strong>Flash</strong>.</p>
+        </div>
+        <div class="step-card">
+          <div class="step-num">04</div>
+          <h3>Monitor Live (Optional)</h3>
+          <p>Connect the <a href="ct_live.html">Live USB-MIDI Knob Monitor</a> (SysEx enabled) to view active pages, pads, routing, and all 8 encoders.</p>
+        </div>
+      </div>
+
+      <div class="legal-banner" role="note">
+        <div>
+          <strong>Legal Notice — Zero Novation Firmware Distributed:</strong>
+          This repository contains no Novation binaries or copyrighted bytes (excluded via <a href=".gitignore"><code>.gitignore</code></a>). The <a href="ct_uploader.html">Firmware Patcher &amp; Flasher</a> ships only <code>[COPY, ADD, FILL]</code> delta instructions (<code>leaks8 = 0</code>, <code>unchanged_stock = 0</code>, <code>unchanged_dsp = 0</code>) and patches your own unmodified copy locally in-browser.
+        </div>
+      </div>
+    </section>
+
+    <!-- CONTROLS -->
+    <section id="controls">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Hardware Workflow</div>
+          <h2>Controls &amp; Silkscreen-Aligned Pages</h2>
+          <p class="section-sub">Default pages align column-by-column with the Circuit Tracks faceplate while preserving standard MIDI CCs. See the <a href="manual.html">Interactive User Manual</a> for full tables.</p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Track</th>
+                <th>Page Switch</th>
+                <th>Knob Pages</th>
+                <th>Native Pack User Save</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Synth 1 · Warps</strong></td>
+                <td><code>Octave ▼ / ▲</code> in Note/Track View (<code>Shift + ▼/▲</code> in Preset View; both reset to <code>0</code>)</td>
+                <td>
+                  <span class="page-badge">0</span> Core &amp; Filter &nbsp;
+                  <span class="page-badge">+1</span> Env/Mod/Unison &nbsp;
+                  <span class="page-badge">+2</span> LFO/Pan/Delay/Rev &nbsp;
+                  <span class="page-badge">-1</span> Ext Audio Matrix
+                </td>
+                <td>User pack active → Preset View → <strong>Shift + Save</strong> → Tap Pad (<code>64..95</code>)</td>
+              </tr>
+              <tr>
+                <td><strong>Synth 2 · LXR-02</strong></td>
+                <td><code>Octave ▼ / ▲</code> in Track/Note View (<code>Shift + ▼/▲</code> in Preset View)</td>
+                <td>
+                  <span class="page-badge">0</span> Voice/Filter &nbsp;
+                  <span class="page-badge">+1</span> Osc/FM/Click &nbsp;
+                  <span class="page-badge">+2</span> AEGs &amp; Mod &nbsp;
+                  <span class="page-badge">-1</span> LFO/X-Mod/Drive &nbsp;
+                  <span class="page-badge">-2</span> Mix/Morph
+                </td>
+                <td>User pack active → Preset View → <strong>Shift + Save</strong> → Tap Pad (<code>85..95</code>)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- HARDWARE INTEGRATION -->
+    <section id="integration">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Deep Integration</div>
+          <h2>Saving, Telemetry &amp; System Fixes</h2>
+        </div>
+      </div>
+
+      <div class="highlights-grid">
+        <div class="mini-card">
+          <h4>Native Pack Preset Storage</h4>
+          <p>Stores Warps and LXR user records inside the unused 172-byte padding of stock synth patches. Components hooks keep them intact on pack rewrites.</p>
+        </div>
+        <div class="mini-card">
+          <h4>Stock Project Persistence (WL51)</h4>
+          <p>Appends Synth 1 + Synth 2 edits to the stock project session tail so sequences and custom synth states save and load together seamlessly.</p>
+        </div>
+        <div class="mini-card">
+          <h4>4-Mode MIDI Thru &amp; M7 I-Cache</h4>
+          <p>Selectable Thru modes (<code>Thru / Out 2 / Merge / Filter</code>), Ch 16 CC 27 crash fix, zero live SPI PCM DMA cracks, and Cortex-M7 I-Cache at reset.</p>
+        </div>
+        <div class="mini-card">
+          <h4>LED &amp; Mixer Mute Integration</h4>
+          <p>Tracks stock Mixer mute into Warps DSP &amp; Live FX Open gate, preserves stock encoder pulse animations, and maps live octave brightness on Note View pads.</p>
+        </div>
+      </div>
+
+      <details>
+        <summary>View Engineering Changelog (v5.1.5 – v5.2.7)</summary>
+        <ul class="changelog-list">
+          <li><strong>v5.2.7 — LED color diagnostic:</strong> Synth 1 and Synth 2 Page +1 encoder rings temporarily use Cyan to isolate the red-only color failure; Synth 1 Note View octave overlay reads the global UI manager.</li>
+          <li><strong>v5.2.6 — Encoder &amp; octave LED brightness markers:</strong> Custom ring and Synth 1 octave-pad brightness share tagged encoding; stock animation codes pass through unchanged.</li>
+          <li><strong>v5.2.5 — Encoder ring LED pulse preservation:</strong> Preserves Mixer and stock-view LED pulse behavior alongside custom ring brightness.</li>
+          <li><strong>v5.2.4 — Synth 1 octave position LEDs:</strong> Note View octave pads share one green and scale brightness across the four-step octave value.</li>
+          <li><strong>v5.2.3 — Native pack storage &amp; WL51 project persistence:</strong> Stores user synth records in 172-byte stock patch padding (older sidecars remain loadable) and saves custom state with stock projects.</li>
+          <li><strong>v5.2.2 — Synth 2 step LED idle state:</strong> Empty steps match stock track LED color while overlaying active hits, ratchets, and playhead.</li>
+          <li><strong>v5.2.0 / v5.1.9 — Project slot &amp; Save handler fixes:</strong> Preserves original <code>r3</code> arguments across custom view checks before handing off to stock handlers.</li>
+          <li><strong>v5.1.8 / v5.1.7 / v5.1.6 — Mute &amp; Save flow fixes:</strong> Plain Save always hits stock Project Save; Shift+Save arms user preset save; Mixer mute silences Warps DSP and Live FX Open gate.</li>
+          <li><strong>v5.1.5 — Q20 headroom calibration:</strong> Calibrates Core 0 outputs to Q20 (<code>±0x0FFFFF</code>, −6.02 dB) for unity track levels and clean <code>LXR-02 → Warps</code> chaining.</li>
+        </ul>
+      </details>
+    </section>
+
+    <!-- SPECS & BUILD -->
+    <section id="specs">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Verification &amp; Source</div>
+          <h2>Build Metadata (<code>v5.2.7</code>) &amp; Source Audit</h2>
+        </div>
+      </div>
+
+      <div class="meter-card">
+        <div class="meter-head">
+          <strong>Core 0 DSP56300 P-RAM Utilization</strong>
+          <code>16,022 / 16,384 words (97.8% · 16,024 relocated)</code>
+        </div>
+        <div class="meter-bar" role="img" aria-label="DSP56300 P-RAM usage bar">
+          <div class="meter-seg-stock" title="Stock DSP56300 Core"></div>
+          <div class="meter-seg-warps" title="Warps: 3,038 words"></div>
+          <div class="meter-seg-lxr" title="LXR-02: 2,077 words"></div>
+        </div>
+        <div class="meter-legend">
+          <span><span class="dot" style="background:#475569"></span>Stock Core (~10,907 w)</span>
+          <span><span class="dot" style="background:var(--cyan)"></span>Warps (3,038 w)</span>
+          <span><span class="dot" style="background:var(--amber)"></span>LXR-02 (2,077 w)</span>
+          <span><span class="dot" style="background:rgba(148,163,184,0.3)"></span>Free (362 w)</span>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-bottom: 1.25rem;">
+        <div class="table-wrap">
+          <table>
+            <tbody>
+              <tr>
+                <th>Base Stock SHA-256</th>
+                <td>
+                  <span class="hash-inline">
+                    <code>bd2d294bafa88fdec7ae1f5fcaaa13158323969c5a40f83405a72e4ad329a0bd</code>
+                    <button class="hash-copy" data-copy="bd2d294bafa88fdec7ae1f5fcaaa13158323969c5a40f83405a72e4ad329a0bd">Copy</button>
+                  </span>
+                </td>
+              </tr>
+              <tr>
+                <th>Patched Binary (Local)</th>
+                <td>
+                  <code>438,596 B</code> (<code>0x6b144</code>, end <code>0x0807B144</code>) · CRC32 <code>0x32b580a3</code><br />
+                  <span class="hash-inline" style="margin-top:0.3rem;">
+                    <code>51891df4e0acbce49c9a0426c6584e7c164368181b59a39432ae458f7c62e8c4</code>
+                    <button class="hash-copy" data-copy="51891df4e0acbce49c9a0426c6584e7c164368181b59a39432ae458f7c62e8c4">Copy</button>
+                  </span>
+                </td>
+              </tr>
+              <tr>
+                <th>Patched SysEx (Local)</th>
+                <td>
+                  <code>603,153 B</code><br />
+                  <span class="hash-inline" style="margin-top:0.3rem;">
+                    <code>8b12aa0235d87e9a685813a92ef76be05f56cedcb30407dada9302ed8023e953</code>
+                    <button class="hash-copy" data-copy="8b12aa0235d87e9a685813a92ef76be05f56cedcb30407dada9302ed8023e953">Copy</button>
+                  </span>
+                </td>
+              </tr>
+              <tr>
+                <th>STM32 Flash Layout</th>
+                <td>ARM Hooks <code>3,954 B</code> (<code>0x0805D000</code>) · C Engine <code>69,168 B</code> (<code>0x0805E000</code>) · M7 Reset/ICache <code>82 B</code> · Ext Hooks <code>1,784 B</code> (<code>0x0807AA4C..0x0807B144</code>)</td>
+              </tr>
+              <tr>
+                <th>Patcher Delta Audit</th>
+                <td><code>copy=348,395 B</code> · <code>fill=712 B</code> · <code>add=89,489 B</code> · <code>leaks8=0</code> · <code>unchanged_stock=0</code> · <code>unchanged_dsp=0</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <details>
+        <summary>Build &amp; Audit Commands (arm-none-eabi-gcc + Python 3.9+)</summary>
+        <p style="color:var(--muted);font-size:0.88rem;margin:0.85rem 0;">
+          Place your unmodified stock <code>1.2.1 (4486)</code> file at <code>stock/circuittracks-firmware-4486.syx</code>. Normal builds use cached DSP assembly in <a href="tools/dsp_asm_cache.json"><code>tools/dsp_asm_cache.json</code></a> and do not require <code>dsptool</code>.
+        </p>
+        <div class="code-wrap">
+          <button class="copy-btn" data-copy-target="build-cmd">Copy</button>
+          <pre id="build-cmd"><code># 1. Compile the STM32 Cortex-M4/M7 C dual engine
+make -C port clean all
+
+# 2. Assemble DSP56300 + ARM hooks, patch stock 4486, and regenerate the patcher
+python3 tools/build_dual_drum.py --stock stock/circuittracks-firmware-4486.syx
+
+# 3. Audit patcher (verifies zero leaked stock slices and byte-exact output)
+python3 tools/make_patch_uploader.py --audit ct_uploader.html \
+  --expect-bin build/dual_drum/circuittracks-4486-dual-drum.bin \
+  --expect-syx build/dual_drum/circuittracks-4486-dual-drum.syx
+
+# 4. Optional emulation suite (requires capstone, unicorn, ext/bin/dsptool)
+python3 tools/emu_warps_dsp.py && python3 tools/emu_lxr_dsp.py
+python3 tools/emu_dual_drum.py && python3 tools/emu_dual_exec.py</code></pre>
+        </div>
+      </details>
+    </section>
+
+    <!-- FOOTER -->
+    <footer>
+      <div class="footer-grid">
+        <div>
+          <h4>Project Pages</h4>
+          <ul>
+            <li><a href="ct_uploader.html">Firmware Patcher &amp; Flasher</a></li>
+            <li><a href="ct_live.html">Live USB-MIDI Knob Monitor</a></li>
+            <li><a href="manual.html">Interactive User Manual &amp; MIDI Map</a></li>
+            <li><a href="https://github.com/patttf/Dual-Drums" target="_blank" rel="noopener">GitHub Repository</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Upstream Documentation</h4>
+          <ul>
+            <li><a href="https://components.novationmusic.com/" target="_blank" rel="noopener">Novation Components (Stock 4486 Firmware)</a></li>
+            <li><a href="https://mutable-instruments.net/modules/warps/manual/" target="_blank" rel="noopener">Mutable Instruments Warps Manual</a></li>
+            <li><a href="https://mqtthiqs.github.io/parasites/warps.html" target="_blank" rel="noopener">Warps Parasites Documentation</a></li>
+            <li><a href="https://www.ericasynths.lv/shop/standalone-instruments-1/lxr-02-drum-synthesizer/" target="_blank" rel="noopener">Erica Synths LXR-02 Product &amp; Manual</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Credits &amp; License</h4>
+          <ul>
+            <li>Project Code &amp; Tools: <a href="LICENSE">MIT License</a></li>
+            <li>Warps &amp; Parasites: Émilie Gillet &amp; Matthias Puech (MIT)</li>
+            <li>LXR-02 Topology: Erica Synths / Sonic Potions (factory kits by permission)</li>
+            <li>DSP56300 &amp; Framing Tooling: Derived from Circuit Hacks (MIT)</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>Independent community modification — not affiliated with or endorsed by Focusrite / Novation.</span>
+        <a href="https://github.com/patttf/Dual-Drums">Improve this page on GitHub</a>
+      </div>
+    </footer>
+  </main>
+
+  <script>
+    document.querySelectorAll('[data-copy]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        navigator.clipboard.writeText(btn.dataset.copy).then(() => {
+          const orig = btn.textContent;
+          btn.textContent = 'Copied';
+          setTimeout(() => { btn.textContent = orig; }, 1400);
+        });
+      });
+    });
+
+    document.querySelectorAll('[data-copy-target]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const el = document.getElementById(btn.dataset.copyTarget);
+        if (!el) return;
+        navigator.clipboard.writeText(el.innerText).then(() => {
+          const orig = btn.textContent;
+          btn.textContent = 'Copied';
+          setTimeout(() => { btn.textContent = orig; }, 1400);
+        });
+      });
+    });
+  </script>
+</body>
+</html>
