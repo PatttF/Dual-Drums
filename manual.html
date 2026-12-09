@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Circuit Tracks Native DSP56300 Mod v5.2.7 — Complete Manual, Knob &amp; MIDI CC Guide</title>
+<style>
+  :root {
+    --bg:#0e1116; --card:#161b22; --card2:#1c222b; --edge:#2b3340; --txt:#e6edf3; --dim:#8b949e;
+    --green:#3ddc84; --green-dim:#1b4d30; --orange:#f39126; --purple:#a866f7; --cyan:#37d6e0;
+    --red:#f85149; --blue:#58a6ff; --yellow:#f2d024;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:14.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  .wrap { max-width:1180px; margin:0 auto; padding:28px 20px 80px; }
+  h1 { font-size:28px; margin:0 0 6px; color:#fff; }
+  h2 { font-size:21px; margin:40px 0 14px; border-bottom:1px solid var(--edge); padding-bottom:8px; color:#fff; }
+  h3 { font-size:16.5px; margin:24px 0 10px; color:var(--yellow); }
+  p,li { color:var(--txt); }
+  .sub { color:var(--dim); margin:0 0 22px; font-size:15px; }
+  .dim { color:var(--dim); font-size:12.5px; }
+  nav.toc { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0 24px; }
+  nav.toc a { background:var(--card2); border:1px solid var(--edge); color:var(--txt); text-decoration:none; padding:6px 12px; border-radius:8px; font-size:13px; font-weight:600; }
+  nav.toc a:hover { border-color:var(--cyan); color:var(--cyan); }
+  .card { background:var(--card); border:1px solid var(--edge); border-radius:12px; padding:18px; margin:14px 0; }
+  .card-hd { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:12px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .grid3 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; }
+  @media(max-width:860px) { .grid2,.grid3 { grid-template-columns:1fr; } }
+  table { border-collapse:collapse; width:100%; margin:8px 0; font-size:13.5px; }
+  th,td { border:1px solid var(--edge); padding:7px 10px; text-align:left; vertical-align:top; }
+  th { background:var(--card2); color:var(--dim); font-weight:600; }
+  code { background:#212733; padding:2px 6px; border-radius:4px; font-size:12.5px; color:var(--cyan); }
+  .boot-hi td { background:#14282f; }
+  .pill { display:inline-block; padding:3px 10px; border-radius:99px; font-size:11.5px; font-weight:700; letter-spacing:.03em; }
+  .pill-purple { background:#2c1942; color:var(--purple); border:1px solid #59328a; }
+  .pill-blue { background:#142947; color:var(--blue); border:1px solid #2b548f; }
+  .pill-cyan { background:#11333d; color:var(--cyan); border:1px solid #1d6175; }
+  .pill-red { background:#3d181a; color:var(--red); border:1px solid #752b2e; }
+  .pill-orange { background:#3d2411; color:var(--orange); border:1px solid #73421b; }
+  .pill-green { background:#163824; color:var(--green); border:1px solid #28613d; }
+.pill-yellow { background:#3d3811; color:var(--yellow); border:1px solid #7a641b; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:5px; font-size:11.5px; background:#232a36; border:1px solid var(--edge); font-weight:600; }
+  .callout { background:#141a24; border-left:4px solid var(--cyan); padding:12px 16px; border-radius:0 8px 8px 0; margin:12px 0; }
+  .pad-grid { display:grid; grid-template-columns:repeat(8,1fr); gap:6px; margin:12px 0; }
+  .pad { border-radius:6px; padding:8px 6px; text-align:center; font-size:11.5px; font-weight:700; border:1px solid var(--edge); }
+  .pad-on { background:#195932; border-color:var(--green); color:#fff; }
+  .pad-play { background:#4a5568; border-color:#fff; color:#fff; }
+  .pad-off { background:#12161d; color:var(--dim); }
+  .pad-sel { background:#e6edf3; color:#0e1116; border-color:#fff; }
+  .pad-drm { background:#122e1d; border-color:#265b3b; color:#9ce8bc; }
+  .pad-cyan { background:#104652; border-color:var(--cyan); color:#fff; }
+  .pad-orange { background:#593010; border-color:var(--orange); color:#fff; }
+  .pad-yellow { background:#4a4010; border-color:var(--yellow); color:#ffe97a; }
+  .pad-dimw { background:#222834; border-color:#4e5869; color:#cbd5e1; }
+  .pad-mag  { background:#4d194d; border-color:#d946ef; color:#fff; }
+  .pad-teal { background:#10473a; border-color:#2dd4bf; color:#fff; }
+  .pad-blue { background:#13386b; border-color:#3b82f6; color:#fff; }
+  .pad-vio  { background:#341c5e; border-color:#a855f7; color:#fff; }
+  .pad-sky  { background:#124463; border-color:#38bdf8; color:#fff; }
+  .pad-cor  { background:#5c2018; border-color:#fb7185; color:#fff; }
+  .pad-red  { background:#591418; border-color:#ef4444; color:#fff; }
+  .scroll-tbl { max-height:420px; overflow:auto; border:1px solid var(--edge); border-radius:8px; }
+  .btn { display:inline-block; background:#2b6cb0; color:#fff; text-decoration:none; padding:9px 16px; border-radius:8px; font-weight:600; }
+  .mach-wrap { overflow-x:auto; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Novation Circuit Tracks — Custom Dual Engine v5.2.7</h1>
+<p class="sub">Complete User Guide, Knob &amp; MIDI Reference · <strong>Synth 1: Warps (Parasites Firmware)</strong> · <strong>Synth 2: 16-Pad LXR-02 (1:1 Grid &amp; Ratcheting)</strong> · <strong>Pack Preset &amp; Project Save</strong> · <strong>Live Mobile Web Monitor</strong></p>
+
+<nav class="toc">
+  <a href="#flash">1. Flash &amp; Overview</a>
+  <a href="#saving">1b. Preset &amp; Project Saving + Live Monitor</a>
+  <a href="#leds">2. LED &amp; Page Controls</a>
+  <a href="#s1-knobs">3. Synth 1: Warps Knobs &amp; Audio Matrix</a>
+  <a href="#s1-algos">4. Warps 8 Algorithms &amp; ZDF Filters</a>
+  <a href="#s2-seq">5. Synth 2: 16-Pad Sequencer &amp; Ratcheting</a>
+  <a href="#s2-knobs">6. Synth 2: LXR-02 Knobs</a>
+  <a href="#midi-thru">7. 4-Mode MIDI Thru &amp; Fixes</a>
+  <a href="#midi-cc">8. Full MIDI CC &amp; NRPN Map</a>
+  <a href="#presets">9. Preset &amp; Kit Directories (64 / 85)</a>
+</nav>
+
+<section id="flash" class="card">
+  <h3 style="margin-top:0">1. Client-Side Patching, Quick Flash &amp; Firmware Identity</h3>
+  <p>Built for official Novation firmware <code>1.2.1 (build 4486)</code>. For legal compliance, <b>no Novation code or modified firmware binaries are distributed</b>: download your own unmodified <a href="https://components.novationmusic.com/api/v2/firmwares/168/file" target="_blank" rel="noopener noreferrer"><code>circuittracks-firmware-4486.syx</code></a> from Novation Components, open <code>ct_uploader.html</code> in Chrome or Edge to patch &amp; flash it locally in your browser (or restore stock 4486), and monitor/control knobs live using <code>ct_live.html</code>:</p>
+  <p style="display:flex;gap:10px;flex-wrap:wrap">
+    <a class="btn" href="ct_uploader.html">Open Client-Side Patcher &amp; Flasher (ct_uploader.html)</a>
+    <a class="btn" style="background:#0f766e" href="ct_live.html">Open Live Knob Monitor (ct_live.html)</a>
+    <a class="btn" style="background:#1d4ed8" href="https://components.novationmusic.com/api/v2/firmwares/168/file" target="_blank" rel="noopener noreferrer">Download Official 4486 .syx (Novation)</a>
+    <a class="btn" style="background:#334155" href="https://components.novationmusic.com/" target="_blank" rel="noopener noreferrer">Novation Components</a>
+    <a class="btn" style="background:#334155" href="https://pichenettes.github.io/mutable-instruments-documentation/modules/warps/manual/" target="_blank" rel="noopener noreferrer">Warps Official Manual</a>
+    <a class="btn" style="background:#334155" href="https://mqtthiqs.github.io/parasites/warps.html" target="_blank" rel="noopener noreferrer">Warps Parasites Manual</a>
+    <a class="btn" style="background:#334155" href="https://www.ericasynths.lv/media/LXR_manual.pdf" target="_blank" rel="noopener noreferrer">LXR-02 Manual (PDF)</a>
+    <a class="btn" style="background:#334155" href="https://www.ericasynths.lv/shop/standalone-instruments-1/drum-synthesizer-lxr-02/" target="_blank" rel="noopener noreferrer">LXR-02 Product Page</a>
+  </p>
+  <div class="callout">
+    <strong>Bootloader Mode:</strong> Hold <strong>Scales + Preset + Note</strong> while powering on Circuit Tracks.<br>
+    <strong>Stock Input Required:</strong> Unmodified <code>circuittracks-firmware-4486.syx</code> (<code>432,961 bytes</code>, SHA-256 <code>bd2d294bafa88fdec7ae1f5fcaaa13158323969c5a40f83405a72e4ad329a0bd</code>)<br>
+    <strong>Verified Locally-Patched Output:</strong> <code>v5.2.7</code>, Marker <code>BUILDING</code>, build verification pending.<br>
+    <strong>Native DSP56300 Footprint:</strong> Warps Parasites <code>3,038 words</code> + LXR-02 <code>2,077 words</code> = <code>16,022 / 16,384 words</code> Core 0 P-RAM (<code>16,024</code> relocated) · <strong>STM32 ARM:</strong> Native Pack Presets (stock pack content API + Components transfer preservation) + Per-Project <code>WL51</code> Snapshot + USB-MIDI Telemetry (Warps / LXR-02 / Stock Drum 1–4)
+  </div>
+  <div class="grid2">
+    <div>
+      <h4><span class="pill pill-cyan">SYNTH 1</span> Warps (Parasites Firmware · 4-Voice)</h4>
+      <ul>
+        <li>Mutable Instruments <strong>Warps (Parasites Firmware)</strong> running natively on the Freescale DSP56300: <strong>8 sound-shaping &amp; FX algorithms</strong> (<code>Cross-Fold</code>, <code>Ring Mod</code>, <code>TZ-FM</code>, <code>Vocoder</code>, <code>Chebyshev</code>, <code>Freq Shifter</code>, <code>Doppler</code>, <code>Bit / Cmp</code>).</li>
+        <li>Post-shaper zero-delay feedback filter (<strong>Cytomic SVF LP12/BP12/HP12</strong> + self-oscillating <strong>24 dB Ladder</strong>), key-tracking, ADSR + split modulation envelope, glide, stereo panning, and 1 ms HAL-clocked LFO.</li>
+        <li><strong>64 Factory Presets + 32 User Pack Slots (96 total, Pages 1–3)</strong>: Preset View is dedicated cleanly to presets (no bottom Matrix blocks); control <code>EXT SRC</code>, <code>EXT ROLE</code>, and <code>EXT GATE</code> directly on <strong>Page -1 Knobs K1–K3</strong> (or MIDI CCs <code>30/31/33</code>).</li>
+      </ul>
+    </div>
+    <div>
+      <h4><span class="pill pill-green">SYNTH 2</span> 16-Pad LXR-02 Drum Machine</h4>
+      <ul>
+        <li><strong>16 independent drum pads</strong> mapped to bottom pads 17–32 (MIDI Notes 36–51), dynamically pooled across 6 universal DSP56300 voices with <strong>atomic per-slot parameter flushing</strong> before triggers.</li>
+        <li>Zero Row 3 / Row 4 mirroring: turn any knob to sculpt only the tapped pad, or hold <strong>Shift</strong> for Control-All.</li>
+        <li><strong>v5.0+ 1:1 Scale &amp; Root Bypass:</strong> Scale quantizer &amp; project root transpose are bypassed on Synth 2 so every pad plays 1:1 across <strong>every scale and root key</strong> (including Pads 12 &amp; 14), plus <strong>6-microstep Drum Ratcheting</strong>, <strong>85 Factory Kits + 11 User Pack Slots (96 total, Pages 1–3)</strong>, full MIDI CC, and direct per-pad NRPN control.</li>
+      </ul>
+    </div>
+  </div>
+  <p class="dim" style="margin-top:10px">Preserved Stock Engine Features &amp; Fixes: Zero SPI PCM DMA (0 cracks/static), PCM Drum Tracks 1–4, MIDI Tracks 1–2, Master Reverb/Delay/Sidechain/Filter, Native user-pack preset storage with Components transfer preservation, Projects use the stock save flow for internal NOR flash and SD packs, Circuit Hacks 4-Mode MIDI Thru (Thru/Out 2/Merge/Filter), and stock Ch 16 CC 27 / NRPN 1:27 crash fix.</p>
+</section>
+
+<h2 id="leds">2. Physical Staggered Knob Layout, LED Rings &amp; Page Navigation</h2>
+<div class="card">
+  <div class="callout" style="margin-top:0">
+    <strong>Hardware Staggered Panel Layout (<code>ct_live.html</code> Default):</strong><br>
+    <code>Top Row:&nbsp;&nbsp;&nbsp; [Master Vol]&nbsp;&nbsp; [K2 Osc Mod]&nbsp; [K4 Flt Env]&nbsp; [K6 Reso]&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; [K8 FX]</code><br>
+    <code>Bottom Row: &nbsp;&nbsp;&nbsp;&nbsp; [K1 Osc]&nbsp;&nbsp; [K3 Amp Env]&nbsp; [K5 Flt Freq]&nbsp; [K7 Mod]&nbsp;&nbsp;&nbsp;&nbsp; [Master Flt]</code><br>
+    <span class="dim"><strong>Stock Drum 1–4 Tracks:</strong> Top row controls fixed HW macros (<code>K2 Pitch</code>, <code>K4 Decay</code>, <code>K6 Distortion</code>, <code>K8 EQ</code>); bottom row exposes <code>K1 Sample</code>, <code>K3 Level</code>, <code>K5 Pan</code> via MIDI Ch 10 CCs in <code>ct_live.html</code> (<code>K7</code> inactive).</span>
+  </div>
+  <table>
+    <thead><tr><th>Track / View</th><th>Page Switch &amp; Octave Action</th><th>Pages &amp; Macro LED Ring Colors</th><th>Shift + Turn Knob</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><strong>Synth 1 (Warps)</strong><br><span class="dim">Track / Note View</span></td>
+        <td><strong>Unshifted Octave &#9660; / &#9650;</strong> changes knob page<br><span class="dim">(Both together resets to Page 0; Octave LEDs show page bounds; Preset View without Shift pages across all 96 preset slots Pages 1–3, or hold Shift + &#9660;/&#9650; to change knob page in Preset View).<br><strong>In Note View:</strong> <strong>Pad 17</strong> = Octave UP · <strong>Pad 25</strong> = Octave DOWN · both use the same green, with brightness showing the current octave position (Shift / Clear / Duplicate + pad passes to stock).</span></td>
+        <td>
+          <span class="pill pill-purple">-1 Purple</span> Audio Input Matrix &amp; Util<br>
+          <span class="pill pill-cyan">0 Cyan</span> Core Warps &amp; ZDF Filter<br>
+          <span class="pill pill-green">+1 Green</span> Env, Filter Type &amp; Ratio<br>
+          <span class="pill pill-orange">+2 Orange</span> LFO, Voice Mode &amp; Mix
+        </td>
+        <td>Opens Shift controls (Osc 1 Drive, Bias, Filter Type, Keytrack, Sub/Noise, Fine Tune, LFO&rarr;Pitch). Macro LED rings live-preview Shift parameter values while Shift is held.</td>
+      </tr>
+      <tr>
+        <td><strong>Synth 2 (LXR-02)</strong><br><span class="dim">Track / Note View</span></td>
+        <td><strong>Unshifted Octave &#9660; / &#9650;</strong> changes knob page<br><span class="dim">(Both together resets to Page 0;<br>Octave LEDs show page bounds;<br>Preset View without Shift keeps stock kit paging)</span></td>
+        <td>
+          <span class="pill pill-purple">-2 Purple</span> Morph &amp; Random<br>
+          <span class="pill pill-blue">-1 Blue</span> LFO, Vel &amp; Choke<br>
+          <span class="pill pill-yellow">0 Yellow</span> Core Voice Sound<br>
+          <span class="pill pill-cyan">+1 Cyan (diagnostic)</span> FM / Click / Env<br>
+          <span class="pill pill-orange">+2 Orange</span> Filter, Shaper &amp; Mix
+        </td>
+        <td><strong>Control-All</strong>: adjusts the knob parameter across all <strong>16 independent drum pads</strong> simultaneously.</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="dim">Continuous knobs display their smoothed <code>0..127</code> position directly on encoder LEDs 60–67; all discrete stepped selectors (including Warps <code>ALGO</code>, <code>FILTER TYPE</code>, <code>OSC2 RATIO</code>, <code>LFO WAVE</code>, <code>VOICE MODE</code>, <code>EXT SRC/ROLE/GATE</code>, and all LXR-02 waves, filters, shapers, choke, and targets) use a <strong>perceptual gamma brightness curve</strong> so every detent step is visually distinct. Pads 16–31 are never covered by parameter bar meters. The custom encoder-ring brightness marker does not change Novation’s stock animated LED codes; Mixer and other non-synth views keep their stock ring behavior.</p>
+</div>
+
+<h2 id="s1-knobs">3. Synth 1 — Warps (Parasites) Complete Knob &amp; Matrix Reference</h2>
+<div class="grid2">
+  <div class='card'>
+    <div class='card-hd'><span class='pill pill-purple'>Page -1 · PURPLE</span><strong>Audio Input Routing &amp; Utility</strong></div>
+    <table>
+      <thead><tr><th style='width:60px'>Knob</th><th>Unshifted Function</th><th>While Holding Shift</th></tr></thead>
+      <tbody>
+        <tr><td><strong>K1</strong></td><td><code>EXT SRC [div=6]</code><div class='dim'>0:Internal (Magenta) · 1:LXR-02 (Green) · 2:In 1 (Blue) · 3:In 2 (Violet) · 4:In 1+2 (Sky Blue) · 5..8:Drum 1..4 (Orange/Yellow/Coral/Cyan) · 9:All Drums (Red)</div></td><td><code>EXT SRC [div=6]</code><div class='dim'>LED matches selected track color</div></td></tr>
+        <tr><td><strong>K2</strong></td><td><code>EXT ROLE [div=6]</code><div class='dim'>0: Ext feeds Modulator · 1: Ext feeds Carrier</div></td><td><code>EXT ROLE [div=6]</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K3</strong></td><td><code>EXT GATE [div=6]</code><div class='dim'>0: Keyed ADSR (requires Synth 1 note) · 1: Live FX Open (always-on processor)</div></td><td><code>EXT GATE [div=6]</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K4</strong></td><td><code>EXT GAIN</code><div class='dim'>External audio input trim / gain boost</div></td><td><code>FINE TUNE</code><div class='dim'>Master pitch fine tuning (center 64)</div></td></tr>
+        <tr><td><strong>K5</strong></td><td><code>BIAS</code><div class='dim'>Pre-shaper DC bias / asymmetric fold offset (center 64)</div></td><td><code>BIAS</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K6</strong></td><td><code>SUB / NOISE</code><div class='dim'>0..63 Sub-octave blend · 64 Center (Off) · 65..127 White Noise blend</div></td><td><code>SUB / NOISE</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K7</strong></td><td><code>VEL SENS</code><div class='dim'>Velocity sensitivity (0 = flat full level, 127 = full dynamic curve)</div></td><td><code>VEL SENS</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K8</strong></td><td><code>PAN</code><div class='dim'>Stereo output panorama (64 = center)</div></td><td><code>PAN</code><div class='dim'>Same as unshifted</div></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class='card'>
+    <div class='card-hd'><span class='pill pill-cyan'>Page 0 · CYAN</span><strong>Core Warps Shaper &amp; ZDF Filter</strong></div>
+    <table>
+      <thead><tr><th style='width:60px'>Knob</th><th>Unshifted Function</th><th>While Holding Shift</th></tr></thead>
+      <tbody>
+        <tr><td><strong>K1</strong> <span class='dim'>(Osc)</span></td><td><code>CARR SHAPE</code><div class='dim'>Internal carrier oscillator shape (Sine &rarr; Tri &rarr; Saw &rarr; Pulse)</div></td><td><code>OSC1 DRIVE</code><div class='dim'>Pre-folder carrier overdrive (1.0x .. 4.0x)</div></td></tr>
+        <tr><td><strong>K2</strong> <span class='dim'>(OscMod)</span></td><td><code>ALGO [div=6]</code><div class='dim'>0:XFold · 1:Ring · 2:TZ-FM · 3:Vocoder · 4:Cheb · 5:F.Shift · 6:Doppler · 7:Bit/Cmp</div></td><td><code>BIAS</code><div class='dim'>Asymmetric DC wavefold offset (center 64)</div></td></tr>
+        <tr><td><strong>K3</strong> <span class='dim'>(AmpEnv)</span></td><td><code>DECAY / REL</code><div class='dim'>Amplitude envelope decay and release time</div></td><td><code>DECAY / REL</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K4</strong> <span class='dim'>(FltEnv)</span></td><td><code>ENV &rarr; MOD</code><div class='dim'>Bipolar envelope modulation to Timbre &amp; Cutoff (64 = zero)</div></td><td><code>ENV &rarr; MOD</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K5</strong> <span class='dim'>(FltFreq)</span></td><td><code>CUTOFF</code><div class='dim'>Post-shaper ZDF filter cutoff frequency</div></td><td><code>FILTER TYPE [div=6]</code><div class='dim'>0: LP12 SVF · 1: BP12 SVF · 2: HP12 SVF · 3: Ladder 24 dB</div></td></tr>
+        <tr><td><strong>K6</strong> <span class='dim'>(Reso)</span></td><td><code>RESONANCE</code><div class='dim'>Filter resonance (self-oscillating in Ladder 24 dB mode)</div></td><td><code>KEYTRACK</code><div class='dim'>Filter cutoff keyboard tracking amount</div></td></tr>
+        <tr><td><strong>K7</strong> <span class='dim'>(Mod)</span></td><td><code>MOD LEVEL</code><div class='dim'>Internal modulator mix / cross-mod depth into algorithm</div></td><td><code>SUB / NOISE</code><div class='dim'>0..63 Sub-oscillator · 64 Off · 65..127 White noise</div></td></tr>
+        <tr><td><strong>K8</strong> <span class='dim'>(FX)</span></td><td><code>TIMBRE</code><div class='dim'>Wavefolder intensity, FM index, formant shift, or bit depth</div></td><td><code>TIMBRE</code><div class='dim'>Same as unshifted</div></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class='card'>
+    <div class='card-hd'><span class='pill pill-green'>Page +1 · GREEN DIAGNOSTIC</span><strong>Envelopes, Filter Type &amp; Carrier Ratio</strong></div>
+    <table>
+      <thead><tr><th style='width:60px'>Knob</th><th>Unshifted Function</th><th>While Holding Shift</th></tr></thead>
+      <tbody>
+        <tr><td><strong>K1</strong> <span class='dim'>(Osc)</span></td><td><code>OSC2 RATIO [div=6]</code><div class='dim'>16 musical ratio steps (0.25x .. 8.0x + &radic;2 inharmonic stop)</div></td><td><code>OSC2 RATIO [div=6]</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K2</strong> <span class='dim'>(OscMod)</span></td><td><code>ATTACK</code><div class='dim'>Amplitude envelope attack time</div></td><td><code>ATTACK</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K3</strong> <span class='dim'>(AmpEnv)</span></td><td><code>SUSTAIN</code><div class='dim'>Amplitude envelope sustain level</div></td><td><code>SUSTAIN</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K4</strong> <span class='dim'>(FltEnv)</span></td><td><code>MOD DECAY</code><div class='dim'>Dedicated modulation envelope decay time (punches Timbre/Cutoff)</div></td><td><code>MOD DECAY</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K5</strong> <span class='dim'>(FltFreq)</span></td><td><code>FILTER TYPE [div=6]</code><div class='dim'>0: LP12 SVF · 1: BP12 SVF · 2: HP12 SVF · 3: Ladder 24 dB</div></td><td><code>FILTER TYPE [div=6]</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K6</strong> <span class='dim'>(Reso)</span></td><td><code>KEYTRACK</code><div class='dim'>Filter cutoff keyboard tracking amount</div></td><td><code>KEYTRACK</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K7</strong> <span class='dim'>(Mod)</span></td><td><code>ENV SPLIT</code><div class='dim'>0 = Timbre only · 64 = 50/50 Timbre + Filter · 127 = Filter only</div></td><td><code>ENV SPLIT</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K8</strong> <span class='dim'>(FX)</span></td><td><code>DRY / WET</code><div class='dim'>Crossfade from dry Carrier / Ext source to shaped + filtered output</div></td><td><code>DRY / WET</code><div class='dim'>Same as unshifted</div></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class='card'>
+    <div class='card-hd'><span class='pill pill-orange'>Page +2 · ORANGE</span><strong>1 ms LFO, Voice Allocation &amp; Output</strong></div>
+    <table>
+      <thead><tr><th style='width:60px'>Knob</th><th>Unshifted Function</th><th>While Holding Shift</th></tr></thead>
+      <tbody>
+        <tr><td><strong>K1</strong> <span class='dim'>(Osc)</span></td><td><code>VOICE MODE [div=6]</code><div class='dim'>0: Poly 4 · 1: Mono · 2: Legato · 3: Unison 4</div></td><td><code>VOICE MODE [div=6]</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K2</strong> <span class='dim'>(OscMod)</span></td><td><code>GLIDE</code><div class='dim'>Portamento pitch slew time</div></td><td><code>GLIDE</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K3</strong> <span class='dim'>(AmpEnv)</span></td><td><code>LFO RATE</code><div class='dim'>HAL 1 ms real-time LFO speed</div></td><td><code>LFO RATE</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K4</strong> <span class='dim'>(FltEnv)</span></td><td><code>LFO WAVE [div=6]</code><div class='dim'>0: Sine · 1: Triangle · 2: Rising Saw · 3: Sample &amp; Hold Random</div></td><td><code>LFO WAVE [div=6]</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K5</strong> <span class='dim'>(FltFreq)</span></td><td><code>LFO &rarr; CUTOFF</code><div class='dim'>Bipolar LFO depth modulating Cutoff (±36 semitones, 64 = off)</div></td><td><code>LFO &rarr; CUTOFF</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K6</strong> <span class='dim'>(Reso)</span></td><td><code>LFO &rarr; TIMBRE</code><div class='dim'>Bipolar LFO depth modulating Timbre (64 = center off)</div></td><td><code>LFO &rarr; TIMBRE</code><div class='dim'>Same as unshifted</div></td></tr>
+        <tr><td><strong>K7</strong> <span class='dim'>(Mod)</span></td><td><code>FB / WIDTH</code><div class='dim'>Algorithm feedback / Doppler room / Unison detune spread</div></td><td><code>LFO &rarr; PITCH</code><div class='dim'>Vibrato / FM pitch modulation depth (64 = center off)</div></td></tr>
+        <tr><td><strong>K8</strong> <span class='dim'>(FX)</span></td><td><code>VOLUME</code><div class='dim'>Synth 1 track master output level</div></td><td><code>VOLUME</code><div class='dim'>Same as unshifted</div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card" id="saving">
+  <div class="card-hd"><span class="pill pill-cyan">NEW IN v5.2.6, v5.2.5, v5.2.4, v5.2.3, v5.2.2, v5.2.0, v5.1.9, v5.1.8, v5.1.7, v5.1.6, v5.1.5 &amp; v5.1.4</span><h3 style="margin:0">Encoder Ring LEDs, Octave Position, Pack Presets &amp; Project Save</h3></div>
+  <div class="callout" style="margin-bottom:12px">
+    <strong>v5.2.19 Synth 1 Octave Pad Flash Sequence:</strong> S1 Note View octave pads (physical Pads 17 and 25) now flash a number of times equal to the octave distance from the default middle position (Pad 17 = Octave UP, Pad 24 = Octave Down). Each flash cycle shows bright green for ~6 frames then dim, repeating N times where N = steps from middle. After flashing, the active pad stays bright green and the other pad dims. At middle position both pads stay dim green. S1 Page +1 macro LED is Green (distinct from Page 0 Cyan).<br><br>
+    <strong>v5.2.10 Synth 2 Page Color:</strong> Synth 2 Page 0 macro LED ring changed from Cyan to Yellow so S1 (Cyan) and S2 (Yellow) core pages are visually distinct.<br><br>
+    <strong>v5.2.6 Synth 1 Octave Pad LEDs:</strong> Both octave pads show static green (Pad 17 bright, Pad 24 dim) in S1 Note View.<br><br>
+    <strong>v5.2.5 Encoder Ring Color &amp; Pulse Handling:</strong> Custom Synth 1 and Synth 2 page colors keep their value brightness, while stock animated LED codes pass through unchanged in Mixer and other stock views.<br><br>
+    <strong>v5.2.4 Synth 1 Octave Position LEDs:</strong> Note View octave pads (physical Pads 17 and 25) now share one green. Their brightness follows the live four-step octave setting, increasing with each Octave Up step and decreasing with each Octave Down step.<br><br>
+    <strong>v5.2.3 Native Pack Presets &amp; Project Save:</strong> Shift+Save writes Warps and LXR user records into unused padding in stock synth patch records in the selected user pack through the stock pack content API. Components transfer hooks preserve those records during pack rewrites. Project Save snapshots both custom synth engines from the fixed session object, then calls the stock saver so sequences and synth edits are saved together. Existing sidecar preset files remain readable for compatibility; new saves use pack records.<br><br>
+    <strong>v5.2.2 Synth 2 Step LEDs:</strong> Empty top-row steps in Synth 2 Note View retain the stock empty-step LED color, matching the other tracks. Active hit, ratchet, and playhead colors remain overlaid.<br><br>
+    <strong>v5.2.0 Project Slot Dispatch:</strong> Preserves the original pad-handler <code>r3</code> argument across the custom project-pad press and release view checks before calling Novation's stock slot handlers.<br><br>
+    <strong>v5.1.9 Save Handler:</strong> Preserves the original button-handler argument through the custom view check so the stock Project Save workflow receives its expected call context.<br><br>
+    <strong>v5.1.8 Project Save &amp; Live FX Mute:</strong> Preserves all stock register arguments through the project save hook, and reads the Synth 1 Mixer mute value using the stock parameter accessor before updating the Warps DSP output gate.<br><br>
+    <strong>v5.1.7 (<code>W26A4</code>) Synth 1 Mixer Mute:</strong> The Synth 1 Mixer mute state is synced into the Warps DSP output stage, including after a Project load.<br><br>
+    <strong>v5.1.6 (<code>W7CE0</code>) Project Save Button Priority:</strong> Plain <strong>Save</strong> passes through to the stock Project Save flow in every view; <strong>Shift + Save</strong> arms the custom preset-to-pack save from Synth Preset View.<br><br>
+    <strong>v5.1.5 (<code>W9385</code>) Master Output Level Calibration (&minus;6 dB / 0.5&times; Q20 Headroom):</strong><br>
+    &bull; Calibrated both Synth 1 (Warps Parasites) and Synth 2 (LXR-02) Core 0 DSP master output stages to exact <strong>Q20 (<code>&plusmn;0x0FFFFF</code>, &minus;6.02 dB / 0.5&times;)</strong> so both synths match stock Circuit Tracks synth and drum mix levels without overloading the mixer/DAC, while preserving identical internal soft-limiter/8:1 knee tone and compensating <code>EXT SRC = 1</code> (LXR-02 &rarr; Warps) to maintain exact unity chain gain.<br><br>
+    <strong>v5.1.4 (<code>WA778</code>) Custom Saving, LXR-02 &amp; Warps Deep Audit Fixes:</strong><br>
+    &bull; <strong>Custom Saving &amp; Persistence (7 Fixes):</strong> Preserved existing SD slots when saving before initial scan and added <code>&ge;2,048 ms</code> hot-insert retry; gap-filled past-EOF SD seeks with <code>0xFF</code> to block ghost presets, validated <code>F_CLOSE</code>, and cleared masks on missing/corrupt reads; stopped overwriting active Warps/LXR voices on SD save; upgraded <code>WL51</code> project tails with automatic v2 lossless snapshot when <code>&gt;312</code> LXR parameters change (<code>862</code> live bytes, zero truncation) while clearing stale Save-arm, Pitch Bend, Mod Wheel, Sustain, and active voice gates across project/preset switches; preserved explicit Pad 5/6 <code>choke = 0</code> across morph &amp; save/load.<br>
+    &bull; <strong>LXR-02 &amp; Warps DSP/ARM (7 Fixes):</strong> Added 4:1 Q20 soft-knee protection on LXR <code>F_HP/F_BP/F_PEAK</code> filters, smoothed resonance curve above <code>114</code>, exported held gate (<code>LV_AEG_DEC = 0</code>) until Note-Off, enabled Bank 1 X-Mod Kick fallback &amp; <code>XM_RING</code> amplitude gate, flushed stale Vel/LFO modulation after All-Notes-Off, and fixed <code>CC 15</code> factory Kit A reload after SD user kits; removed bogus negative DC subtraction in Warps internal polyphonic TZ-FM and preserved active Frequency Shifter feedback tails until idle flush clears Hilbert &amp; Vocoder buffers.<br><br>
+    <strong>v5.1.3 (<code>W0D41</code>) Silkscreen Knob Alignment &amp; Legal Web Patcher:</strong><br>
+    &bull; <strong>Faceplate Silkscreen Alignment (Synth 1 Warps &amp; Synth 2 LXR-02):</strong> Reorganized Pages <code>0/+1/+2</code> on Warps and Pages <code>0/+2/-2</code> on LXR-02 so printed Circuit Tracks labels match the active synth parameters column by column (<code>K1</code> Oscillator/Pitch, <code>K2</code> Osc Mod/Wave, <code>K3</code> Amp Decay/Sustain, <code>K4</code> Filter/Mod Env, <code>K5</code> Filter Cutoff / Filter Type, <code>K6</code> Resonance / Filter Drive / Keytrack, <code>K7</code> Mod Level / Tilt EQ, <code>K8</code> FX / Timbre / Shaper / Output). Also added <code>Shift+K5 = Filter Type</code> and <code>Shift+K6 = Keytrack</code> right on Warps Page 0, while keeping standard MIDI CCs (<code>74/71/73/75/10/7</code>) intact.<br>
+    &bull; <strong>Legal Client-Side Patcher + Manual Links:</strong> <a href="ct_uploader.html"><code>ct_uploader.html</code></a> patches user-supplied official Novation <code>1.2.1 build 4486</code> firmware 100% locally with zero Novation code distributed, plus direct links to Novation 4486, Warps &amp; Parasites manuals, and the Erica Synths LXR-02 PDF manual.<br><br>
+    <strong>v5.1.2 Companion &amp; Firmware Fixes:</strong><br>
+    &bull; <strong>Physical Staggered Faceplate + Live Drum 1–4 Support (<code>ct_live.html</code> + USB Telemetry):</strong> Mirrors Circuit Tracks&rsquo; exact top/bottom staggered knob layout (<code>[VOL] 2·4·6·8</code> / <code>1·3·5·7 [FLT]</code>), adds <code>Drum 1–4</code> track selection, live stock PCM Drum parameter telemetry &amp; Ch 10 CC control (<code>K2/4/6/8</code> Pitch/Decay/Dist/EQ + <code>K1/3/5</code> Sample/Level/Pan + audition trigger), pin/Follow-HW control (<code>cmd 0x04</code>), corrected LXR waves/filters/transients, and full human-readable LFO/Vel modulation target names.<br>
+    &bull; <strong>Firmware Hardening:</strong> Fixed LXR <code>morph_mix</code> off-by-one <code>F_OFF</code> snap, synced global <code>PAR_VOICE_DECIMATION_ALL</code> across all 3 banks &amp; morph, fixed LXR transient modulation range, added X-Mod auto-source enable in <code>lxr_set_knob_raw()</code>, removed spurious idle <code>lxr_has_active_mod()</code> polling (cuts active <code>c_audio_svc</code> to <code>11,791</code> ins), fixed Warps <code>lfo_rate == 0</code> DC offset and MIDI Note <code>0</code> Legato pop, added <code>c_sysex_rx</code> short-length guard, and refreshed <code>O_SHIFT_LIVE</code> off Synth 1/2.<br><br>
+    <strong>v5.1.1 (<code>W5436</code>) Refinement Highlights — 12 Warps Fixes + 7 LXR-02 Heavy-Polyphony &amp; Speedup Fixes:</strong><br>
+    &bull; <strong>Warps Parasites (12 Fixes):</strong> Hilbert Freq Shifter Q-branch fix (<code>44.1 dB / 47.8 dB</code> SSB sideband rejection) + deadbanded quadratic rate + <code>tanh</code>; Binaural Doppler width control; Chebyshev even-order zero-at-zero + unconditional 37 Hz post-shaper DC blocker; Vocoder <code>&plusmn;16</code> semi formant shift; Live FX Open <code>Ext&rarr;Mod BITCMP</code> &amp; <code>Ext&rarr;Car</code> saw/sine drone; Unison 4 phase spread &amp; <code>9/16</code> gain; dominant-voice <code>W_TOP_NOTE</code> tracking &amp; idle denormal flush; fixed Pan L/R polarity &amp; exact center; Legato &gt;16 stack/release &amp; mode-switch gate clear; incoming MIDI Pitch Bend (<code>0xE0</code> + <code>CC 42</code> range <code>1..24</code>); quadratic vibrato &amp; state sanitization.<br>
+    &bull; <strong>LXR-02 16-Pad Polyphony &amp; DSP Speedups (7 Fixes):</strong> Replaced inner-loop <code>SH_LXR</code> <code>rep #24; div</code> stalls with inline C&sup1; cubic soft-saturation (<code>0</code> IRQ blackouts); dedicated <code>F_LP</code> SVF loop, 4:1 SVF knees, hoisted osc/FM loops &amp; idle master loop skip (<code>62,006 &rarr; 39,498</code> max 6-drum ins, <strong>&minus;36.3%</strong>); smooth 8:1 (<code>5.0&times;</code> headroom) master limiter (<code>0/85</code> clips); universal topology steal state reset + anti-click ramp; quietest-slot anchor-kick/snare-protecting voice stealing &amp; ARM choke decay; non-cumulative <code>rnd_filter</code>/<code>XM_FILTER</code> + per-bank dirty mask; and <code>SYNC_MAX_PAIRS=40</code> shortest-first zero-split atomic LXR slot flush.
+  </div>
+  <div class="grid2">
+    <div>
+      <h4 style="margin-top:0">1. Save User Presets &amp; Kits to the Selected User Pack (<code>Shift + Save &rarr; Tap Pad</code>)</h4>
+      <ul>
+        <li>Open <strong>Synth 1 (Warps)</strong> or <strong>Synth 2 (LXR-02)</strong> <strong>Preset View</strong> (Pages 1–3 = <code>96</code> total slots: S1 has <code>0..63</code> ROM + <code>64..95</code> user slots; S2 has <code>0..84</code> ROM + <code>85..95</code> user slots).</li>
+        <li>Load/select a writable user pack with Novation Components, then hold <strong>Shift</strong> and press <strong>Save</strong> (Button 25) to arm a preset save. Plain <strong>Save</strong> starts Project Save. Press <strong>Octave &#9660;/&#9650;</strong> if needed to switch Preset Pages 1–3.</li>
+        <li>Tap a user slot to save it into the selected user pack, replacing that slot’s custom record: Warps slots <code>64..95</code>, or LXR kits <code>85..95</code>.</li>
+        <li>Saving requires a writable user pack to be selected. The built-in pack is read-only for these custom records; a failed save is indicated on the device.</li>
+        <li>Preset data uses unused padding in the selected pack’s stock synth patch records. The stock pack reader/writer handles the pack files, and Components transfer hooks preserve these custom records when banks are rewritten. Older <code>CT_WARPS.BIN</code> and <code>CT_LXR.BIN</code> sidecar presets remain readable, but new saves go to the selected pack.</li>
+      </ul>
+    </div>
+    <div>
+      <h4 style="margin-top:0">2. Automatic Per-Project Saving (Internal Flash &amp; SD Packs)</h4>
+      <ul>
+        <li>Press <strong>Save</strong> twice to overwrite the current Project, or press <strong>Save</strong> and then a Project pad to choose a new slot. This uses Novation’s stock Project Save flow for sequences, plus a <code>WL51</code> session-tail snapshot for Synth 1 (Warps parameters + External Input Matrix) and Synth 2 (LXR-02 Kit A/B, Morph, &amp; modified 16-pad parameters). Load and New continue through the stock project flow.</li>
+        <li>Works with the stock internal project slots and SD Pack projects. <em>New Project</em> resets cleanly to Preset 0 / Kit 0.</li>
+      </ul>
+      <h4>3. Page -1 Audio Input Matrix &amp; Live Mobile Monitor (<code>ct_live.html</code>)</h4>
+      <ul>
+        <li>Synth 1 Preset View Page 3 is now dedicated cleanly to presets (no bottom Matrix blocks). Select <code>EXT SRC</code> (<code>0..9</code>), <code>EXT ROLE</code> (<code>Mod/Car</code>), and <code>EXT GATE</code> (<code>Keyed/LiveFX</code>) on <strong>Page -1 Knobs K1–K3</strong> (or MIDI CCs <code>30/31/33</code>).</li>
+        <li>Muting any selected <code>EXT SRC</code> track in the <strong>Mixer</strong> still silences its dry audio &amp; sends while keeping its pre-fader audio feeding into Warps!</li>
+        <li>Open <a href="ct_live.html" style="color:var(--cyan)"><strong>ct_live.html</strong></a> on Android/macOS/Windows/Linux (Chrome/Edge Web MIDI) for real-time mobile SVG rotary knobs, live Shift/Pad preview, and touch control.</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<h2 id="s1-algos">4. Warps Parasites 8 Algorithms &amp; Post-Shaper ZDF Filters</h2>
+<div class="grid2">
+  <div class="card">
+    <h3 style="margin-top:0">Warps 8 Parasites Algorithms (Page 0 K1)</h3>
+    <table>
+      <thead><tr><th>#</th><th>Algorithm</th><th>Sonic Character &amp; Timbre / Feedback Roles</th></tr></thead>
+      <tbody>
+        <tr><td><code>0</code></td><td><strong>Cross-Fold</strong></td><td>Zero-DC West-Coast wavefolding between Carrier and Modulator; Bias adds asymmetric even harmonics with AC-coupled clarity.</td></tr>
+        <tr><td><code>1</code></td><td><strong>Ring Mod</strong></td><td>Clean per-voice analog diode-style multiplier with bias carrier bleed; metallic bells &amp; growling basses without chord mud.</td></tr>
+        <tr><td><code>2</code></td><td><strong>TZ-FM</strong></td><td>Polyphonic linear phase modulation with per-voice mod envelope &amp; Shape 1 carrier self-feedback for glassy EPs, plucks &amp; leads.</td></tr>
+        <tr><td><code>3</code></td><td><strong>Vocoder</strong></td><td>Stereo-summed 8-band ZDF formant vocoder (harmonic saw drone in Live FX Open) for LXR-02, Audio In 1/2 &amp; Drums.</td></tr>
+        <tr><td><code>4</code></td><td><strong>Chebyshev</strong></td><td>Harmonic wave-shaping polynomial generator morphing odd/even harmonic orders cleanly for brass, organs &amp; vowel tones.</td></tr>
+        <tr><td><code>5</code></td><td><strong>Freq Shifter</strong></td><td>Parasites Hilbert SSB single-sideband frequency shifter; creates inharmonic bells, barberpole phasers &amp; feedback cascades.</td></tr>
+        <tr><td><code>6</code></td><td><strong>Doppler</strong></td><td>Smooth fractional-interpolated binaural spatial X/Y Doppler orbit simulator; stereo panning swept via Timbre &amp; LFO.</td></tr>
+        <tr><td><code>7</code></td><td><strong>Bit / Cmp</strong></td><td>Clean-decaying magnitude bitwise XOR / comparator waveshaper &amp; sub-harmonic crunch generator.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Post-Shaper Filters (Page +1 K5) &amp; Voice Modes (Page +2 K1)</h3>
+    <table>
+      <thead><tr><th>Index</th><th>Filter Type (Page +1 K5)</th><th>Voice Mode (Page +2 K1)</th></tr></thead>
+      <tbody>
+        <tr><td><code>0</code></td><td><strong>LP12</strong> — Cytomic 12 dB/oct ZDF Low-Pass</td><td><strong>Poly 4</strong> — 4-voice age-stealing polyphonic</td></tr>
+        <tr><td><code>1</code></td><td><strong>BP12</strong> — Cytomic 12 dB/oct ZDF Band-Pass</td><td><strong>Mono</strong> — Monophonic retrigger with note stack</td></tr>
+        <tr><td><code>2</code></td><td><strong>HP12</strong> — Cytomic 12 dB/oct ZDF High-Pass</td><td><strong>Legato</strong> — Monophonic fingered legato (no retrigger)</td></tr>
+        <tr><td><code>3</code></td><td><strong>Ladder 24</strong> — Self-oscillating bass-compensated 24 dB Ladder</td><td><strong>Unison 4</strong> — 4 stacked detuned voices (width via Page +2 K7)</td></tr>
+      </tbody>
+    </table>
+    <p class="dim" style="margin-top:10px">Tip: Turn <strong>Page +1 K4 (ENV SPLIT)</strong> left for pure West-Coast LPG-style Timbre decays, centered (64) for simultaneous Timbre + Filter punch, or right for punchy Ladder filter sweeps.</p>
+  </div>
+</div>
+
+<h2 id="s2-seq">5. Synth 2 — 16-Pad Drum Machine &amp; Per-Drum Step Sequencer</h2>
+<div class="card">
+  <p>In <strong>Synth 2 Note View</strong>, the 32 pads split into an independent 16-drum trigger bank on the bottom and a per-drum 16-step sequencer grid on top:</p>
+  <div class="pad-grid">
+    <div class="pad pad-on">Step 1<br><span class="dim">ACTIVE</span></div>
+    <div class="pad pad-off">Step 2<br><span class="dim">EMPTY</span></div>
+    <div class="pad pad-orange">Step 3<br><span style="font-size:10px">RATCHET</span></div>
+    <div class="pad pad-play">Step 4<br><span style="font-size:10px">PLAYHEAD</span></div>
+    <div class="pad pad-on">Step 5<br><span class="dim">ACTIVE</span></div>
+    <div class="pad pad-off">Step 6</div>
+    <div class="pad pad-off">Step 7</div>
+    <div class="pad pad-off">Step 8</div>
+    <div class="pad pad-on">Step 9<br><span class="dim">ACTIVE</span></div>
+    <div class="pad pad-off">Step 10</div>
+    <div class="pad pad-off">Step 11</div>
+    <div class="pad pad-off">Step 12</div>
+    <div class="pad pad-on">Step 13<br><span class="dim">ACTIVE</span></div>
+    <div class="pad pad-off">Step 14</div>
+    <div class="pad pad-off">Step 15</div>
+    <div class="pad pad-off">Step 16</div>
+  </div>
+  <div class="pad-grid">
+    <div class="pad pad-sel">Pad 17<br>N36 · SEL</div>
+    <div class="pad pad-drm">Pad 18<br>N37</div>
+    <div class="pad pad-drm">Pad 19<br>N38</div>
+    <div class="pad pad-drm">Pad 20<br>N39</div>
+    <div class="pad pad-drm">Pad 21<br>N40</div>
+    <div class="pad pad-drm">Pad 22<br>N41 CH</div>
+    <div class="pad pad-drm">Pad 23<br>N42 OH</div>
+    <div class="pad pad-drm">Pad 24<br>N43</div>
+    <div class="pad pad-drm">Pad 25<br>N44</div>
+    <div class="pad pad-drm">Pad 26<br>N45</div>
+    <div class="pad pad-drm">Pad 27<br>N46</div>
+    <div class="pad pad-drm">Pad 28<br>N47</div>
+    <div class="pad pad-drm">Pad 29<br>N48</div>
+    <div class="pad pad-drm">Pad 30<br>N49</div>
+    <div class="pad pad-drm">Pad 31<br>N50</div>
+    <div class="pad pad-drm">Pad 32<br>N51</div>
+  </div>
+  <ul>
+    <li><strong>v5.0 True 1:1 Mapping Across Every Scale &amp; Root Key</strong>: Stock Note-On/Off scale quantization and project root transpose are bypassed on Synth 2. Bottom pads 17–32 audition MIDI Notes <code>36..51</code> while sequencer steps &amp; live recording store pattern notes <code>48..63</code> so all 16 drums (including Pads 12 &amp; 14) always trigger 1:1 in any scale or root key.</li>
+    <li><strong>Tap-to-Select (Bottom Pads 17–32)</strong>: Tap any bottom pad once to audition that sound and latch it as the active pad (turns <strong>White</strong>; held pads glow <strong>Bright Green</strong>; others are <strong>Dim Green</strong>).</li>
+    <li><strong>Per-Drum Filtered Steps (Top Pads 1–16)</strong>: Top pads show <strong>only</strong> steps belonging to the currently selected drum pad (empty steps retain the stock empty-step LED color, <strong>Bright Green</strong> = single hit, <strong>Orange</strong> = ratcheted step with 2–6 triggers, <strong>White</strong> = active playhead). Tap a step pad to toggle that drum's hit on/off (6 ticks gate, velocity 100); up to 6 different drums can share any step.</li>
+    <li><strong>Live Recording &amp; Focus Isolation</strong>: When Play + Record are active, tapping bottom pads records hits live into the sequencer. Sequencer playback never steals your selected pad focus while editing knobs.</li>
+    <li><strong>Stock Utilities Preserved</strong>: Hold <strong>Clear</strong>, <strong>Duplicate</strong>, or <strong>Shift</strong> while pressing any pad to access stock step/pattern functions cleanly.</li>
+  </ul>
+</div>
+
+<div class="card" id="s2-ratchet">
+  <div class="card-hd"><span class="pill pill-orange">RATCHETING</span><h3 style="margin:0">Synth 2 Drum Ratcheting (Gate / Micro Step View)</h3></div>
+  <p>Press <strong>Gate</strong> (1st press = Gate View, 2nd press = Micro Step View) while on <strong>Synth 2</strong> to program <strong>6-microstep drum ratchets</strong> independently per drum pad and per step (Synth 1 Gate/Micro views stay untouched):</p>
+  <div class="pad-grid">
+    <div class="pad pad-on">Step 1<br><span class="dim">1-HIT</span></div>
+    <div class="pad pad-off">Step 2</div>
+    <div class="pad pad-cyan">Step 3<br><span style="font-size:10px">SELECTED</span></div>
+    <div class="pad pad-play">Step 4<br><span style="font-size:10px">PLAYHEAD</span></div>
+    <div class="pad pad-orange">Step 5<br><span style="font-size:10px">RATCHET</span></div>
+    <div class="pad pad-off">Step 6</div>
+    <div class="pad pad-off">Step 7</div>
+    <div class="pad pad-off">Step 8</div>
+    <div class="pad pad-on">Step 9<br><span class="dim">1-HIT</span></div>
+    <div class="pad pad-off">Step 10</div>
+    <div class="pad pad-off">Step 11</div>
+    <div class="pad pad-off">Step 12</div>
+    <div class="pad pad-off">Step 13</div>
+    <div class="pad pad-off">Step 14</div>
+    <div class="pad pad-off">Step 15</div>
+    <div class="pad pad-off">Step 16</div>
+  </div>
+  <div class="pad-grid">
+    <div class="pad pad-cyan">Pad 17<br>M1 · ON</div>
+    <div class="pad pad-dimw">Pad 18<br>M2</div>
+    <div class="pad pad-cyan">Pad 19<br>M3 · ON</div>
+    <div class="pad pad-dimw">Pad 20<br>M4</div>
+    <div class="pad pad-cyan">Pad 21<br>M5 · ON</div>
+    <div class="pad pad-dimw">Pad 22<br>M6</div>
+    <div class="pad pad-off">Pad 23<br>—</div>
+    <div class="pad pad-off">Pad 24<br>—</div>
+    <div class="pad pad-yellow">Pad 25<br>1x (M1)</div>
+    <div class="pad pad-yellow">Pad 26<br>2x (1,4)</div>
+    <div class="pad pad-orange">Pad 27<br>3x (1,3,5)</div>
+    <div class="pad pad-yellow">Pad 28<br>6x (ALL)</div>
+    <div class="pad pad-off">Pad 29<br>—</div>
+    <div class="pad pad-off">Pad 30<br>—</div>
+    <div class="pad pad-off">Pad 31<br>—</div>
+    <div class="pad pad-off">Pad 32<br>—</div>
+  </div>
+  <ul>
+    <li><strong>Step Selector (Top Pads 1–16)</strong>: Tap any step pad on Page 1 or Page 2 to select that step for editing (lights <strong>Cyan</strong>; other ratcheted steps glow <strong>Orange</strong>, normal steps <strong>Bright Green</strong>, playhead <strong>White</strong>).</li>
+    <li><strong>Microstep Toggles (Row 3, Pads 17–22)</strong>: Individually toggle microsteps <code>1..6</code> for the active drum pad on the selected step (<strong>Cyan</strong> = active, <strong>Dim White</strong> = inactive).</li>
+    <li><strong>Quick Ratchet Presets (Row 4, Pads 25–28)</strong>: Instant sub-step patterns: <strong>Pad 25 = 1x</strong> (microstep 1), <strong>Pad 26 = 2x</strong> (microsteps 1 &amp; 4), <strong>Pad 27 = 3x</strong> (microsteps 1, 3 &amp; 5), <strong>Pad 28 = 6x</strong> (all 6 microsteps). Matching preset glows <strong>Orange</strong>; others glow <strong>Yellow</strong>.</li>
+    <li><strong>Auto Collapse &amp; Per-Drum Layering</strong>: Reducing a ratchet to 1 microstep automatically collapses back to a normal single hit (<code>gate=6</code>); toggling off all microsteps deletes that drum from the step. Each step supports up to 6 independent ratcheted drums, preserving <strong>Velocity</strong>, <strong>Probability</strong>, <strong>Swing</strong>, <strong>MIDI Out</strong>, <strong>SD Card Project save/load</strong>, and <strong>Shift / Clear / Duplicate + Pad</strong> utilities.</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0">16-Pad Sound Map &amp; Universal 6-Slot Pool</h3>
+  <table>
+    <thead><tr><th>Hardware Pad</th><th>MIDI Note</th><th>Bank</th><th>Internal Voice</th><th>DSP Topology</th><th>Auto-Loaded From</th><th>Musical Role</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Pad 17</strong> <span class='dim'>(idx 0)</span></td><td><code>36</code></td><td>Bank A</td><td>V1 · Drum 1</td><td><span class='tag'>DRUM</span></td><td>Kit N</td><td>Primary Kick</td></tr>
+      <tr><td><strong>Pad 18</strong> <span class='dim'>(idx 1)</span></td><td><code>37</code></td><td>Bank A</td><td>V2 · Drum 2</td><td><span class='tag'>DRUM</span></td><td>Kit N</td><td>Sub Perc / Tom Lo</td></tr>
+      <tr><td><strong>Pad 19</strong> <span class='dim'>(idx 2)</span></td><td><code>38</code></td><td>Bank A</td><td>V3 · Drum 3</td><td><span class='tag'>DRUM</span></td><td>Kit N</td><td>Sub Perc / Zap</td></tr>
+      <tr><td><strong>Pad 20</strong> <span class='dim'>(idx 3)</span></td><td><code>39</code></td><td>Bank A</td><td>V4 · Snare</td><td><span class='tag'>SNARE</span></td><td>Kit N</td><td>Primary Snare</td></tr>
+      <tr><td><strong>Pad 21</strong> <span class='dim'>(idx 4)</span></td><td><code>40</code></td><td>Bank A</td><td>V5 · Cymbal</td><td><span class='tag'>CYM</span></td><td>Kit N</td><td>Cymbal / Metal 1</td></tr>
+      <tr><td><strong>Pad 22</strong> <span class='dim'>(idx 5)</span></td><td><code>41</code></td><td>Bank A</td><td>V6 · Hat (Cl)</td><td><span class='tag'>HAT</span></td><td>Kit N</td><td>Closed Hat (Chokes Open Hat)</td></tr>
+      <tr><td><strong>Pad 23</strong> <span class='dim'>(idx 6)</span></td><td><code>42</code></td><td>Bank B</td><td>V6 · Hat (Op)</td><td><span class='tag'>HAT</span></td><td>Kit N</td><td>Open Hat (Open Decay, Choked by Pad 22)</td></tr>
+      <tr><td><strong>Pad 24</strong> <span class='dim'>(idx 7)</span></td><td><code>43</code></td><td>Bank B</td><td>V3 · Drum 3</td><td><span class='tag'>DRUM</span></td><td>Kit N (+7)</td><td>High Tom / Tuned Perc (+7 semi)</td></tr>
+      <tr><td><strong>Pad 25</strong> <span class='dim'>(idx 8)</span></td><td><code>44</code></td><td>Bank C</td><td>V1 · Drum 1</td><td><span class='tag'>DRUM</span></td><td>Kit N+1</td><td>Alt Kick / Sub Bass</td></tr>
+      <tr><td><strong>Pad 26</strong> <span class='dim'>(idx 9)</span></td><td><code>45</code></td><td>Bank C</td><td>V2 · Drum 2</td><td><span class='tag'>DRUM</span></td><td>Kit N+1</td><td>Alt Perc 1</td></tr>
+      <tr><td><strong>Pad 27</strong> <span class='dim'>(idx 10)</span></td><td><code>46</code></td><td>Bank C</td><td>V3 · Drum 3</td><td><span class='tag'>DRUM</span></td><td>Kit N+1</td><td>Alt Perc 2</td></tr>
+      <tr><td><strong>Pad 28</strong> <span class='dim'>(idx 11)</span></td><td><code>47</code></td><td>Bank C</td><td>V4 · Snare</td><td><span class='tag'>SNARE</span></td><td>Kit N+1</td><td>Alt Snare / Clap</td></tr>
+      <tr><td><strong>Pad 29</strong> <span class='dim'>(idx 12)</span></td><td><code>48</code></td><td>Bank C</td><td>V5 · Cymbal</td><td><span class='tag'>CYM</span></td><td>Kit N+1</td><td>Alt Ride / Metallic</td></tr>
+      <tr><td><strong>Pad 30</strong> <span class='dim'>(idx 13)</span></td><td><code>49</code></td><td>Bank C</td><td>V6 · Hat</td><td><span class='tag'>HAT</span></td><td>Kit N+1</td><td>Shaker / Alt Hat</td></tr>
+      <tr><td><strong>Pad 31</strong> <span class='dim'>(idx 14)</span></td><td><code>50</code></td><td>Bank B</td><td>V5 · Cymbal</td><td><span class='tag'>CYM</span></td><td>Kit N+1</td><td>Extra Cymbal / FM Hit</td></tr>
+      <tr><td><strong>Pad 32</strong> <span class='dim'>(idx 15)</span></td><td><code>51</code></td><td>Bank B</td><td>V4 · Snare</td><td><span class='tag'>SNARE</span></td><td>Kit N+2</td><td>Rim / Break Snare</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="s2-knobs">6. Synth 2 — LXR-02 Complete Knob Reference (Pages -2 to +2)</h2>
+<div class="grid2">
+  <div class='card'><div class='card-hd'><span class='pill pill-purple'>Page -2 · PURPLE</span><strong>Kit Morph, Global Crunch &amp; Randomization</strong><span class='dim' style='margin-left:auto'>Shift+Knob = Control-All 16 Pads</span></div><table><thead><tr><th style='width:60px'>Knob</th><th style='width:185px'>Parameter</th><th>Behavior</th></tr></thead><tbody><tr><td><strong>K1</strong></td><td><code>KIT A [div=4]</code></td><td>Select Factory Kit A (0..84), syncs Preset View highlight</td></tr>
+<tr><td><strong>K2</strong></td><td><code>KIT B [div=4]</code></td><td>Select Factory Kit B (0..84) for morphing</td></tr>
+<tr><td><strong>K3</strong></td><td><code>KIT MORPH</code></td><td>Smooth 0..127 morph between Kit A &amp; Kit B</td></tr>
+<tr><td><strong>K4</strong></td><td><code>RND PITCH</code></td><td>Per-hit pitch randomization (selected pad / Control-All)</td></tr>
+<tr><td><strong>K5</strong></td><td><code>RND FILTER</code></td><td>Per-hit filter cutoff randomization</td></tr>
+<tr><td><strong>K6</strong></td><td><code>RND DECAY</code></td><td>Per-hit amp decay randomization</td></tr>
+<tr><td><strong>K7</strong></td><td><code>X-MOD AMT</code></td><td>Cross-mod depth (auto-enables V1 source &amp; sidechain ducking when active)</td></tr>
+<tr><td><strong>K8</strong></td><td><code>GLOBAL DECIM</code></td><td>Master sample-rate decimation across kit</td></tr></tbody></table></div><div class='card'><div class='card-hd'><span class='pill pill-blue'>Page -1 · BLUE</span><strong>LFO, Velocity Modulation &amp; Choke</strong><span class='dim' style='margin-left:auto'>Shift+Knob = Control-All 16 Pads</span></div><table><thead><tr><th style='width:60px'>Knob</th><th style='width:185px'>Parameter</th><th>Behavior</th></tr></thead><tbody><tr><td><strong>K1</strong></td><td><code>LFO FREQ</code></td><td>Voice LFO frequency</td></tr>
+<tr><td><strong>K2</strong></td><td><code>LFO AMOUNT</code></td><td>Voice LFO modulation depth</td></tr>
+<tr><td><strong>K3</strong></td><td><code>LFO WAVE [div=8]</code></td><td>0:Sine 1:Tri 2:SawUp 3:SawDn 4:Rect 5:Noise 6:ExpUp 7:ExpDn</td></tr>
+<tr><td><strong>K4</strong></td><td><code>LFO TARGET [div=4]</code></td><td>Modulation destination within voice (turns LFO active)</td></tr>
+<tr><td><strong>K5</strong></td><td><code>LFO MODE [div=8]</code></td><td>0:Trig · 1:Hold · 2:One-Shot · 3:Half</td></tr>
+<tr><td><strong>K6</strong></td><td><code>VEL MOD AMT</code></td><td>Velocity modulation amount</td></tr>
+<tr><td><strong>K7</strong></td><td><code>VEL DEST [div=4]</code></td><td>Velocity modulation destination within voice</td></tr>
+<tr><td><strong>K8</strong></td><td><code>CHOKE GRP [div=8]</code></td><td>0:Off · 1..4:Mutual choke groups 1–4</td></tr></tbody></table></div><div class='card'><div class='card-hd'><span class='pill pill-yellow'>Page 0 · YELLOW</span><strong>Core Voice Sound (Silkscreen Aligned)</strong><span class='dim' style='margin-left:auto'>Shift+Knob = Control-All 16 Pads</span></div><table><thead><tr><th style='width:60px'>Knob</th><th style='width:185px'>Parameter</th><th>Behavior</th></tr></thead><tbody><tr><td><strong>K1</strong></td><td><code>PITCH</code></td><td>Coarse oscillator pitch (per pad)</td></tr>
+<tr><td><strong>K2</strong></td><td><code>OSC WAVE [div=8]</code></td><td>0:Sine 1:Tri 2:Saw 3:Rect 4:Noise 5:PWM</td></tr>
+<tr><td><strong>K3</strong></td><td><code>DECAY</code></td><td>Amp decay (Pad 22 edits Closed Hat decay; Pad 23 edits Open Hat decay)</td></tr>
+<tr><td><strong>K4</strong></td><td><code>ATTACK</code></td><td>Amp envelope attack time</td></tr>
+<tr><td><strong>K5</strong></td><td><code>CUTOFF</code></td><td>SVF filter cutoff (auto-enables LP if Filter Type was Off)</td></tr>
+<tr><td><strong>K6</strong></td><td><code>RESONANCE</code></td><td>SVF filter resonance (auto-enables LP if Filter Type was Off)</td></tr>
+<tr><td><strong>K7</strong></td><td><code>MOD AMT / GAIN</code></td><td>Drum/Snare: Pitch Env depth · Cym/Hat: Mod Osc 1 Gain</td></tr>
+<tr><td><strong>K8</strong></td><td><code>SHAPER DRIVE</code></td><td>Voice overdrive saturation</td></tr></tbody></table></div><div class='card'><div class='card-hd'><span class='pill pill-orange'>Page +2 · ORANGE</span><strong>Filter Type, Waveshaper, Crush &amp; Mix</strong><span class='dim' style='margin-left:auto'>Shift+Knob = Control-All 16 Pads</span></div><table><thead><tr><th style='width:60px'>Knob</th><th style='width:185px'>Parameter</th><th>Behavior</th></tr></thead><tbody><tr><td><strong>K1</strong></td><td><code>VOLUME</code></td><td>Per-pad output level (under Master Volume)</td></tr>
+<tr><td><strong>K2</strong></td><td><code>PAN</code></td><td>Stereo panning (64 = center)</td></tr>
+<tr><td><strong>K3</strong></td><td><code>VOICE DECIM</code></td><td>Per-pad sample-rate decimator</td></tr>
+<tr><td><strong>K4</strong></td><td><code>BITCRUSH [div=8]</code></td><td>Per-pad bit depth reduction (0:Off .. 15)</td></tr>
+<tr><td><strong>K5</strong></td><td><code>FILTER TYPE [div=8]</code></td><td>0:LP · 1:HP · 2:BP · 3:UBP · 4:Notch · 5:Peak · 6:LP2 · 7:Off</td></tr>
+<tr><td><strong>K6</strong></td><td><code>FILTER DRIVE</code></td><td>SVF internal filter drive</td></tr>
+<tr><td><strong>K7</strong></td><td><code>TILT EQ</code></td><td>Dark (&lt;64) to Bright (&gt;64) tilt filter</td></tr>
+<tr><td><strong>K8</strong></td><td><code>SHAPER [div=8]</code></td><td>0:LXR · 1:Fold · 2:Clip · 3:Asym · 4:Rect · 5:Fuzz · 6:Tape · 7:SoftFold · 8:Bite</td></tr></tbody></table></div>
+</div>
+
+<div class="card">
+  <div class="card-hd"><span class="pill pill-cyan">Page +1 · CYAN DIAGNOSTIC</span><strong>Topology-Specific FM, Modulator, Noise &amp; Click Transient Controls</strong><span class='dim' style='margin-left:auto'>Shift+Knob = Control-All 16 Pads</span></div>
+  <table>
+    <thead><tr><th style="width:60px">Knob</th><th>V1–V3 · DRUM</th><th>V4 · SNARE</th><th>V5 · CYMBAL</th><th>V6 · HI-HAT (CL/OP)</th></tr></thead>
+    <tbody>
+      <tr><td><strong>K1</strong></td><td>FM Freq</td><td>Noise Freq</td><td>Mod Osc 1 Freq</td><td>Mod Osc 1 Freq</td></tr>
+      <tr><td><strong>K2</strong></td><td>FM Amount</td><td>Osc / Noise Mix</td><td>Mod Osc 1 Gain</td><td>Mod Osc 1 Gain</td></tr>
+      <tr><td><strong>K3</strong></td><td>Mod Wave [div=8] (0..5)</td><td>EG Repeat (0..15)</td><td>Mod Osc 2 Freq</td><td>Mod Osc 2 Freq</td></tr>
+      <tr><td><strong>K4</strong></td><td>Pitch Env Decay</td><td>Pitch Env Decay</td><td>Mod Osc 2 Gain</td><td>Mod Osc 2 Gain</td></tr>
+      <tr><td><strong>K5</strong></td><td>Mix / FM Toggle [div=8]</td><td>Pitch Env Slope</td><td>EG Repeat (0..15)</td><td>Open Hat Decay</td></tr>
+      <tr><td><strong>K6</strong></td><td>Transient Wave [div=8]</td><td>Transient Wave [div=8]</td><td>Transient Wave [div=8]</td><td>Transient Wave [div=8]</td></tr>
+      <tr><td><strong>K7</strong></td><td>Transient Vol</td><td>Transient Vol</td><td>Transient Vol</td><td>Transient Vol</td></tr>
+      <tr><td><strong>K8</strong></td><td>Transient Freq</td><td>Transient Freq</td><td>Transient Freq</td><td>Transient Freq</td></tr>
+    </tbody>
+  </table>
+  <p class="dim" style="margin-top:8px">
+    <strong>Transient Waves (Page +1 K6, 0..13):</strong> <code>0:SNAP</code> · <code>1:OFFSET</code> · <code>2:CLICK</code> · <code>3:CLICK 2</code> · <code>4:TICK</code> · <code>5:KICK</code> · <code>6:RIM</code> · <code>7:DRIP</code> · <code>8:HAT</code> · <code>9:CLAP</code> · <code>10:KICK 2</code> · <code>11:SNARE</code> · <code>12:TOM</code> · <code>13:SNAP 2</code>
+  </p>
+</div>
+
+<h2 id="midi-thru">7. 4-Mode MIDI Thru &amp; Stability Fixes (Circuit Hacks)</h2>
+<div class="card">
+  <p>Open <strong>Advanced Setup</strong> (Shift + Save / Setup) and press <strong>Duplicate</strong> (Button 24, LED 56) to cycle through four persistent MIDI Thru jack modes (saved across power cycles in settings):</p>
+  <table>
+    <thead><tr><th>Mode</th><th>Duplicate LED</th><th>MIDI Thru Jack Output</th></tr></thead>
+    <tbody>
+      <tr><td><strong>1. Thru</strong> <span class="dim">(default)</span></td><td>Dim Red</td><td>Hardware copy of DIN MIDI In</td></tr>
+      <tr><td><strong>2. Out 2</strong></td><td>Green</td><td>Second MIDI Output carrying the Circuit Tracks' own generated MIDI</td></tr>
+      <tr><td><strong>3. Merge</strong></td><td><span class="pill pill-orange">Yellow</span></td><td>Software merge of DIN MIDI In + Circuit Tracks' generated MIDI <em>(disable Clock Tx if syncing externally; SysEx excluded)</em></td></tr>
+      <tr><td><strong>4. Filter</strong></td><td><span class="pill pill-blue">Blue</span></td><td>DIN MIDI In <strong>minus</strong> channels listened to by Synth 1/2, MIDI 1/2, Drums &amp; Ch 16 Project (Circuit's own MIDI muted on Thru jack)</td></tr>
+    </tbody>
+  </table>
+  <p class="dim" style="margin-top:8px"><strong>Stock Ch 16 CC 27 / NRPN 1:27 Crash Fix:</strong> Receiving CC 27 or NRPN 1:27 on the project channel (e.g., from a Circuit Rhythm toggling -12 dB trim) is safely ignored instead of jumping past the stock master parameter handler table.</p>
+</div>
+
+<h2 id="midi-cc">8. Full MIDI CC &amp; Per-Pad NRPN Reference</h2>
+<div class="grid2">
+  <div class="card">
+    <h3 style="margin-top:0"><span class="pill pill-cyan">SYNTH 1</span> Warps Parasites MIDI CCs (Rx Channel, default Ch 1)</h3>
+    <table>
+      <thead><tr><th>CC #</th><th>Parameter</th><th>CC #</th><th>Parameter</th></tr></thead>
+      <tbody>
+        <tr><td><code>1</code></td><td>Mod Wheel &rarr; Timbre Boost</td><td><code>25</code></td><td>Page +2 K4 · LFO Wave (0..3)</td></tr>
+        <tr><td><code>5</code></td><td>Portamento / Glide (alias CC 27)</td><td><code>26</code></td><td>Page +2 K1 · Voice Mode (0..3)</td></tr>
+        <tr><td><code>7</code></td><td>Track Volume (alias CC 29)</td><td><code>27 / 28 / 29</code></td><td>Glide / FB-Width / Patch Vol</td></tr>
+        <tr><td><code>9 / 30</code></td><td>Audio Input Source (0..9)</td><td><code>31 / 33</code></td><td>Ext Role (Mod/Car) / Ext Gate (Key/Live FX)</td></tr>
+        <tr><td><code>10 / 38</code></td><td>Stereo Pan (64 = center)</td><td><code>34–37</code></td><td>Ext Gain / Bias / Sub-Noise / Vel Sens</td></tr>
+        <tr><td><code>14–17</code></td><td>Attack / Sustain / Mod Decay / Env Split</td><td><code>39 / 40 / 41</code></td><td>LFO&rarr;Pitch / Fine Tune / Osc 1 Drive</td></tr>
+        <tr><td><code>18</code></td><td>Filter Type (0..3)</td><td><code>64</code></td><td>Sustain Pedal (&ge;64 Hold)</td></tr>
+        <tr><td><code>19–21</code></td><td>Keytrack / Osc2 Ratio / Dry-Wet</td><td><code>71 / 73 / 74 / 75 / 79</code></td><td>GM Filter Reso, Atk, Cut, Dec, Sus</td></tr>
+        <tr><td><code>22–24</code></td><td>LFO Rate / LFO&rarr;Timbre / LFO&rarr;Cutoff</td><td><code>80–87</code></td><td>Algo / Timbre / CarrShp / ModLvl / Cut / Res / EnvMod / Dec</td></tr>
+        <tr><td><code>120 / 123</code></td><td>All Sound Off / All Notes Off</td><td><code>—</code></td><td>All Warps CCs require Setup CC Rx = ON</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0"><span class="pill pill-green">SYNTH 2</span> LXR-02 CCs &amp; NRPNs (Rx Channel, default Ch 2)</h3>
+    <table>
+      <thead><tr><th>CC / NRPN</th><th>Parameter</th><th>CC / NRPN</th><th>Parameter</th></tr></thead>
+      <tbody>
+        <tr><td><code>14</code></td><td>Target Pad (0..15) / &ge;16 Control-All</td><td><code>50–57</code></td><td>Page -1 K1–K8 (LFO, Vel, Choke)</td></tr>
+        <tr><td><code>15 / 16</code></td><td>Kit A / Kit B Select (0..84)</td><td><code>58–61</code></td><td>Page -2 K4–K7 (Rnd Pitch/Filt/Dec, X-Amt)</td></tr>
+        <tr><td><code>17 / 18</code></td><td>Kit Morph / Global Decimation (Page -2 K8)</td><td><code>62 / 63</code></td><td>Osc PWM / Amp Env Slope</td></tr>
+        <tr><td><code>20–27</code></td><td>Page 0 K1–K8 (Pitch..Shaper Drive)</td><td><code>65 / 66</code></td><td>X-Mod Source / Osc Fine Tune</td></tr>
+        <tr><td><code>33–37</code></td><td>Page +1 K1–K5 (FM/Mod/Open)</td><td><code>67–69</code></td><td>X-Mod Mode / Gate / Rnd Pan</td></tr>
+        <tr><td><code>39–41</code></td><td>Page +1 K6–K8 (Transient W/V/F)</td><td><code>7 / 10 / 71 / 73–75</code></td><td>GM Vol / Pan / Reso / Atk / Cut / Dec</td></tr>
+        <tr><td><code>42–49</code></td><td>Page +2 K1–K8 (Vol..Waveshaper)</td><td><code>80–87</code></td><td>Active-Page Knobs K1–K8</td></tr>
+        <tr><td><code>102–117</code></td><td>Direct 16-Pad Volume Mixer</td><td><code>120 / 123</code></td><td>Choke All Voices / Notes Off</td></tr>
+      </tbody>
+    </table>
+    <p class="dim" style="margin-top:8px"><strong>Per-Pad Direct NRPN:</strong> Send <code>CC 99 = Pad (0..15)</code> (or <code>16</code> for Control-All) &rarr; <code>CC 98 = Param CC#</code> &rarr; <code>CC 6 = Value (0..127)</code> to automate any individual drum sound cleanly on one MIDI channel without changing UI pad focus.</p>
+  </div>
+</div>
+
+<h2 id="presets">9. Factory Preset &amp; Kit Directories</h2>
+<div class="grid2">
+  <div class="card">
+    <h3 style="margin-top:0">Synth 1 — 64 Warps Parasites Presets (&#9733; Boot Default = Preset 0 · Page 3 = Audio Input Matrix)</h3>
+    <div class="scroll-tbl">
+      <table>
+        <thead><tr><th>#</th><th>Preset View Location</th><th>Name</th><th>Algorithm &amp; Input Routing</th></tr></thead>
+        <tbody>
+          <tr class="boot-hi"><td>0 &#9733;</td><td><code>Page 1 · Pad 1</code></td><td><strong>XFOLDINIT</strong></td><td>0 · Cross-Fold</td></tr>
+          <tr><td>1</td><td><code>Page 1 · Pad 2</code></td><td><strong>BUCHLA_LD</strong></td><td>0 · Cross-Fold (Ladder 24)</td></tr>
+          <tr><td>2</td><td><code>Page 1 · Pad 3</code></td><td><strong>SERGE_BS</strong></td><td>0 · Cross-Fold (Mono)</td></tr>
+          <tr><td>3</td><td><code>Page 1 · Pad 4</code></td><td><strong>RUBBERFLD</strong></td><td>0 · Cross-Fold (Legato)</td></tr>
+          <tr><td>4</td><td><code>Page 1 · Pad 5</code></td><td><strong>HOLLOWKEY</strong></td><td>0 · Cross-Fold</td></tr>
+          <tr><td>5</td><td><code>Page 1 · Pad 6</code></td><td><strong>WARPFANG</strong></td><td>0 · Cross-Fold (Unison 4)</td></tr>
+          <tr><td>6</td><td><code>Page 1 · Pad 7</code></td><td><strong>GLASSFOLD</strong></td><td>0 · Cross-Fold</td></tr>
+          <tr><td>7</td><td><code>Page 1 · Pad 8</code></td><td><strong>SUBSMASH</strong></td><td>0 · Cross-Fold (Mono)</td></tr>
+          <tr><td>8</td><td><code>Page 1 · Pad 9</code></td><td><strong>RINGBELL</strong></td><td>1 · Ring Mod</td></tr>
+          <tr><td>9</td><td><code>Page 1 · Pad 10</code></td><td><strong>DALEKMOR</strong></td><td>1 · Ring Mod (Mono)</td></tr>
+          <tr><td>10</td><td><code>Page 1 · Pad 11</code></td><td><strong>IRONCLAD</strong></td><td>1 · Ring Mod</td></tr>
+          <tr><td>11</td><td><code>Page 1 · Pad 12</code></td><td><strong>CHIMERNG</strong></td><td>1 · Ring Mod</td></tr>
+          <tr><td>12</td><td><code>Page 1 · Pad 13</code></td><td><strong>ANALOG_RM</strong></td><td>1 · Ring Mod</td></tr>
+          <tr><td>13</td><td><code>Page 1 · Pad 14</code></td><td><strong>GONG_ZDF</strong></td><td>1 · Ring Mod</td></tr>
+          <tr><td>14</td><td><code>Page 1 · Pad 15</code></td><td><strong>ACIDRING</strong></td><td>1 · Ring Mod (Mono)</td></tr>
+          <tr><td>15</td><td><code>Page 1 · Pad 16</code></td><td><strong>WOODPERC</strong></td><td>1 · Ring Mod</td></tr>
+          <tr><td>16</td><td><code>Page 1 · Pad 17</code></td><td><strong>TZFM_EP</strong></td><td>2 · TZ-FM</td></tr>
+          <tr><td>17</td><td><code>Page 1 · Pad 18</code></td><td><strong>TZ_BASS</strong></td><td>2 · TZ-FM (Mono)</td></tr>
+          <tr><td>18</td><td><code>Page 1 · Pad 19</code></td><td><strong>FM_PLUCK</strong></td><td>2 · TZ-FM</td></tr>
+          <tr><td>19</td><td><code>Page 1 · Pad 20</code></td><td><strong>MARIMBAFM</strong></td><td>2 · TZ-FM</td></tr>
+          <tr><td>20</td><td><code>Page 1 · Pad 21</code></td><td><strong>CRYSTALPD</strong></td><td>2 · TZ-FM</td></tr>
+          <tr><td>21</td><td><code>Page 1 · Pad 22</code></td><td><strong>METALZFM</strong></td><td>2 · TZ-FM</td></tr>
+          <tr><td>22</td><td><code>Page 1 · Pad 23</code></td><td><strong>UNISONFM</strong></td><td>2 · TZ-FM (Unison 4)</td></tr>
+          <tr><td>23</td><td><code>Page 1 · Pad 24</code></td><td><strong>CYBERLEAD</strong></td><td>2 · TZ-FM (Mono)</td></tr>
+          <tr><td>24</td><td><code>Page 1 · Pad 25</code></td><td><strong>VOCODER_0</strong></td><td>3 · Vocoder</td></tr>
+          <tr><td>25</td><td><code>Page 1 · Pad 26</code></td><td><strong>TALKCHORD</strong></td><td>3 · Vocoder</td></tr>
+          <tr><td>26</td><td><code>Page 1 · Pad 27</code></td><td><strong>ROBOT_VX</strong></td><td>3 · Vocoder (Unison 4)</td></tr>
+          <tr><td>27</td><td><code>Page 1 · Pad 28</code></td><td><strong>FEM_CHOIR</strong></td><td>3 · Vocoder</td></tr>
+          <tr><td>28</td><td><code>Page 1 · Pad 29</code></td><td><strong>DEEP_BASS</strong></td><td>3 · Vocoder (Mono)</td></tr>
+          <tr><td>29</td><td><code>Page 1 · Pad 30</code></td><td><strong>S2_VOCOD</strong></td><td>3 · Vocoder (Ext: LXR-02 &rarr; Mod, Keyed)</td></tr>
+          <tr><td>30</td><td><code>Page 1 · Pad 31</code></td><td><strong>IN1_VOCOD</strong></td><td>3 · Vocoder (Ext: Audio In 1 &rarr; Mod, Keyed)</td></tr>
+          <tr><td>31</td><td><code>Page 1 · Pad 32</code></td><td><strong>DRUM_VOCO</strong></td><td>3 · Vocoder (Ext: All Drums &rarr; Mod, Keyed)</td></tr>
+          <tr><td>32</td><td><code>Page 2 · Pad 1</code></td><td><strong>CHEB_WAVE</strong></td><td>4 · Chebyshev</td></tr>
+          <tr><td>33</td><td><code>Page 2 · Pad 2</code></td><td><strong>ORGN_CHEB</strong></td><td>4 · Chebyshev</td></tr>
+          <tr><td>34</td><td><code>Page 2 · Pad 3</code></td><td><strong>HARMONIX</strong></td><td>4 · Chebyshev</td></tr>
+          <tr><td>35</td><td><code>Page 2 · Pad 4</code></td><td><strong>BRASS_CHB</strong></td><td>4 · Chebyshev</td></tr>
+          <tr><td>36</td><td><code>Page 2 · Pad 5</code></td><td><strong>TUBULAR_T</strong></td><td>4 · Chebyshev</td></tr>
+          <tr><td>37</td><td><code>Page 2 · Pad 6</code></td><td><strong>GROWLPOLY</strong></td><td>4 · Chebyshev</td></tr>
+          <tr><td>38</td><td><code>Page 2 · Pad 7</code></td><td><strong>VOWEL_CHB</strong></td><td>4 · Chebyshev</td></tr>
+          <tr><td>39</td><td><code>Page 2 · Pad 8</code></td><td><strong>SLAP_CHEB</strong></td><td>4 · Chebyshev (Mono)</td></tr>
+          <tr><td>40</td><td><code>Page 2 · Pad 9</code></td><td><strong>FREQSH_0</strong></td><td>5 · Freq Shifter</td></tr>
+          <tr><td>41</td><td><code>Page 2 · Pad 10</code></td><td><strong>SHFT_BELL</strong></td><td>5 · Freq Shifter</td></tr>
+          <tr><td>42</td><td><code>Page 2 · Pad 11</code></td><td><strong>BARBER_FB</strong></td><td>5 · Freq Shifter</td></tr>
+          <tr><td>43</td><td><code>Page 2 · Pad 12</code></td><td><strong>DOWNSHFT</strong></td><td>5 · Freq Shifter (Mono)</td></tr>
+          <tr><td>44</td><td><code>Page 2 · Pad 13</code></td><td><strong>ALIEN_SSB</strong></td><td>5 · Freq Shifter</td></tr>
+          <tr><td>45</td><td><code>Page 2 · Pad 14</code></td><td><strong>PHAS_DRFT</strong></td><td>5 · Freq Shifter</td></tr>
+          <tr><td>46</td><td><code>Page 2 · Pad 15</code></td><td><strong>METALKICK</strong></td><td>5 · Freq Shifter (Mono)</td></tr>
+          <tr><td>47</td><td><code>Page 2 · Pad 16</code></td><td><strong>EXT_SHFT</strong></td><td>5 · Freq Shifter (Ext: LXR-02 &rarr; Car, Live FX)</td></tr>
+          <tr><td>48</td><td><code>Page 2 · Pad 17</code></td><td><strong>DOPPLER_0</strong></td><td>6 · Doppler</td></tr>
+          <tr><td>49</td><td><code>Page 2 · Pad 18</code></td><td><strong>ORBIT_PAD</strong></td><td>6 · Doppler</td></tr>
+          <tr><td>50</td><td><code>Page 2 · Pad 19</code></td><td><strong>JET_PLANE</strong></td><td>6 · Doppler (Unison 4)</td></tr>
+          <tr><td>51</td><td><code>Page 2 · Pad 20</code></td><td><strong>DOPPL_KEY</strong></td><td>6 · Doppler</td></tr>
+          <tr><td>52</td><td><code>Page 2 · Pad 21</code></td><td><strong>WHIRL_BS</strong></td><td>6 · Doppler (Mono)</td></tr>
+          <tr><td>53</td><td><code>Page 2 · Pad 22</code></td><td><strong>RADAR_3D</strong></td><td>6 · Doppler</td></tr>
+          <tr><td>54</td><td><code>Page 2 · Pad 23</code></td><td><strong>S2_ORBIT</strong></td><td>6 · Doppler (Ext: LXR-02 &rarr; Car, Live FX)</td></tr>
+          <tr><td>55</td><td><code>Page 2 · Pad 24</code></td><td><strong>IN12_3D</strong></td><td>6 · Doppler (Ext: Audio In 1+2 &rarr; Car, Live FX)</td></tr>
+          <tr><td>56</td><td><code>Page 2 · Pad 25</code></td><td><strong>BITMANGLE</strong></td><td>7 · Bit / Cmp</td></tr>
+          <tr><td>57</td><td><code>Page 2 · Pad 26</code></td><td><strong>COMPARATOR</strong></td><td>7 · Bit / Cmp (Mono)</td></tr>
+          <tr><td>58</td><td><code>Page 2 · Pad 27</code></td><td><strong>XOR_CYBER</strong></td><td>7 · Bit / Cmp</td></tr>
+          <tr><td>59</td><td><code>Page 2 · Pad 28</code></td><td><strong>LADDER_SC</strong></td><td>0 · Cross-Fold (Mono Ladder Scream)</td></tr>
+          <tr><td>60</td><td><code>Page 2 · Pad 29</code></td><td><strong>S2_CRUSH</strong></td><td>7 · Bit / Cmp (Ext: LXR-02 &rarr; Mod, Live FX)</td></tr>
+          <tr><td>61</td><td><code>Page 2 · Pad 30</code></td><td><strong>DRM_SMASH</strong></td><td>0 · Cross-Fold (Ext: All Drums &rarr; Car, Live FX)</td></tr>
+          <tr><td>62</td><td><code>Page 2 · Pad 31</code></td><td><strong>IN1_FLDFX</strong></td><td>0 · Cross-Fold (Ext: Audio In 1 &rarr; Car, Live FX)</td></tr>
+          <tr><td>63</td><td><code>Page 2 · Pad 32</code></td><td><strong>DRY_FILTR</strong></td><td>0 · Cross-Fold (Ext: Audio In 1+2 &rarr; Car, Live FX)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Synth 2 — 85 Erica Synths LXR-02 Kits (&#9733; Boot Default = Kit 0)</h3>
+    <div class="scroll-tbl">
+      <table>
+        <thead><tr><th>#</th><th>Preset View Location</th><th>Kit Name</th></tr></thead>
+        <tbody><tr class="boot-hi"><td>0 &#9733;</td><td><code>Page 1 · Pad 1</code></td><td><strong>Badonka</strong></td></tr>
+<tr><td>1</td><td><code>Page 1 · Pad 2</code></td><td><strong>Shortcir</strong></td></tr>
+<tr><td>2</td><td><code>Page 1 · Pad 3</code></td><td><strong>Dubees</strong></td></tr>
+<tr><td>3</td><td><code>Page 1 · Pad 4</code></td><td><strong>Metroid</strong></td></tr>
+<tr><td>4</td><td><code>Page 1 · Pad 5</code></td><td><strong>BLUMP404</strong></td></tr>
+<tr><td>5</td><td><code>Page 1 · Pad 6</code></td><td><strong>Woodstyk</strong></td></tr>
+<tr><td>6</td><td><code>Page 1 · Pad 7</code></td><td><strong>BOW</strong></td></tr>
+<tr><td>7</td><td><code>Page 1 · Pad 8</code></td><td><strong>Karpcore</strong></td></tr>
+<tr><td>8</td><td><code>Page 1 · Pad 9</code></td><td><strong>String</strong></td></tr>
+<tr><td>9</td><td><code>Page 1 · Pad 10</code></td><td><strong>Zartan</strong></td></tr>
+<tr><td>10</td><td><code>Page 1 · Pad 11</code></td><td><strong>Polydrum</strong></td></tr>
+<tr><td>11</td><td><code>Page 1 · Pad 12</code></td><td><strong>Dirtbag</strong></td></tr>
+<tr><td>12</td><td><code>Page 1 · Pad 13</code></td><td><strong>Broke</strong></td></tr>
+<tr><td>13</td><td><code>Page 1 · Pad 14</code></td><td><strong>Nervous</strong></td></tr>
+<tr><td>14</td><td><code>Page 1 · Pad 15</code></td><td><strong>Slapper</strong></td></tr>
+<tr><td>15</td><td><code>Page 1 · Pad 16</code></td><td><strong>Hacked</strong></td></tr>
+<tr><td>16</td><td><code>Page 1 · Pad 17</code></td><td><strong>Udusmack</strong></td></tr>
+<tr><td>17</td><td><code>Page 1 · Pad 18</code></td><td><strong>Robowasp</strong></td></tr>
+<tr><td>18</td><td><code>Page 1 · Pad 19</code></td><td><strong>NuYork</strong></td></tr>
+<tr><td>19</td><td><code>Page 1 · Pad 20</code></td><td><strong>8-bit</strong></td></tr>
+<tr><td>20</td><td><code>Page 1 · Pad 21</code></td><td><strong>Warmtube</strong></td></tr>
+<tr><td>21</td><td><code>Page 1 · Pad 22</code></td><td><strong>Clickity</strong></td></tr>
+<tr><td>22</td><td><code>Page 1 · Pad 23</code></td><td><strong>VHS</strong></td></tr>
+<tr><td>23</td><td><code>Page 1 · Pad 24</code></td><td><strong>MillsBel</strong></td></tr>
+<tr><td>24</td><td><code>Page 1 · Pad 25</code></td><td><strong>FreakUFO</strong></td></tr>
+<tr><td>25</td><td><code>Page 1 · Pad 26</code></td><td><strong>Brownie</strong></td></tr>
+<tr><td>26</td><td><code>Page 1 · Pad 27</code></td><td><strong>Clunk</strong></td></tr>
+<tr><td>27</td><td><code>Page 1 · Pad 28</code></td><td><strong>Atarist</strong></td></tr>
+<tr><td>28</td><td><code>Page 1 · Pad 29</code></td><td><strong>Napalm</strong></td></tr>
+<tr><td>29</td><td><code>Page 1 · Pad 30</code></td><td><strong>Steelbar</strong></td></tr>
+<tr><td>30</td><td><code>Page 1 · Pad 31</code></td><td><strong>Sawer</strong></td></tr>
+<tr><td>31</td><td><code>Page 1 · Pad 32</code></td><td><strong>Junglist</strong></td></tr>
+<tr><td>32</td><td><code>Page 2 · Pad 1</code></td><td><strong>Faxmach</strong></td></tr>
+<tr><td>33</td><td><code>Page 2 · Pad 2</code></td><td><strong>Sizzurp</strong></td></tr>
+<tr><td>34</td><td><code>Page 2 · Pad 3</code></td><td><strong>Liu Dang</strong></td></tr>
+<tr><td>35</td><td><code>Page 2 · Pad 4</code></td><td><strong>Replicnt</strong></td></tr>
+<tr><td>36</td><td><code>Page 2 · Pad 5</code></td><td><strong>JuraPark</strong></td></tr>
+<tr><td>37</td><td><code>Page 2 · Pad 6</code></td><td><strong>Tetrix</strong></td></tr>
+<tr><td>38</td><td><code>Page 2 · Pad 7</code></td><td><strong>Drumtrix</strong></td></tr>
+<tr><td>39</td><td><code>Page 2 · Pad 8</code></td><td><strong>Submarin</strong></td></tr>
+<tr><td>40</td><td><code>Page 2 · Pad 9</code></td><td><strong>Autobot</strong></td></tr>
+<tr><td>41</td><td><code>Page 2 · Pad 10</code></td><td><strong>FlipPhon</strong></td></tr>
+<tr><td>42</td><td><code>Page 2 · Pad 11</code></td><td><strong>BitJazz</strong></td></tr>
+<tr><td>43</td><td><code>Page 2 · Pad 12</code></td><td><strong>Zubat</strong></td></tr>
+<tr><td>44</td><td><code>Page 2 · Pad 13</code></td><td><strong>Nightcit</strong></td></tr>
+<tr><td>45</td><td><code>Page 2 · Pad 14</code></td><td><strong>Simmoner</strong></td></tr>
+<tr><td>46</td><td><code>Page 2 · Pad 15</code></td><td><strong>Roterdam</strong></td></tr>
+<tr><td>47</td><td><code>Page 2 · Pad 16</code></td><td><strong>Amazona</strong></td></tr>
+<tr><td>48</td><td><code>Page 2 · Pad 17</code></td><td><strong>Errorcod</strong></td></tr>
+<tr><td>49</td><td><code>Page 2 · Pad 18</code></td><td><strong>Banzaii</strong></td></tr>
+<tr><td>50</td><td><code>Page 2 · Pad 19</code></td><td><strong>Tanker</strong></td></tr>
+<tr><td>51</td><td><code>Page 2 · Pad 20</code></td><td><strong>Loadin</strong></td></tr>
+<tr><td>52</td><td><code>Page 2 · Pad 21</code></td><td><strong>Railgun</strong></td></tr>
+<tr><td>53</td><td><code>Page 2 · Pad 22</code></td><td><strong>DynaSnr</strong></td></tr>
+<tr><td>54</td><td><code>Page 2 · Pad 23</code></td><td><strong>Berliner</strong></td></tr>
+<tr><td>55</td><td><code>Page 2 · Pad 24</code></td><td><strong>MegaDriv</strong></td></tr>
+<tr><td>56</td><td><code>Page 2 · Pad 25</code></td><td><strong>Delorean</strong></td></tr>
+<tr><td>57</td><td><code>Page 2 · Pad 26</code></td><td><strong>Burner</strong></td></tr>
+<tr><td>58</td><td><code>Page 2 · Pad 27</code></td><td><strong>Robokop</strong></td></tr>
+<tr><td>59</td><td><code>Page 2 · Pad 28</code></td><td><strong>LinnKrak</strong></td></tr>
+<tr><td>60</td><td><code>Page 2 · Pad 29</code></td><td><strong>Assembly</strong></td></tr>
+<tr><td>61</td><td><code>Page 2 · Pad 30</code></td><td><strong>Octopus</strong></td></tr>
+<tr><td>62</td><td><code>Page 2 · Pad 31</code></td><td><strong>Brownie</strong></td></tr>
+<tr><td>63</td><td><code>Page 2 · Pad 32</code></td><td><strong>Brownie2</strong></td></tr>
+<tr><td>64</td><td><code>Page 3 · Pad 1</code></td><td><strong>Brownie3</strong></td></tr>
+<tr><td>65</td><td><code>Page 3 · Pad 2</code></td><td><strong>VHS</strong></td></tr>
+<tr><td>66</td><td><code>Page 3 · Pad 3</code></td><td><strong>Faxmach</strong></td></tr>
+<tr><td>67</td><td><code>Page 3 · Pad 4</code></td><td><strong>Simmoner</strong></td></tr>
+<tr><td>68</td><td><code>Page 3 · Pad 5</code></td><td><strong>Robowasp</strong></td></tr>
+<tr><td>69</td><td><code>Page 3 · Pad 6</code></td><td><strong>pa:</strong></td></tr>
+<tr><td>70</td><td><code>Page 3 · Pad 7</code></td><td><strong>Railgun</strong></td></tr>
+<tr><td>71</td><td><code>Page 3 · Pad 8</code></td><td><strong>Zubat</strong></td></tr>
+<tr><td>72</td><td><code>Page 3 · Pad 9</code></td><td><strong>Loadin</strong></td></tr>
+<tr><td>73</td><td><code>Page 3 · Pad 10</code></td><td><strong>JuraPark</strong></td></tr>
+<tr><td>74</td><td><code>Page 3 · Pad 11</code></td><td><strong>Dubees</strong></td></tr>
+<tr><td>75</td><td><code>Page 3 · Pad 12</code></td><td><strong>Dubees2</strong></td></tr>
+<tr><td>76</td><td><code>Page 3 · Pad 13</code></td><td><strong>BakedOne</strong></td></tr>
+<tr><td>77</td><td><code>Page 3 · Pad 14</code></td><td><strong>Schiebt</strong></td></tr>
+<tr><td>78</td><td><code>Page 3 · Pad 15</code></td><td><strong>Lectro</strong></td></tr>
+<tr><td>79</td><td><code>Page 3 · Pad 16</code></td><td><strong>Lyserg</strong></td></tr>
+<tr><td>80</td><td><code>Page 3 · Pad 17</code></td><td><strong>Acid</strong></td></tr>
+<tr><td>81</td><td><code>Page 3 · Pad 18</code></td><td><strong>Chimeson</strong></td></tr>
+<tr><td>82</td><td><code>Page 3 · Pad 19</code></td><td><strong>Boom !</strong></td></tr>
+<tr><td>83</td><td><code>Page 3 · Pad 20</code></td><td><strong>Stomp</strong></td></tr>
+<tr><td>84</td><td><code>Page 3 · Pad 21</code></td><td><strong>Kraftwok</strong></td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+</div>
+</body>
+</html>

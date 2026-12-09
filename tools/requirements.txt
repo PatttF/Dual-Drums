@@ -1,0 +1,7 @@
+# Firmware build (tools/build_dual_drum.py) and patch uploader generation/audit
+# (tools/make_patch_uploader.py) require only the Python 3.9+ standard library.
+#
+# Optional dependencies for the full ARM + DSP56300 verification suite
+# (tools/emu_dual_drum.py, tools/emu_dual_exec.py):
+capstone>=5.0
+unicorn>=2.0

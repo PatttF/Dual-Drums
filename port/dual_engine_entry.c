@@ -1,0 +1,1464 @@
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Bare-metal jump-table entry & native DSP56300 mailbox sync for Circuit Tracks dual synth engine (0x0805E000).
+ *
+ * Fixed Thumb-2 branch vectors at ENGINE_BASE:
+ *   +0x00: void     de_init(void)
+ *   +0x04: void     de_note_event(uint32_t track, uint32_t note, uint32_t vel)
+ *   +0x08: uint8_t  de_knob(uint32_t track, int32_t page, uint32_t voice, uint32_t knob, int32_t delta, uint32_t shift)
+ *   +0x0C: uint32_t de_render_block32(uint8_t *out_be24)   [legacy stub returning 0]
+ *   +0x10: void     de_load_preset(uint32_t track, uint32_t preset_idx)
+ *   +0x14: uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
+ *   +0x18: uint32_t de_midi_cc(uint32_t track, uint32_t cc, uint32_t val, uint32_t aux)
+ *   +0x1C: void     de_project_save(uint8_t *tail1000)
+ *   +0x20: void     de_project_load(const uint8_t *tail1000)
+ *   +0x24: uint32_t de_sd_preset_op(uint32_t op, uint32_t track, uint32_t slot)
+ *   +0x28: uint32_t de_sd_storage_exec(uint32_t *req_payload)
+ *   +0x2C: uint32_t de_telemetry_poll(uint8_t *out_syx, uint32_t force)
+ *   +0x30: uint32_t de_telemetry_rx(const uint8_t *buf, uint32_t len)
+ *   +0x34: uint32_t de_pack_components(uint32_t op, const void *ctx)
+ */
+#include <stddef.h>
+#include <stdint.h>
+
+void     warps_init(void);
+void     warps_note_on(uint8_t note, uint8_t vel);
+void     warps_note_off(uint8_t note);
+uint8_t  warps_knob(int8_t page, uint8_t knob, int32_t delta, uint8_t shift);
+void     warps_load_preset(uint32_t idx);
+uint32_t warps_midi_cc(uint8_t cc, uint8_t val, int8_t cur_page);
+void     warps_fill_dsp_state(uint32_t *dst58);
+uint32_t warps_has_active_lfo(void);
+uint32_t warps_lut_sine_q23(uint32_t i);
+uint32_t warps_lut_tanh_q23(uint32_t i);
+uint32_t warps_lut_svf_g_q19(uint32_t i);
+void     warps_get_state(uint8_t *out52);
+void     warps_set_state(const uint8_t *in52);
+void     warps_set_preset_idx(uint8_t idx);
+void     warps_reset_perf_state(void);
+uint8_t  warps_get_preset_idx(void);
+uint8_t  warps_get_ext_src(void);
+uint8_t  warps_get_ext_mode(void);
+uint8_t  warps_get_knob_raw(int8_t page, uint8_t knob, uint8_t shift);
+void     warps_set_knob_raw(int8_t page, uint8_t knob, uint8_t val, uint8_t shift);
+void     warps_set_mixer_muted(uint8_t muted);
+
+void     lxr_init(void);
+void     lxr_note_event(uint8_t note, uint8_t vel);
+uint8_t  lxr_knob(int8_t page, uint8_t voice, uint8_t knob, int32_t delta, uint8_t shift);
+void     lxr_load_kit(uint8_t idx);
+uint32_t lxr_midi_cc(uint8_t cc, uint8_t val, int8_t cur_page, uint8_t cur_voice);
+void     lxr_fill_dsp_state(uint32_t *dst217);
+uint32_t lxr_has_active_mod(void);
+uint8_t  lxr_get_kit_idx(void);
+uint32_t lxr_serialize_project(uint8_t *dst, uint32_t max_len);
+void     lxr_deserialize_project(const uint8_t *src, uint32_t len);
+uint32_t lxr_serialize_full_kit(uint8_t *dst);
+void     lxr_deserialize_full_kit(const uint8_t *src, uint8_t slot);
+void     lxr_set_kit_slot(uint8_t slot);
+uint8_t  lxr_get_knob_raw(int8_t page, uint8_t voice, uint8_t knob);
+void     lxr_set_knob_raw(int8_t page, uint8_t voice, uint8_t knob, uint8_t raw_val, uint8_t shift);
+
+#define WARPS_STATE_WORDS  58u
+#define LXR_STATE_WORDS    217u
+#define TOTAL_STATE_WORDS  (WARPS_STATE_WORDS + LXR_STATE_WORDS) /* 275 */
+
+#define BOOT_LUT_SINE_END  256u
+#define BOOT_LUT_TANH_END  (BOOT_LUT_SINE_END + 257u)            /* 513 */
+#define BOOT_LUT_SVF_END   (BOOT_LUT_TANH_END + 137u)            /* 650 */
+#define BOOT_STATE_END     (BOOT_LUT_SVF_END  + TOTAL_STATE_WORDS) /* 925 */
+#define BOOT_DONE          (BOOT_STATE_END    + 1u)              /* 926 */
+
+static uint32_t dsp_cur[TOTAL_STATE_WORDS];
+static uint32_t dsp_shadow[TOTAL_STATE_WORDS];
+static uint32_t dsp_boot_idx;
+static uint32_t dsp_rr_cursor;
+static uint32_t sync_last_ms;
+static uint8_t  warps_dirty;
+static uint8_t  lxr_dirty;
+static uint8_t  pending_tx;
+static uint8_t  sync_has_tick;
+#ifndef HOST_TEST
+/* Circuit Tracks Mixer view's track-0 mute byte (Synth 1). */
+#define MIX_VIEW_ADDR 0x200447D4u
+#define PARAM_GET ((fn_param_get_t)0x0803542Du)
+typedef const uint8_t *(*fn_param_get_t)(void *store, uint32_t index);
+static uint8_t mixer_mute_seen;
+static uint8_t mixer_mute_synced;
+
+static void sync_warps_mixer_mute(void)
+{
+    uint32_t table = *((volatile const uint32_t *)(uintptr_t)(MIX_VIEW_ADDR + 0x68u));
+    uint32_t store = table ? *((volatile const uint32_t *)(uintptr_t)table) : 0u;
+    const uint8_t *value = store ? PARAM_GET((void *)(uintptr_t)store, 0u) : NULL;
+    uint8_t muted = value ? (*value != 0u) : 0u;
+
+    if (!mixer_mute_synced || muted != mixer_mute_seen) {
+        mixer_mute_seen = muted;
+        mixer_mute_synced = 1u;
+        warps_set_mixer_muted(muted);
+        warps_dirty = 1u;
+    }
+}
+#endif
+
+#ifndef HOST_TEST
+__attribute__((section(".entry"), naked, used))
+void _dual_engine_vectors(void)
+{
+    __asm__ volatile(
+        ".syntax unified\n\t"
+        "b.w de_init\n\t"
+        "b.w de_note_event\n\t"
+        "b.w de_knob\n\t"
+        "b.w de_render_block32\n\t"
+        "b.w de_load_preset\n\t"
+        "b.w de_sync_dsp\n\t"
+        "b.w de_midi_cc\n\t"
+        "b.w de_project_save\n\t"
+        "b.w de_project_load\n\t"
+        "b.w de_sd_preset_op\n\t"
+        "b.w de_sd_storage_exec\n\t"
+        "b.w de_telemetry_poll\n\t"
+        "b.w de_telemetry_rx\n\t"
+        "b.w de_pack_components\n\t"
+    );
+}
+
+__attribute__((used))
+void *memset(void *dst, int c, size_t n)
+{
+    uint8_t *d = (uint8_t *)dst;
+    uint8_t v = (uint8_t)c;
+    if ((((uintptr_t)d & 3u) == 0u) && n >= 4u) {
+        uint32_t w = (uint32_t)v * 0x01010101u;
+        uint32_t *dw = (uint32_t *)d;
+        while (n >= 4u) {
+            *dw++ = w;
+            n -= 4u;
+        }
+        d = (uint8_t *)dw;
+    }
+    while (n--) *d++ = v;
+    return dst;
+}
+
+__attribute__((used))
+void *memcpy(void *dst, const void *src, size_t n)
+{
+    uint8_t *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+    if (((((uintptr_t)d | (uintptr_t)s) & 3u) == 0u) && n >= 4u) {
+        uint32_t *dw = (uint32_t *)d;
+        const uint32_t *sw = (const uint32_t *)s;
+        while (n >= 4u) {
+            *dw++ = *sw++;
+            n -= 4u;
+        }
+        d = (uint8_t *)dw;
+        s = (const uint8_t *)sw;
+    }
+    while (n--) *d++ = *s++;
+    return dst;
+}
+#endif
+
+#ifndef HOST_TEST
+extern uint8_t __bss_start[];
+extern uint8_t __bss_end[];
+#endif
+
+static uint32_t dsp_addr_of(uint32_t idx)
+{
+    if (idx < 31u) {
+        return 0x3361u + idx; /* W_ALGO .. W_MUTE */
+    }
+    if (idx < 34u) {
+        return 0x3340u + (idx - 31u); /* W_DOP_POS, W_DRUM_TAP_R1, W_RSVD0 */
+    }
+    if (idx < WARPS_STATE_WORDS) {
+        uint32_t u = idx - 34u;
+        uint32_t v = u / 6u;
+        uint32_t off = u - v * 6u;
+        /* Skip +2 (WV_SEEN, owned by DSP) */
+        return 0x3380u + 32u * v + (off >= 2u ? off + 1u : off);
+    }
+    if (idx == WARPS_STATE_WORDS) {
+        return 0x3501u; /* LXR_VOLUME */
+    }
+    {
+        uint32_t u = idx - (WARPS_STATE_WORDS + 1u);
+        uint32_t v = u / 36u;
+        uint32_t off = u - v * 36u;
+        /* Skip +1 (LV_SEEN, owned by DSP) */
+        return 0x3520u + 56u * v + (off >= 1u ? off + 1u : off);
+    }
+}
+
+static int lxr_slot_params_clean(uint32_t base)
+{
+    uint32_t off;
+    for (off = 1u; off < 36u; off++) {
+        if ((dsp_cur[base + off] & 0xFFFFFFu) != dsp_shadow[base + off])
+            return 0;
+    }
+    return 1;
+}
+
+void lxr_mark_all_dirty(void);
+static uint16_t dsp_addr_lut[TOTAL_STATE_WORDS];
+#define BSS_SENTINEL 0x57353135u
+static uint8_t web_trk_ovr;
+static uint8_t prev_hw_trk;
+static uint32_t bss_sentinel;
+static uint32_t sd_scan_ms;
+static uint8_t sd_scan_tried;
+
+__attribute__((used))
+void de_init(void)
+{
+    uint32_t i;
+#ifndef HOST_TEST
+    memset(__bss_start, 0, (size_t)(__bss_end - __bss_start));
+#endif
+    for (i = 0u; i < TOTAL_STATE_WORDS; i++)
+        dsp_addr_lut[i] = (uint16_t)dsp_addr_of(i);
+    dsp_boot_idx = 0u;
+    dsp_rr_cursor = 0u;
+    sync_last_ms = 0u;
+    warps_dirty = 1u;
+    lxr_dirty = 1u;
+    pending_tx = 0u;
+    sync_has_tick = 0u;
+    warps_init();
+    lxr_init();
+    web_trk_ovr = 0xFFu;
+    prev_hw_trk = 0xFFu;
+    sd_scan_ms = 0u;
+    sd_scan_tried = 0u;
+    bss_sentinel = BSS_SENTINEL;
+}
+
+static inline void ensure_bss_init(void)
+{
+    if (bss_sentinel != BSS_SENTINEL)
+        de_init();
+}
+
+__attribute__((used))
+void de_note_event(uint32_t track, uint32_t note, uint32_t vel)
+{
+    ensure_bss_init();
+    if (track == 0u) {
+        if (vel > 0u) warps_note_on((uint8_t)note, (uint8_t)vel);
+        else warps_note_off((uint8_t)note);
+        warps_dirty = 1u;
+    } else if (track == 1u) {
+        lxr_note_event((uint8_t)note, (uint8_t)vel);
+        lxr_dirty = 1u;
+    }
+}
+
+__attribute__((used))
+uint8_t de_knob(uint32_t track, int32_t page, uint32_t voice, uint32_t knob, int32_t delta, uint32_t shift)
+{
+    ensure_bss_init();
+    if (track == 0u) {
+        if (delta != 0) warps_dirty = 1u;
+        return warps_knob((int8_t)page, (uint8_t)knob, delta, (uint8_t)shift);
+    }
+    if (track == 1u) {
+        if (delta != 0) lxr_dirty = 1u;
+        return lxr_knob((int8_t)page, (uint8_t)voice, (uint8_t)knob, delta, (uint8_t)shift);
+    }
+    return 0;
+}
+
+__attribute__((used))
+void de_load_preset(uint32_t track, uint32_t preset_idx)
+{
+    ensure_bss_init();
+    if (track == 0u) {
+        warps_load_preset(preset_idx);
+        warps_dirty = 1u;
+    } else if (track == 1u) {
+        lxr_load_kit((uint8_t)preset_idx);
+        lxr_dirty = 1u;
+    }
+}
+
+__attribute__((used))
+uint32_t de_render_block32(uint8_t *out_be24)
+{
+    (void)out_be24;
+    return 0u;
+}
+
+__attribute__((used))
+uint32_t de_midi_cc(uint32_t track, uint32_t cc, uint32_t val, uint32_t aux)
+{
+    uint32_t r = 0u;
+    ensure_bss_init();
+    if (track == 0u) {
+        r = warps_midi_cc((uint8_t)cc, (uint8_t)val, (int8_t)(aux & 0xFFu));
+        if (r != 0u) warps_dirty = 1u;
+    } else if (track == 1u) {
+        r = lxr_midi_cc((uint8_t)cc, (uint8_t)val, (int8_t)((aux >> 8) & 0xFFu), (uint8_t)(aux & 0x0Fu));
+        if (r != 0u) lxr_dirty = 1u;
+    }
+    return r;
+}
+
+/* Fills up to max_pairs of (addr_with_yspace, val24) into out_pairs[2*i, 2*i+1].
+ * bit 15 of addr targets Core 0 Y-RAM (LUT_SVF_G at Y:$3930..$39B8). */
+__attribute__((used))
+uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
+{
+    uint32_t n = 0u, i, s, vidx;
+    uint32_t tick_changed = 0u, do_w, do_l;
+
+    if (max_pairs == 0u) return 0u;
+    ensure_bss_init();
+
+#ifndef HOST_TEST
+    /* If c_bulk_leave reset O_RING_INIT (0x20046011) to 0 after a sample-pack upload or
+     * DSP Mode-1 -> Mode-0 reload, re-stream LUTs, mailbox state, and magic words from 0. */
+    if (*((volatile const uint8_t *)0x20046011u) == 0u && dsp_boot_idx == BOOT_DONE) {
+        dsp_boot_idx = 0u;
+        lxr_mark_all_dirty();
+    }
+#endif
+
+    while (dsp_boot_idx < BOOT_DONE && n < max_pairs) {
+        if (dsp_boot_idx < BOOT_LUT_SINE_END) {
+            uint32_t k = dsp_boot_idx++;
+            out_pairs[2u * n]      = 0x3D00u + k;
+            out_pairs[2u * n + 1u] = warps_lut_sine_q23(k) & 0xFFFFFFu;
+            n++;
+        } else if (dsp_boot_idx < BOOT_LUT_TANH_END) {
+            uint32_t k = (dsp_boot_idx++) - BOOT_LUT_SINE_END;
+            out_pairs[2u * n]      = 0x3E00u + k;
+            out_pairs[2u * n + 1u] = warps_lut_tanh_q23(k) & 0xFFFFFFu;
+            n++;
+        } else if (dsp_boot_idx < BOOT_LUT_SVF_END) {
+            uint32_t k = (dsp_boot_idx++) - BOOT_LUT_TANH_END;
+            out_pairs[2u * n]      = 0x8000u | (0x3930u + k); /* Y:$3930..$39B8 */
+            out_pairs[2u * n + 1u] = warps_lut_svf_g_q19(k) & 0xFFFFFFu;
+            n++;
+        } else if (dsp_boot_idx < BOOT_STATE_END) {
+            uint32_t k = dsp_boot_idx - BOOT_LUT_SVF_END;
+            if (k == 0u) {
+                lxr_mark_all_dirty();
+                warps_fill_dsp_state(&dsp_cur[0]);
+                lxr_fill_dsp_state(&dsp_cur[WARPS_STATE_WORDS]);
+            }
+            dsp_boot_idx++;
+            dsp_shadow[k]          = dsp_cur[k] & 0xFFFFFFu;
+            out_pairs[2u * n]      = dsp_addr_lut[k];
+            out_pairs[2u * n + 1u] = dsp_shadow[k];
+            n++;
+        } else {
+            /* Arm W_MAGIC (0x3360 = 0x55AA55) and LXR_MAGIC (0x3500 = 0xAA55AA) together */
+            if (n + 2u > max_pairs) break;
+            out_pairs[2u * n]      = 0x3360u;
+            out_pairs[2u * n + 1u] = 0x55AA55u;
+            n++;
+            out_pairs[2u * n]      = 0x3500u;
+            out_pairs[2u * n + 1u] = 0xAA55AAu;
+            n++;
+            dsp_boot_idx = BOOT_DONE;
+            warps_dirty = 0u;
+            lxr_dirty = 0u;
+            pending_tx = 0u;
+        }
+    }
+
+    if (dsp_boot_idx < BOOT_DONE || n >= max_pairs)
+        return n;
+
+#ifndef HOST_TEST
+    {
+        uint32_t cur_ms = *((volatile const uint32_t *)0x2000081Cu);
+        if (cur_ms != 0u) {
+            if (!sync_has_tick || cur_ms != sync_last_ms) {
+                sync_has_tick = 1u;
+                sync_last_ms = cur_ms;
+                tick_changed = 1u;
+            }
+        }
+    }
+#else
+    tick_changed = 1u;
+#endif
+
+    #ifndef HOST_TEST
+    sync_warps_mixer_mute();
+    #endif
+
+    do_w = (warps_dirty || (tick_changed && warps_has_active_lfo())) ? 1u : 0u;
+    do_l = (lxr_dirty || (tick_changed && lxr_has_active_mod())) ? 1u : 0u;
+    if (!do_w && !do_l && !pending_tx)
+        return n;
+
+    if (do_w) {
+        warps_fill_dsp_state(&dsp_cur[0]);
+        warps_dirty = 0u;
+    }
+    if (do_l) {
+        lxr_fill_dsp_state(&dsp_cur[WARPS_STATE_WORDS]);
+        lxr_dirty = 0u;
+    }
+
+    /* Pass A1: Shortest-first, zero-split atomic LXR slot flush — smallest dirty slot first so warm/choked
+     * hits land immediately; cold stolen slots defer intact to the next tick instead of mutating mid-tail. */
+    if ((dsp_cur[WARPS_STATE_WORDS] & 0xFFFFFFu) != dsp_shadow[WARPS_STATE_WORDS] && n < max_pairs) {
+        uint32_t v = dsp_cur[WARPS_STATE_WORDS] & 0xFFFFFFu;
+        dsp_shadow[WARPS_STATE_WORDS] = v;
+        out_pairs[2u * n]             = dsp_addr_lut[WARPS_STATE_WORDS];
+        out_pairs[2u * n + 1u]        = v;
+        n++;
+    }
+    {
+        uint32_t iter;
+        uint8_t proc_mask = 0u, defer_mask = 0u;
+        for (iter = 0u; iter < 6u && n < max_pairs; iter++) {
+            uint32_t best_s = 6u, best_need = 0xFFFFFFFFu;
+            for (s = 0u; s < 6u; s++) {
+                uint32_t base, trig, need = 1u, off;
+                if ((proc_mask | defer_mask) & (1u << s)) continue;
+                base = (WARPS_STATE_WORDS + 1u) + 36u * s;
+                trig = dsp_cur[base] & 0xFFFFFFu;
+                if (trig == dsp_shadow[base]) continue;
+                for (off = 1u; off < 36u; off++) {
+                    if ((dsp_cur[base + off] & 0xFFFFFFu) != dsp_shadow[base + off]) need++;
+                }
+                if (need < best_need) {
+                    best_need = need;
+                    best_s = s;
+                }
+            }
+            if (best_s >= 6u) break;
+            {
+                uint32_t base = (WARPS_STATE_WORDS + 1u) + 36u * best_s;
+                uint32_t trig = dsp_cur[base] & 0xFFFFFFu;
+                uint32_t off;
+                if (n + best_need <= max_pairs) {
+                    proc_mask |= (uint8_t)(1u << best_s);
+                    for (off = 1u; off < 36u; off++) {
+                        uint32_t v = dsp_cur[base + off] & 0xFFFFFFu;
+                        if (v != dsp_shadow[base + off]) {
+                            dsp_shadow[base + off] = v;
+                            out_pairs[2u * n]      = dsp_addr_lut[base + off];
+                            out_pairs[2u * n + 1u] = v;
+                            n++;
+                        }
+                    }
+                    dsp_shadow[base]       = trig;
+                    out_pairs[2u * n]      = dsp_addr_lut[base];
+                    out_pairs[2u * n + 1u] = trig;
+                    n++;
+                } else if (n == 0u) {
+                    defer_mask |= (uint8_t)(1u << best_s);
+                    for (off = 1u; off < 36u && n < max_pairs; off++) {
+                        uint32_t v = dsp_cur[base + off] & 0xFFFFFFu;
+                        if (v != dsp_shadow[base + off]) {
+                            dsp_shadow[base + off] = v;
+                            out_pairs[2u * n]      = dsp_addr_lut[base + off];
+                            out_pairs[2u * n + 1u] = v;
+                            n++;
+                        }
+                    }
+                    break;
+                } else {
+                    defer_mask |= (uint8_t)(1u << best_s);
+                    break;
+                }
+            }
+        }
+    }
+
+    /* Pass A2: Warps atomic voice flush (off=1..5 before off=0 WV_TRIG) */
+    for (vidx = 0u; vidx < 4u && n < max_pairs; vidx++) {
+        uint32_t base = 34u + 6u * vidx;
+        uint32_t trig = dsp_cur[base] & 0xFFFFFFu;
+        if (trig != dsp_shadow[base]) {
+            uint32_t off;
+            int clean = 1;
+            for (off = 1u; off < 6u && n < max_pairs; off++) {
+                uint32_t v = dsp_cur[base + off] & 0xFFFFFFu;
+                if (v != dsp_shadow[base + off]) {
+                    dsp_shadow[base + off] = v;
+                    out_pairs[2u * n]      = dsp_addr_lut[base + off];
+                    out_pairs[2u * n + 1u] = v;
+                    n++;
+                }
+            }
+            for (off = 1u; off < 6u; off++) {
+                if ((dsp_cur[base + off] & 0xFFFFFFu) != dsp_shadow[base + off]) clean = 0;
+            }
+            if (clean && n < max_pairs) {
+                dsp_shadow[base]       = trig;
+                out_pairs[2u * n]      = dsp_addr_lut[base];
+                out_pairs[2u * n + 1u] = trig;
+                n++;
+            }
+        }
+    }
+
+    /* Pass A3: Remaining high-priority non-trig voice params (skip slots with deferred LV_TRIG) */
+    for (vidx = 0u; vidx < 4u && n < max_pairs; vidx++) {
+        uint32_t base = 34u + 6u * vidx;
+        uint32_t off;
+        for (off = 1u; off < 6u && n < max_pairs; off++) {
+            uint32_t idx = base + off;
+            uint32_t v = dsp_cur[idx] & 0xFFFFFFu;
+            if (v != dsp_shadow[idx]) {
+                dsp_shadow[idx]        = v;
+                out_pairs[2u * n]      = dsp_addr_lut[idx];
+                out_pairs[2u * n + 1u] = v;
+                n++;
+            }
+        }
+    }
+    for (s = 0u; s < 6u && n < max_pairs; s++) {
+        uint32_t base = (WARPS_STATE_WORDS + 1u) + 36u * s;
+        uint32_t off;
+        if ((dsp_cur[base] & 0xFFFFFFu) != dsp_shadow[base]) continue;
+        for (off = 1u; off <= 3u && n < max_pairs; off++) {
+            uint32_t idx = base + off;
+            uint32_t v = dsp_cur[idx] & 0xFFFFFFu;
+            if (v != dsp_shadow[idx]) {
+                dsp_shadow[idx]        = v;
+                out_pairs[2u * n]      = dsp_addr_lut[idx];
+                out_pairs[2u * n + 1u] = v;
+                n++;
+            }
+        }
+        for (off = 29u; off < 36u && n < max_pairs; off++) {
+            uint32_t idx = base + off;
+            uint32_t v = dsp_cur[idx] & 0xFFFFFFu;
+            if (v != dsp_shadow[idx]) {
+                dsp_shadow[idx]        = v;
+                out_pairs[2u * n]      = dsp_addr_lut[idx];
+                out_pairs[2u * n + 1u] = v;
+                n++;
+            }
+        }
+    }
+
+    /* Pass B: Round-robin scan across all 275 parameters (skip deferred cold LXR slots) */
+    if (dsp_rr_cursor >= TOTAL_STATE_WORDS) dsp_rr_cursor = 0u;
+    for (i = 0u; i < TOTAL_STATE_WORDS && n < max_pairs; i++) {
+        uint32_t idx = dsp_rr_cursor + i;
+        uint32_t v;
+        if (idx >= TOTAL_STATE_WORDS) idx -= TOTAL_STATE_WORDS;
+        v = dsp_cur[idx] & 0xFFFFFFu;
+        if (v == dsp_shadow[idx]) continue;
+        if (idx >= WARPS_STATE_WORDS + 1u) {
+            uint32_t slot = (idx - (WARPS_STATE_WORDS + 1u)) / 36u;
+            uint32_t sbase = (WARPS_STATE_WORDS + 1u) + 36u * slot;
+            if ((idx - sbase) == 0u) {
+                if (!lxr_slot_params_clean(idx)) continue;
+            } else if ((dsp_cur[sbase] & 0xFFFFFFu) != dsp_shadow[sbase]) {
+                continue;
+            }
+        }
+        dsp_shadow[idx]        = v;
+        out_pairs[2u * n]      = dsp_addr_lut[idx];
+        out_pairs[2u * n + 1u] = v;
+        n++;
+    }
+    dsp_rr_cursor = (dsp_rr_cursor + 17u) % TOTAL_STATE_WORDS;
+    pending_tx = (n >= max_pairs) ? 1u : 0u;
+    for (s = 0u; s < 6u && !pending_tx; s++) {
+        uint32_t base = (WARPS_STATE_WORDS + 1u) + 36u * s;
+        if ((dsp_cur[base] & 0xFFFFFFu) != dsp_shadow[base])
+            pending_tx = 1u;
+    }
+    return n;
+}
+
+/* ---- Shared CRC16-CCITT Helper ---- */
+static uint16_t crc16_ccitt(const uint8_t *data, uint32_t len)
+{
+    uint16_t crc = 0xFFFFu;
+    uint32_t i, b;
+    for (i = 0u; i < len; i++) {
+        crc ^= (uint16_t)((uint16_t)data[i] << 8);
+        for (b = 0u; b < 8u; b++)
+            crc = (crc & 0x8000u) ? (uint16_t)((crc << 1) ^ 0x1021u) : (uint16_t)(crc << 1);
+    }
+    return crc;
+}
+
+/* ---- Per-Project Session Tail Persistence (1,000 B at [session + 0x27024]) ---- */
+__attribute__((used))
+void de_project_save(uint8_t *tail1000)
+{
+    uint32_t lxr_len, total_len;
+    uint16_t crc;
+    ensure_bss_init();
+    if (!tail1000) return;
+
+    warps_get_state(tail1000 + 8u);
+    lxr_len = lxr_serialize_project(tail1000 + 60u, 1000u - 60u);
+    total_len = 52u + lxr_len;
+    crc = crc16_ccitt(tail1000 + 8u, total_len);
+    tail1000[0] = 'W';
+    tail1000[1] = 'L';
+    tail1000[2] = '5';
+    tail1000[3] = '1';
+    tail1000[4] = (uint8_t)(total_len & 0xFFu);
+    tail1000[5] = (uint8_t)((total_len >> 8) & 0xFFu);
+    tail1000[6] = (uint8_t)(crc & 0xFFu);
+    tail1000[7] = (uint8_t)((crc >> 8) & 0xFFu);
+}
+
+static uint8_t telem_force;
+static uint8_t last_synth_trk;
+static uint32_t sd_mask_w[3];
+static uint32_t sd_mask_l[3];
+static uint32_t pack_mask_w[3];
+static uint32_t pack_mask_l[3];
+static uint8_t sd_scanned;
+static uint8_t sd_present;
+static uint32_t sd_fil[0x1028u / 4u];
+static uint8_t sd_rec[1280] __attribute__((aligned(4)));
+static uint8_t pack_bank[4096] __attribute__((section(".packbank"), aligned(4)));
+static uint8_t pack_keep[8u * 172u] __attribute__((section(".packkeep"), aligned(4)));
+static uint8_t pack_scanned;
+static uint8_t pack_scanned_id;
+static uint8_t pack_keep_valid;
+static uint8_t pack_keep_id;
+static uint8_t pack_keep_bank;
+
+#define PACK_KIND_PATCH 3u
+#define PACK_PATCH_SIZE 340u
+#define PACK_PATCH_STRIDE 512u
+#define PACK_PATCH_BANK_SIZE (8u * PACK_PATCH_STRIDE)
+#define PACK_PAD_OFFSET PACK_PATCH_SIZE
+#define PACK_PAD_SIZE (PACK_PATCH_STRIDE - PACK_PATCH_SIZE)
+#define PACK_WARPS_FIRST 64u
+#define PACK_LXR_FIRST 85u
+#define PACK_WARPS_BANKS 4u
+#define PACK_LXR_BANK_FIRST 4u
+#define PACK_LXR_BANKS 11u
+#define PACK_CUR_PACK_PTR 0x20006914u
+#define PACK_INIT_PATCH 0x080584F0u
+
+typedef struct {
+    uint32_t kind;
+    uint32_t bank;
+    uint32_t pack;
+} pack_item_t;
+
+typedef uint32_t (*fn_pack_size_t)(pack_item_t *item);
+typedef uint32_t (*fn_pack_io_t)(pack_item_t *item, uint32_t offset, void *buf, uint32_t len,
+                                 void *callback, void *ctx, uint32_t *done);
+
+#ifndef HOST_TEST
+#define PACK_SIZE ((fn_pack_size_t)0x0803CB6Bu)
+#define PACK_READ ((fn_pack_io_t)0x0803CBF1u)
+#define PACK_WRITE ((fn_pack_io_t)0x0803CC17u)
+#else
+#define PACK_SIZE(item) (0u)
+#define PACK_READ(item, ofs, buf, len, cb, ctx, done) ((*(done) = 0u), 1u)
+#define PACK_WRITE(item, ofs, buf, len, cb, ctx, done) ((*(done) = 0u), 1u)
+#endif
+
+__attribute__((used))
+void de_project_load(const uint8_t *tail1000)
+{
+    ensure_bss_init();
+    warps_reset_perf_state();
+    if (tail1000 && tail1000[0] == 'W' && tail1000[1] == 'L' && tail1000[2] == '5' && tail1000[3] == '1') {
+        uint32_t total_len = (uint32_t)tail1000[4] | ((uint32_t)tail1000[5] << 8);
+        uint16_t want_crc  = (uint16_t)tail1000[6] | ((uint16_t)tail1000[7] << 8);
+        if (total_len >= 56u && total_len <= 992u && crc16_ccitt(tail1000 + 8u, total_len) == want_crc) {
+            warps_set_state(tail1000 + 8u);
+            lxr_deserialize_project(tail1000 + 60u, total_len - 52u);
+            warps_dirty = 1u;
+            lxr_dirty = 1u;
+            telem_force = 1u;
+            return;
+        }
+    }
+    warps_load_preset(0u);
+    lxr_load_kit(0u);
+    warps_dirty = 1u;
+    lxr_dirty = 1u;
+    telem_force = 1u;
+}
+
+/* ---- Legacy sidecar preset reader (new saves use native pack patch padding) ---- */
+static const char SD_WARPS_PATH[] = "1:/CT_WARPS.BIN";
+static const char SD_LXR_PATH[]   = "1:/CT_LXR.BIN";
+
+typedef int (*fn_f_open_t)(void *fp, const char *path, uint8_t mode);
+typedef int (*fn_f_read_t)(void *fp, void *buf, uint32_t btr, uint32_t *br);
+typedef int (*fn_f_write_t)(void *fp, const void *buf, uint32_t btw, uint32_t *bw);
+typedef int (*fn_f_close_t)(void *fp);
+typedef int (*fn_f_lseek_t)(void *fp, uint32_t ofs);
+typedef uint32_t (*fn_worker_post_t)(void *worker, void *req);
+
+#ifndef HOST_TEST
+#define F_OPEN  ((fn_f_open_t)0x08019AE5u)
+#define F_READ  ((fn_f_read_t)0x08019CC7u)
+#define F_WRITE ((fn_f_write_t)0x08019E51u)
+#define F_CLOSE ((fn_f_close_t)0x0801A09Bu)
+#define F_LSEEK ((fn_f_lseek_t)0x0801A12Du)
+#define STORAGE_WORKER (*(void * volatile *)0x20006794u)
+#define WORKER_POST ((fn_worker_post_t)0x08022A47u)
+#else
+#define F_OPEN(fp, p, m)     (4)
+#define F_READ(fp, b, n, r)  (*(r) = 0u, 1)
+#define F_WRITE(fp, b, n, w) (*(w) = 0u, 1)
+#define F_CLOSE(fp)          (0)
+#define F_LSEEK(fp, o)       (0)
+#define STORAGE_WORKER       ((void *)0)
+#define WORKER_POST(w, r)    (1u)
+#endif
+
+static int rec_valid(const uint8_t *buf, char c0, char c1, uint32_t expected_len)
+{
+    uint32_t len;
+    uint16_t crc;
+    if (buf[0] != (uint8_t)c0 || buf[1] != (uint8_t)c1 || buf[2] != '5' || buf[3] != '1')
+        return 0;
+    len = (uint32_t)buf[4] | ((uint32_t)buf[5] << 8);
+    if (len != expected_len)
+        return 0;
+    crc = (uint16_t)buf[6] | ((uint16_t)buf[7] << 8);
+    return crc16_ccitt(buf + 8u, len) == crc;
+}
+
+static uint8_t pack_current_id(void)
+{
+#ifndef HOST_TEST
+    uint32_t p = *((volatile const uint32_t *)(uintptr_t)PACK_CUR_PACK_PTR);
+    return p ? *((volatile const uint8_t *)(uintptr_t)p) : 0u;
+#else
+    return 0u;
+#endif
+}
+
+static int pack_api_read(pack_item_t *item, uint32_t offset, void *buf, uint32_t len)
+{
+    uint32_t done = 0u;
+    uint32_t rc = PACK_READ(item, offset, buf, len, NULL, NULL, &done);
+    return rc == 0u && done == len;
+}
+
+static int pack_api_write(pack_item_t *item, uint32_t offset, const void *buf, uint32_t len)
+{
+    uint32_t done = 0u;
+    uint32_t rc = PACK_WRITE(item, offset, (void *)buf, len, NULL, NULL, &done);
+    return rc == 0u && done == len;
+}
+
+static int pack_read_bank(uint8_t pack_id, uint8_t bank, uint32_t *size_out)
+{
+    pack_item_t item;
+    uint32_t size, n;
+    if (pack_id == 0u || pack_id >= 32u || bank >= 16u) return 0;
+    item.kind = PACK_KIND_PATCH;
+    item.bank = bank;
+    item.pack = pack_id;
+    size = PACK_SIZE(&item);
+    memset(pack_bank, 0xFF, sizeof(pack_bank));
+    n = size > PACK_PATCH_BANK_SIZE ? PACK_PATCH_BANK_SIZE : size;
+    if (n != 0u && !pack_api_read(&item, 0u, pack_bank, n)) return 0;
+    if (size_out) *size_out = size;
+    return 1;
+}
+
+static void pack_fill_missing_patches(uint32_t old_size)
+{
+#ifndef HOST_TEST
+    const uint8_t *initial = (const uint8_t *)(uintptr_t)PACK_INIT_PATCH;
+    uint32_t i;
+    for (i = 0u; i < 8u; i++) {
+        uint32_t row = i * PACK_PATCH_STRIDE;
+        uint32_t have = old_size > row ? old_size - row : 0u;
+        if (have >= PACK_PATCH_SIZE) continue;
+        if (have == 0u) {
+            memcpy(pack_bank + row, initial, PACK_PATCH_SIZE);
+        } else {
+            memcpy(pack_bank + row + have, initial + have, PACK_PATCH_SIZE - have);
+        }
+    }
+#else
+    (void)old_size;
+#endif
+}
+
+static int pack_write_bank(uint8_t pack_id, uint8_t bank, uint32_t old_size)
+{
+    pack_item_t item;
+    uint32_t row;
+    if (pack_id == 0u || pack_id >= 32u || bank >= 16u) return 0;
+    item.kind = PACK_KIND_PATCH;
+    item.bank = bank;
+    item.pack = pack_id;
+    pack_fill_missing_patches(old_size);
+    for (row = 0u; row < 8u; row++) {
+        uint32_t offset = row * PACK_PATCH_STRIDE;
+        if (!pack_api_write(&item, offset, pack_bank + offset, PACK_PATCH_STRIDE))
+            return 0;
+    }
+    return 1;
+}
+
+static void pack_set_present(uint32_t *mask, uint32_t slot)
+{
+    mask[slot >> 5] |= 1u << (slot & 31u);
+}
+
+static int pack_slot_present(const uint32_t *mask, uint32_t slot)
+{
+    return (mask[slot >> 5] >> (slot & 31u)) & 1u;
+}
+
+static void pack_scan_current(void)
+{
+    uint8_t pack_id = pack_current_id();
+    uint32_t bank, size;
+    pack_mask_w[0] = pack_mask_w[1] = pack_mask_w[2] = 0u;
+    pack_mask_l[0] = pack_mask_l[1] = pack_mask_l[2] = 0u;
+    pack_scanned_id = pack_id;
+    pack_scanned = 1u;
+    if (pack_id == 0u || pack_id >= 32u) return;
+
+    for (bank = 0u; bank < PACK_WARPS_BANKS + PACK_LXR_BANKS; bank++) {
+        uint32_t row;
+        if (!pack_read_bank(pack_id, (uint8_t)bank, &size) || size == 0u) continue;
+        if (bank < PACK_WARPS_BANKS) {
+            for (row = 0u; row < 8u; row++) {
+                uint32_t slot = PACK_WARPS_FIRST + bank * 8u + row;
+                const uint8_t *record = pack_bank + row * PACK_PATCH_STRIDE + PACK_PAD_OFFSET;
+                if (rec_valid(record, 'W', 'P', 52u) && record[8] == (uint8_t)slot)
+                    pack_set_present(pack_mask_w, slot);
+            }
+        } else {
+            uint32_t slot = PACK_LXR_FIRST + bank - PACK_LXR_BANK_FIRST;
+            memset(sd_rec, 0xFF, sizeof(sd_rec));
+            for (row = 0u; row < 7u; row++)
+                memcpy(sd_rec + row * PACK_PAD_SIZE,
+                       pack_bank + row * PACK_PATCH_STRIDE + PACK_PAD_OFFSET,
+                       PACK_PAD_SIZE);
+            if (rec_valid(sd_rec, 'L', 'X', 1192u) && sd_rec[8] == (uint8_t)slot)
+                pack_set_present(pack_mask_l, slot);
+        }
+    }
+}
+
+static void pack_ensure_scanned(void)
+{
+    uint8_t pack_id = pack_current_id();
+    if (!pack_scanned || pack_scanned_id != pack_id)
+        pack_scan_current();
+}
+
+static int pack_save_slot(uint32_t track, uint32_t slot)
+{
+    uint8_t pack_id = pack_current_id();
+    uint8_t bank;
+    uint32_t size;
+    uint16_t crc;
+    if (pack_id == 0u || pack_id >= 32u) return 1;
+
+    if (track == 0u) {
+        uint32_t row;
+        if (slot < PACK_WARPS_FIRST || slot >= PACK_WARPS_FIRST + 32u) return 1;
+        bank = (uint8_t)((slot - PACK_WARPS_FIRST) >> 3);
+        row = (slot - PACK_WARPS_FIRST) & 7u;
+        if (!pack_read_bank(pack_id, bank, &size)) return 2;
+        warps_get_state(sd_rec + 8u);
+        sd_rec[8] = (uint8_t)slot;
+        crc = crc16_ccitt(sd_rec + 8u, 52u);
+        sd_rec[0] = 'W'; sd_rec[1] = 'P'; sd_rec[2] = '5'; sd_rec[3] = '1';
+        sd_rec[4] = 52u; sd_rec[5] = 0u;
+        sd_rec[6] = (uint8_t)crc; sd_rec[7] = (uint8_t)(crc >> 8);
+        memcpy(pack_bank + row * PACK_PATCH_STRIDE + PACK_PAD_OFFSET, sd_rec, 64u);
+        if (!pack_write_bank(pack_id, bank, size)) return 3;
+        pack_set_present(pack_mask_w, slot);
+        return 0;
+    }
+
+    if (slot < PACK_LXR_FIRST || slot >= PACK_LXR_FIRST + PACK_LXR_BANKS) return 1;
+    bank = (uint8_t)(PACK_LXR_BANK_FIRST + slot - PACK_LXR_FIRST);
+    if (!pack_read_bank(pack_id, bank, &size)) return 2;
+    memset(sd_rec, 0xFF, sizeof(sd_rec));
+    {
+        uint32_t klen = lxr_serialize_full_kit(sd_rec + 8u);
+        uint32_t row;
+        if (klen != 1192u) return 4;
+        sd_rec[8] = (uint8_t)slot;
+        crc = crc16_ccitt(sd_rec + 8u, klen);
+        sd_rec[0] = 'L'; sd_rec[1] = 'X'; sd_rec[2] = '5'; sd_rec[3] = '1';
+        sd_rec[4] = (uint8_t)klen; sd_rec[5] = (uint8_t)(klen >> 8);
+        sd_rec[6] = (uint8_t)crc; sd_rec[7] = (uint8_t)(crc >> 8);
+        for (row = 0u; row < 7u; row++)
+            memcpy(pack_bank + row * PACK_PATCH_STRIDE + PACK_PAD_OFFSET,
+                   sd_rec + row * PACK_PAD_SIZE, PACK_PAD_SIZE);
+    }
+    if (!pack_write_bank(pack_id, bank, size)) return 3;
+    pack_set_present(pack_mask_l, slot);
+    return 0;
+}
+
+static int pack_load_slot(uint32_t track, uint32_t slot)
+{
+    uint8_t pack_id = pack_current_id();
+    uint32_t size, row;
+    if (track == 0u) {
+        uint32_t index;
+        if (slot < PACK_WARPS_FIRST || slot >= PACK_WARPS_FIRST + 32u) return 1;
+        index = slot - PACK_WARPS_FIRST;
+        if (!pack_read_bank(pack_id, (uint8_t)(index >> 3), &size) || size == 0u) return 2;
+        memcpy(sd_rec, pack_bank + (index & 7u) * PACK_PATCH_STRIDE + PACK_PAD_OFFSET, 64u);
+        if (!rec_valid(sd_rec, 'W', 'P', 52u) || sd_rec[8] != (uint8_t)slot) return 4;
+        warps_set_state(sd_rec + 8u);
+#ifndef HOST_TEST
+        *((volatile uint8_t *)0x20046014u) = (uint8_t)slot;
+#endif
+        warps_dirty = 1u;
+        telem_force = 1u;
+        return 0;
+    }
+
+    if (slot < PACK_LXR_FIRST || slot >= PACK_LXR_FIRST + PACK_LXR_BANKS) return 1;
+    if (!pack_read_bank(pack_id, (uint8_t)(PACK_LXR_BANK_FIRST + slot - PACK_LXR_FIRST), &size) || size == 0u) return 2;
+    memset(sd_rec, 0xFF, sizeof(sd_rec));
+    for (row = 0u; row < 7u; row++)
+        memcpy(sd_rec + row * PACK_PAD_SIZE,
+               pack_bank + row * PACK_PATCH_STRIDE + PACK_PAD_OFFSET,
+               PACK_PAD_SIZE);
+    if (!rec_valid(sd_rec, 'L', 'X', 1192u) || sd_rec[8] != (uint8_t)slot) return 4;
+    lxr_deserialize_full_kit(sd_rec + 8u, (uint8_t)slot);
+    lxr_dirty = 1u;
+    telem_force = 1u;
+    return 0;
+}
+
+static int pack_bytes_all_ff(const uint8_t *buf, uint32_t len)
+{
+    uint32_t i;
+    for (i = 0u; i < len; i++) if (buf[i] != 0xFFu) return 0;
+    return 1;
+}
+
+static void pack_capture_padding(uint8_t pack_id, uint8_t bank)
+{
+    uint32_t size, row;
+    pack_keep_valid = 0u;
+    if (!pack_read_bank(pack_id, bank, &size) || size == 0u) return;
+    for (row = 0u; row < 8u; row++) {
+        const uint8_t *pad = pack_bank + row * PACK_PATCH_STRIDE + PACK_PAD_OFFSET;
+        memcpy(pack_keep + row * PACK_PAD_SIZE, pad, PACK_PAD_SIZE);
+        if (!pack_bytes_all_ff(pad, PACK_PAD_SIZE)) pack_keep_valid = 1u;
+    }
+    pack_keep_id = pack_id;
+    pack_keep_bank = bank;
+}
+
+static int pack_restore_padding(uint8_t pack_id, uint8_t bank)
+{
+    uint32_t size, row;
+    int changed = 0;
+    if (!pack_keep_valid || pack_keep_id != pack_id || pack_keep_bank != bank) return 0;
+    if (!pack_read_bank(pack_id, bank, &size)) return 0;
+    for (row = 0u; row < 8u; row++) {
+        uint8_t *pad = pack_bank + row * PACK_PATCH_STRIDE + PACK_PAD_OFFSET;
+        const uint8_t *saved = pack_keep + row * PACK_PAD_SIZE;
+        if (pack_bytes_all_ff(pad, PACK_PAD_SIZE) && !pack_bytes_all_ff(saved, PACK_PAD_SIZE)) {
+            memcpy(pad, saved, PACK_PAD_SIZE);
+            changed = 1;
+        }
+    }
+    if (changed && !pack_write_bank(pack_id, bank, size)) return 0;
+    pack_keep_valid = 0u;
+    return changed;
+}
+
+__attribute__((used))
+uint32_t de_pack_components(uint32_t op, const void *ctx)
+{
+    const uint8_t *p = (const uint8_t *)ctx;
+    uint8_t pack_id, bank;
+    ensure_bss_init();
+    if (!p) return 1u;
+    if (op == 0u || op == 2u) {
+        const pack_item_t *item = (const pack_item_t *)ctx;
+        if (item->kind != PACK_KIND_PATCH || item->bank >= 16u) return 0u;
+        pack_id = (uint8_t)item->pack;
+        bank = (uint8_t)item->bank;
+        if (pack_id == 0u || pack_id >= 32u) return 0u;
+        if (op == 0u) {
+            pack_capture_padding(pack_id, bank);
+            if (!pack_keep_valid) {
+                pack_keep_id = pack_id;
+                pack_keep_bank = bank;
+            }
+            return pack_keep_valid;
+        }
+        return pack_restore_padding(pack_id, bank) ? 0u : 1u;
+    }
+    if (op == 1u) {
+        /* The Components end-message stores kind/pack/bank at +0x1C..+0x1E. */
+        if (p[0x1Cu] != 4u) return 0u;
+        pack_id = p[0x1Du];
+        bank = p[0x1Eu];
+        if (bank >= 16u || pack_id == 0u || pack_id >= 32u) return 0u;
+        return pack_restore_padding(pack_id, bank) ? 0u : 1u;
+    }
+    return 1u;
+}
+
+static void sd_scan_locked(void)
+{
+    uint32_t nio = 0u, s;
+    int res;
+
+    sd_mask_w[0] = sd_mask_w[1] = sd_mask_w[2] = 0u;
+    sd_mask_l[0] = sd_mask_l[1] = sd_mask_l[2] = 0u;
+    sd_present = 0u;
+    memset(sd_fil, 0, sizeof(sd_fil));
+    res = F_OPEN(sd_fil, SD_WARPS_PATH, 0x01u);
+    if (res == 0 || res == 4) sd_present = 1u;
+    if (res == 0) {
+        for (s = 0u; s < 96u; s++) {
+            nio = 0u;
+            if (F_READ(sd_fil, sd_rec, 64u, &nio) != 0 || nio < 64u) break;
+            if (rec_valid(sd_rec, 'W', 'P', 52u))
+                sd_mask_w[s >> 5] |= 1u << (s & 31u);
+        }
+        F_CLOSE(sd_fil);
+    }
+    memset(sd_fil, 0, sizeof(sd_fil));
+    res = F_OPEN(sd_fil, SD_LXR_PATH, 0x01u);
+    if (res == 0 || res == 4) sd_present = 1u;
+    if (res == 0) {
+        for (s = 0u; s < 96u; s++) {
+            nio = 0u;
+            if (F_READ(sd_fil, sd_rec, 1280u, &nio) != 0 || nio < 1280u) break;
+            if (rec_valid(sd_rec, 'L', 'X', 1192u))
+                sd_mask_l[s >> 5] |= 1u << (s & 31u);
+        }
+        F_CLOSE(sd_fil);
+    }
+    if (sd_present != 0u)
+        sd_scanned = 1u;
+}
+
+__attribute__((used))
+uint32_t de_sd_storage_exec(uint32_t *req_payload)
+{
+    uint32_t subcmd = req_payload[0];
+    uint32_t slot   = req_payload[1];
+    uint32_t nio = 0u;
+    int res;
+
+    ensure_bss_init();
+    if (subcmd == 0u) {
+        /* SCAN both standalone bank files for saved slot bitmaps */
+        sd_scan_locked();
+        return sd_present ? 0u : 1u;
+    }
+
+    if (slot >= 96u) return 1u;
+
+    if (subcmd == 1u || subcmd == 3u) {
+        /* SAVE WARPS (64 B) or LXR (1280 B) slot with EOF 0xFF gap-fill */
+        uint32_t is_lxr = (subcmd == 3u) ? 1u : 0u;
+        uint32_t rec_sz = is_lxr ? 1280u : 64u;
+        const char *path = is_lxr ? SD_LXR_PATH : SD_WARPS_PATH;
+        uint32_t cur_sz, ofs;
+        int cres;
+
+        if (!sd_scanned) sd_scan_locked();
+        memset(sd_fil, 0, sizeof(sd_fil));
+        res = F_OPEN(sd_fil, path, 0x13u);
+        if (res != 0) return 2u;
+        sd_present = 1u;
+        sd_scanned = 1u;
+
+        cur_sz = sd_fil[3]; /* FIL.fsize at offset +12 */
+        ofs = slot * rec_sz;
+        if (ofs > cur_sz) {
+            res = F_LSEEK(sd_fil, cur_sz);
+            if (res == 0) {
+                memset(sd_rec, 0xFF, 1280u);
+                while (cur_sz < ofs && res == 0) {
+                    uint32_t chunk = ofs - cur_sz;
+                    if (chunk > 1280u) chunk = 1280u;
+                    nio = 0u;
+                    res = F_WRITE(sd_fil, sd_rec, chunk, &nio);
+                    if (res != 0 || nio != chunk) {
+                        if (res == 0) res = 3;
+                        break;
+                    }
+                    cur_sz += chunk;
+                }
+            }
+        } else {
+            res = F_LSEEK(sd_fil, ofs);
+        }
+
+        memset(sd_rec, 0xFF, rec_sz);
+        if (!is_lxr) {
+            uint16_t crc;
+            warps_get_state(sd_rec + 8u);
+            sd_rec[8] = (uint8_t)slot;
+            crc = crc16_ccitt(sd_rec + 8u, 52u);
+            sd_rec[0] = 'W'; sd_rec[1] = 'P'; sd_rec[2] = '5'; sd_rec[3] = '1';
+            sd_rec[4] = 52u; sd_rec[5] = 0u;
+            sd_rec[6] = (uint8_t)(crc & 0xFFu); sd_rec[7] = (uint8_t)(crc >> 8);
+        } else {
+            uint32_t klen;
+            uint16_t crc;
+            klen = lxr_serialize_full_kit(sd_rec + 8u); /* 1192 B */
+            sd_rec[8] = (uint8_t)slot;
+            crc = crc16_ccitt(sd_rec + 8u, klen);
+            sd_rec[0] = 'L'; sd_rec[1] = 'X'; sd_rec[2] = '5'; sd_rec[3] = '1';
+            sd_rec[4] = (uint8_t)(klen & 0xFFu); sd_rec[5] = (uint8_t)(klen >> 8);
+            sd_rec[6] = (uint8_t)(crc & 0xFFu); sd_rec[7] = (uint8_t)(crc >> 8);
+        }
+
+        nio = 0u;
+        if (res == 0) res = F_WRITE(sd_fil, sd_rec, rec_sz, &nio);
+        cres = F_CLOSE(sd_fil);
+        if (res == 0) res = cres;
+        if (res == 0 && nio == rec_sz) {
+            if (is_lxr) sd_mask_l[slot >> 5] |= 1u << (slot & 31u);
+            else        sd_mask_w[slot >> 5] |= 1u << (slot & 31u);
+            return 0u;
+        }
+        return 3u;
+    }
+
+    if (subcmd == 2u || subcmd == 4u) {
+        /* LOAD WARPS (64 B) or LXR (1280 B) slot */
+        uint32_t is_lxr = (subcmd == 4u) ? 1u : 0u;
+        uint32_t rec_sz = is_lxr ? 1280u : 64u;
+        const char *path = is_lxr ? SD_LXR_PATH : SD_WARPS_PATH;
+        uint32_t *mask = is_lxr ? sd_mask_l : sd_mask_w;
+        memset(sd_fil, 0, sizeof(sd_fil));
+        res = F_OPEN(sd_fil, path, 0x01u);
+        if (res == 4) {
+            mask[slot >> 5] &= ~(1u << (slot & 31u));
+            return 2u;
+        }
+        if (res != 0) return 2u;
+        res = F_LSEEK(sd_fil, slot * rec_sz);
+        nio = 0u;
+        if (res == 0) res = F_READ(sd_fil, sd_rec, rec_sz, &nio);
+        F_CLOSE(sd_fil);
+        if (res == 0 && nio == rec_sz && rec_valid(sd_rec, is_lxr ? 'L' : 'W', is_lxr ? 'X' : 'P', is_lxr ? 1192u : 52u))
+            return 0u;
+        if (res == 0)
+            mask[slot >> 5] &= ~(1u << (slot & 31u));
+        return 4u;
+    }
+    return 1u;
+}
+
+static uint32_t post_storage_op(uint32_t subcmd, uint32_t slot)
+{
+    uint32_t req[18];
+    void *worker;
+    memset(req, 0, sizeof(req));
+    req[0] = 0x57u;
+    req[1] = subcmd;
+    req[2] = slot;
+    worker = STORAGE_WORKER;
+    if (!worker) return 1u;
+    return WORKER_POST(worker, req);
+}
+
+__attribute__((used))
+uint32_t de_sd_preset_op(uint32_t op, uint32_t track, uint32_t slot)
+{
+    ensure_bss_init();
+    if (op == 0u) {
+        pack_ensure_scanned();
+        if (!sd_scanned) {
+#ifndef HOST_TEST
+            uint32_t cur_ms = *((volatile const uint32_t *)0x2000081Cu);
+            if (!sd_scan_tried || (uint32_t)(cur_ms - sd_scan_ms) >= 2048u) {
+                sd_scan_tried = 1u;
+                sd_scan_ms = cur_ms;
+                post_storage_op(0u, 0u);
+            }
+#else
+            post_storage_op(0u, 0u);
+#endif
+        }
+        return sd_present || (pack_scanned_id != 0u && pack_scanned_id < 32u);
+    }
+    if (op == 3u) {
+        if (track > 1u || slot >= 96u) return 0u;
+        pack_ensure_scanned();
+        const uint32_t *m = (track == 0u) ? sd_mask_w : sd_mask_l;
+        const uint32_t *pm = (track == 0u) ? pack_mask_w : pack_mask_l;
+        return pack_slot_present(m, slot) || pack_slot_present(pm, slot);
+    }
+    if (track > 1u || slot >= 96u) return 1u;
+    pack_ensure_scanned();
+    if (op == 1u) {
+        uint32_t rc = pack_save_slot(track, slot) ? 1u : 0u;
+        if (rc == 0u) {
+            if (track == 0u)
+                warps_set_preset_idx((uint8_t)slot);
+            else
+                lxr_set_kit_slot((uint8_t)slot);
+            telem_force = 1u;
+        }
+        return rc;
+    }
+    if (op == 2u) {
+        uint32_t *pm = (track == 0u) ? pack_mask_w : pack_mask_l;
+        uint32_t *m = (track == 0u) ? sd_mask_w : sd_mask_l;
+        if (pack_slot_present(pm, slot)) {
+            if (pack_load_slot(track, slot) == 0u) {
+                if (track == 0u) warps_set_preset_idx((uint8_t)slot);
+                else lxr_set_kit_slot((uint8_t)slot);
+                return 0u;
+            }
+            pm[slot >> 5] &= ~(1u << (slot & 31u));
+        }
+        if (pack_slot_present(m, slot)) {
+            if (post_storage_op(track == 0u ? 2u : 4u, slot) == 0u) {
+                if (track == 0u) {
+                    warps_set_state(sd_rec + 8u);
+#ifndef HOST_TEST
+                    *((volatile uint8_t *)0x20046014u) = (uint8_t)slot;
+#endif
+                    warps_dirty = 1u;
+                } else {
+                    lxr_deserialize_full_kit(sd_rec + 8u, (uint8_t)slot);
+                    lxr_dirty = 1u;
+                }
+                telem_force = 1u;
+                return 0u;
+            }
+        }
+        if (track == 0u && slot < 64u) {
+            warps_load_preset(slot);
+            warps_dirty = 1u;
+            telem_force = 1u;
+            return 0u;
+        }
+        if (track == 1u && slot < 85u) {
+            lxr_load_kit((uint8_t)slot);
+            lxr_dirty = 1u;
+            telem_force = 1u;
+            return 0u;
+        }
+        return 1u;
+    }
+    return 1u;
+}
+
+/* ---- Live USB-MIDI Telemetry (34-byte 7-bit SysEx: F0 7D 57 4C 41 01 ... F7) ---- */
+static uint8_t  last_telem[34];
+static uint8_t  telem_has_sent;
+static uint32_t telem_last_ms;
+
+static uint8_t stock_drum_get(uint32_t idx)
+{
+#ifndef HOST_TEST
+    volatile const uint32_t *cb = (volatile const uint32_t *)0x200069B0u;
+    if (cb[0] != 0u && cb[1] != 0u) {
+        typedef uint32_t (*fn_getter_t)(uint32_t grp, uint32_t p);
+        return (uint8_t)(((fn_getter_t)0x08036193u)(0x10u, idx) & 127u);
+    }
+#else
+    (void)idx;
+#endif
+    return 0u;
+}
+
+__attribute__((used))
+uint32_t de_telemetry_poll(uint8_t *out_syx, uint32_t force)
+{
+    uint8_t pkt[34];
+    uint32_t i, cur_ms = 0u, changed = 0u;
+    uint8_t act_trk, s1_pg, s2_pg, s2_vc, s1_pre, s2_pre, ext_src, ext_mode, shift, psave_arm, hw_trk, qtrk, flags;
+
+    ensure_bss_init();
+    if (!out_syx) return 0u;
+
+#ifndef HOST_TEST
+    cur_ms = *((volatile const uint32_t *)0x2000081Cu);
+    if (!force && !telem_force && cur_ms != 0u && telem_has_sent && (cur_ms - telem_last_ms) < 24u)
+        return 0u;
+    {
+        volatile const uint8_t *rs = (volatile const uint8_t *)0x20046000u;
+        volatile const uint8_t *ctrl = (volatile const uint8_t *)0x20040B10u;
+        uint32_t cur_v = *(volatile const uint32_t *)(ctrl + 0x6Cu);
+        uint32_t trk_v = *(volatile const uint32_t *)(ctrl + 0x2Cu);
+        act_trk   = rs[0x0Du];
+        s1_pg     = rs[0x04u];
+        s2_pg     = rs[0x07u];
+        s2_vc     = rs[0x08u];
+        s1_pre    = rs[0x14u];
+        s2_pre    = rs[0x15u];
+        ext_src   = warps_get_ext_src();
+        ext_mode  = warps_get_ext_mode();
+        psave_arm = rs[0x28u];
+        shift     = rs[0x30u];
+        if (rs[0x31u]) { force = 1u; *((volatile uint8_t *)0x20046031u) = 0u; }
+        if (cur_v != 0u) {
+            if (cur_v == trk_v) {
+                uint8_t sc = ctrl[0x152u];
+                if (sc <= 8u)       hw_trk = 0u;
+                else if (sc <= 17u) hw_trk = 1u;
+                else if (sc <= 26u) hw_trk = 2u;
+                else if (sc <= 35u) hw_trk = 3u;
+                else if (sc <= 43u) hw_trk = 4u;
+                else if (sc <= 51u) hw_trk = 5u;
+                else if (sc <= 59u) hw_trk = 6u;
+                else if (sc <= 67u) hw_trk = 7u;
+                else                hw_trk = 0x7Fu;
+            } else {
+                hw_trk = 0x7Fu;
+            }
+        } else {
+            hw_trk = (act_trk <= 7u) ? act_trk : 0x7Fu;
+        }
+    }
+#else
+    act_trk = 0u; s1_pg = 0u; s2_pg = 0u; s2_vc = 0u;
+    s1_pre = warps_get_preset_idx(); s2_pre = lxr_get_kit_idx();
+    ext_src = warps_get_ext_src(); ext_mode = warps_get_ext_mode();
+    psave_arm = 0u; shift = 0u; hw_trk = 0u;
+#endif
+
+    if (prev_hw_trk != 0xFFu && hw_trk != prev_hw_trk)
+        web_trk_ovr = 0xFFu;
+    prev_hw_trk = hw_trk;
+
+    if (web_trk_ovr == 0u || web_trk_ovr == 1u || (web_trk_ovr >= 4u && web_trk_ovr <= 7u)) {
+        qtrk = web_trk_ovr;
+    } else if (hw_trk == 0u || hw_trk == 1u || (hw_trk >= 4u && hw_trk <= 7u)) {
+        qtrk = hw_trk;
+        last_synth_trk = hw_trk;
+    } else {
+        qtrk = (last_synth_trk == 1u || (last_synth_trk >= 4u && last_synth_trk <= 7u)) ? last_synth_trk : 0u;
+    }
+
+    flags = (sd_present ? 1u : 0u)
+          | ((s1_pre < 96u && (((sd_mask_w[s1_pre >> 5] | pack_mask_w[s1_pre >> 5]) >> (s1_pre & 31u)) & 1u)) ? 2u : 0u)
+          | ((s2_pre < 96u && (((sd_mask_l[s2_pre >> 5] | pack_mask_l[s2_pre >> 5]) >> (s2_pre & 31u)) & 1u)) ? 4u : 0u)
+          | ((uint8_t)((qtrk & 7u) << 3))
+          | ((web_trk_ovr != 0xFFu) ? 64u : 0u);
+
+    pkt[0]  = 0xF0u;
+    pkt[1]  = 0x7Du;
+    pkt[2]  = 'W';
+    pkt[3]  = 'L';
+    pkt[4]  = 'A';
+    pkt[5]  = 0x01u;
+    pkt[6]  = hw_trk & 0x7Fu;
+    pkt[7]  = (uint8_t)(((int32_t)(int8_t)s1_pg + 2) & 7);
+    pkt[8]  = (uint8_t)(((int32_t)(int8_t)s2_pg + 2) & 7);
+    pkt[9]  = s2_vc & 15u;
+    pkt[10] = s1_pre & 127u;
+    pkt[11] = s2_pre & 127u;
+    pkt[12] = ext_src & 15u;
+    pkt[13] = ext_mode & 3u;
+    pkt[14] = shift & 1u;
+    pkt[15] = psave_arm & 1u;
+    pkt[16] = flags & 127u;
+
+    if (qtrk >= 4u && qtrk <= 7u) {
+        uint32_t d = (uint32_t)(qtrk - 4u);
+        uint32_t dp = d ^ 1u;
+        for (i = 0u; i < 7u; i++) {
+            pkt[17u + i] = stock_drum_get(7u * d + i);
+            pkt[25u + i] = stock_drum_get(7u * dp + i);
+        }
+        pkt[24] = 0u;
+        pkt[32] = 0u;
+    } else {
+        for (i = 0u; i < 8u; i++) {
+            if (qtrk == 0u) {
+                pkt[17u + i] = warps_get_knob_raw((int8_t)s1_pg, (uint8_t)i, 0u) & 127u;
+                pkt[25u + i] = warps_get_knob_raw((int8_t)s1_pg, (uint8_t)i, 1u) & 127u;
+            } else {
+                uint8_t v = lxr_get_knob_raw((int8_t)s2_pg, s2_vc, (uint8_t)i) & 127u;
+                pkt[17u + i] = v;
+                pkt[25u + i] = v;
+            }
+        }
+    }
+    pkt[33] = 0xF7u;
+
+    for (i = 0u; i < 34u; i++) {
+        if (pkt[i] != last_telem[i]) { changed = 1u; break; }
+    }
+    if (!changed && !force && !telem_force && telem_has_sent)
+        return 0u;
+
+    memcpy(last_telem, pkt, 34u);
+    memcpy(out_syx, pkt, 34u);
+    telem_has_sent = 1u;
+    telem_force = 0u;
+    telem_last_ms = cur_ms;
+    return 34u;
+}
+
+__attribute__((used))
+uint32_t de_telemetry_rx(const uint8_t *buf, uint32_t len)
+{
+    uint8_t cmd;
+    ensure_bss_init();
+    if (!buf || len < 6u) return 0u;
+    if (buf[0] != 0xF0u || buf[1] != 0x7Du || buf[2] != 'W' || buf[3] != 'L')
+        return 0u;
+    cmd = buf[4];
+    if (cmd == 0x01u) {
+        telem_force = 1u;
+        return 1u;
+    }
+    if (cmd == 0x02u && len >= 12u) {
+        uint8_t trk = buf[5], pg2 = buf[6], vc = buf[7], kb = buf[8], val = buf[9], sh = buf[10];
+        if (trk == 0u && kb < 8u && pg2 >= 1u && pg2 <= 4u) {
+            warps_set_knob_raw((int8_t)((int32_t)pg2 - 2), kb, val, sh & 1u);
+            warps_dirty = 1u;
+            telem_force = 1u;
+        } else if (trk == 1u && kb < 8u && pg2 <= 4u) {
+            lxr_set_knob_raw((int8_t)((int32_t)pg2 - 2), vc & 15u, kb, val, sh & 1u);
+            lxr_dirty = 1u;
+            telem_force = 1u;
+        }
+        return 1u;
+    }
+    if (cmd == 0x03u && len >= 9u) {
+        uint8_t trk = buf[5], pg2 = buf[6], vc = buf[7];
+#ifndef HOST_TEST
+        volatile uint8_t *rs = (volatile uint8_t *)0x20046000u;
+        if (trk == 0u && pg2 >= 1u && pg2 <= 4u) rs[0x04u] = (uint8_t)((int32_t)pg2 - 2);
+        else if (trk == 1u && pg2 <= 4u) {
+            rs[0x07u] = (uint8_t)((int32_t)pg2 - 2);
+            rs[0x08u] = vc & 15u;
+        }
+#else
+        (void)trk; (void)pg2; (void)vc;
+#endif
+        telem_force = 1u;
+        return 1u;
+    }
+    if (cmd == 0x04u && len >= 7u) {
+        uint8_t ovr = buf[5];
+        if (ovr == 0u || ovr == 1u || (ovr >= 4u && ovr <= 7u)) {
+            web_trk_ovr = ovr;
+            telem_force = 1u;
+        } else if (ovr == 0x7Fu) {
+            web_trk_ovr = 0xFFu;
+            telem_force = 1u;
+        }
+        return 1u;
+    }
+    return 1u;
+}

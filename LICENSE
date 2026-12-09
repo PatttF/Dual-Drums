@@ -1,0 +1,46 @@
+MIT License
+
+Copyright (c) 2026 pat & Circuit Hacks contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+## Scope & Third-Party Notices
+
+1. **Novation Circuit Tracks Firmware (Not Included)**:
+   This repository contains **zero** Novation firmware binaries or copyrighted
+   Novation code. `ct_uploader.html` distributes only clean `[COPY, ADD, FILL]`
+   patch operations applied client-side in your browser to an official
+   `circuittracks-firmware-4486.syx` file that you obtain directly from Novation.
+   Not affiliated with or endorsed by Focusrite / Novation.
+
+2. **Mutable Instruments Warps & Parasites (MIT License)**:
+   Warps architecture and algorithms inspired by Émilie Gillet (Mutable
+   Instruments, MIT) and Matthias Puech (Warps Parasites Firmware, MIT).
+
+3. **Erica Synths / Sonic Potions LXR-02**:
+   Drum synthesis topology & parameter layout modeled after the Sonic Potions /
+   Erica Synths LXR-02 (factory kit parameters used by permission).
+
+4. **Circuit Hacks Infrastructure (MIT License)**:
+   Firmware SysEx framing, DSP56300 toolchain helpers, and Cortex-M4/M7 patch
+   framework derived from the Circuit Hacks toolchain (Copyright (c) 2026 Ghillermo, MIT).
+   Optional local emulator binary `dsptool` links against `dsp56300` (GPL-3.0)
+   when built locally and is excluded from this repository.

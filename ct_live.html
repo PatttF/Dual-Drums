@@ -1,0 +1,981 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Circuit Tracks Live — Warps &amp; LXR-02 Knob Monitor</title>
+<style>
+  :root {
+    --bg:#0b0e13; --panel:#131821; --card:#181e29; --line:#263040;
+    --ink:#edf2f7; --dim:#8b97a8; --cyan:#37d6e0; --red:#f85149;
+    --orange:#f39126; --purple:#a866f7; --blue:#58a6ff; --yellow:#f2d024;
+    --green:#3ddc84; --acc:#37d6e0;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body {
+    margin:0; padding:0; background:var(--bg); color:var(--ink);
+    font:14px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    overscroll-behavior:none;
+  }
+  .app {
+    max-width:1060px; margin:0 auto;
+    padding:env(safe-area-inset-top,10px) 10px calc(18px + env(safe-area-inset-bottom,0px));
+  }
+  header.topbar {
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
+    flex-wrap:wrap; background:var(--panel); border:1px solid var(--line);
+    border-radius:12px; padding:10px 12px; margin-bottom:8px;
+  }
+  .brand { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .brand h1 { font-size:15px; margin:0; letter-spacing:.01em; }
+  .dot { width:9px; height:9px; border-radius:50%; background:#485466; display:inline-block; }
+  .dot.ok { background:var(--green); box-shadow:0 0 8px var(--green); }
+  .dot.warn { background:var(--orange); }
+  .conn-row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  button, select {
+    font:inherit; border-radius:8px; border:1px solid var(--line);
+    background:var(--card); color:var(--ink); padding:7px 11px; cursor:pointer;
+  }
+  button.primary {
+    background:var(--cyan); color:#071014; border-color:var(--cyan); font-weight:700;
+  }
+  button.active {
+    background:#193542; border-color:var(--cyan); color:var(--cyan); font-weight:700;
+  }
+  button.shift-on {
+    background:#3d1d1d; border-color:var(--red); color:#ffd2cf; font-weight:700;
+  }
+  .banner {
+    display:none; padding:9px 12px; border-radius:10px; margin-bottom:8px;
+    font-weight:700; text-align:center; letter-spacing:.02em;
+  }
+  .banner.show { display:block; }
+  .banner-save {
+    background:#3f330d; border:1px solid var(--yellow); color:var(--yellow);
+    animation:pulseSave 0.8s ease-in-out infinite alternate;
+  }
+  .banner-info { background:#18202c; border:1px solid var(--blue); color:var(--blue); font-weight:600; font-size:12.5px; }
+  @keyframes pulseSave { from { opacity:.75; } to { opacity:1; } }
+
+  .hud {
+    background:var(--panel); border:1px solid var(--line); border-radius:12px;
+    padding:10px 12px; margin-bottom:8px; display:flex; flex-direction:column; gap:8px;
+  }
+  .hud-row {
+    display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;
+  }
+  .seg { display:inline-flex; background:#0d1118; border:1px solid var(--line); border-radius:9px; padding:2px; gap:2px; flex-wrap:wrap; }
+  .seg button { border:0; background:transparent; padding:6px 10px; border-radius:7px; font-weight:700; font-size:12px; color:var(--dim); }
+  .seg button.sel-s1 { background:#113944; color:var(--cyan); }
+  .seg button.sel-s2 { background:#153d24; color:var(--green); }
+  .seg button.sel-d1 { background:#44270b; color:#f39126; }
+  .seg button.sel-d2 { background:#3c330d; color:#f2d024; }
+  .seg button.sel-d3 { background:#421923; color:#fb7185; }
+  .seg button.sel-d4 { background:#103942; color:#37d6e0; }
+  .preset-box { display:flex; align-items:center; gap:7px; flex-wrap:wrap; }
+  .preset-name { font-size:15px; font-weight:800; color:#fff; letter-spacing:.02em; }
+  .badge {
+    display:inline-block; font-size:11px; font-weight:700; padding:2px 8px;
+    border-radius:99px; border:1px solid var(--line); background:#1d2532; color:var(--dim);
+  }
+  .badge-cyan { background:#103942; border-color:var(--cyan); color:var(--cyan); }
+  .badge-yellow { background:#3c330d; border-color:var(--yellow); color:var(--yellow); }
+  .badge-purple { background:#2a1742; border-color:var(--purple); color:#d8b4fe; }
+  .badge-green { background:#133a22; border-color:var(--green); color:var(--green); }
+
+  .pages { display:flex; gap:5px; flex-wrap:wrap; align-items:center; }
+  .pages button { padding:5px 10px; font-size:12px; font-weight:700; border-radius:99px; }
+
+  .pads-wrap {
+    display:none; grid-template-columns:repeat(8,1fr); gap:4px;
+  }
+  .pads-wrap.show { display:grid; }
+  .padbtn {
+    padding:5px 2px; font-size:10.5px; font-weight:700; text-align:center;
+    border-radius:7px; border:1px solid var(--line); background:#121720; color:var(--dim);
+    line-height:1.15;
+  }
+  .padbtn.sel {
+    background:#173d26; border-color:var(--green); color:#fff;
+    box-shadow:0 0 0 1px var(--green) inset;
+  }
+  .padbtn span { display:block; font-size:9px; opacity:.8; font-weight:500; }
+
+  .ct-chassis {
+    background:linear-gradient(180deg,#151a24 0%,#10141c 100%);
+    border:1px solid #263042; border-radius:14px; padding:10px;
+    box-shadow:0 8px 24px rgba(0,0,0,.35) inset;
+  }
+  .chassis-head {
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
+    margin:0 2px 8px; font-size:11px; color:var(--dim); flex-wrap:wrap;
+  }
+  .chassis-head strong { color:#c9d4e3; letter-spacing:.08em; font-size:11px; text-transform:uppercase; }
+  .chassis-scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  .knobs {
+    display:grid; grid-template-columns:repeat(2,1fr); gap:8px;
+  }
+  @media (min-width:640px) and (orientation:landscape), (min-width:740px) {
+    .knobs { grid-template-columns:repeat(4,1fr); gap:10px; }
+  }
+  .knobs.hw-layout {
+    display:grid; grid-template-columns:repeat(11, minmax(0, 1fr));
+    grid-template-rows:auto auto; gap:8px 6px; min-width:640px;
+  }
+  .kpos-0 { grid-column:2 / 4; grid-row:2; }
+  .kpos-1 { grid-column:3 / 5; grid-row:1; }
+  .kpos-2 { grid-column:4 / 6; grid-row:2; }
+  .kpos-3 { grid-column:5 / 7; grid-row:1; }
+  .kpos-4 { grid-column:6 / 8; grid-row:2; }
+  .kpos-5 { grid-column:7 / 9; grid-row:1; }
+  .kpos-6 { grid-column:8 / 10; grid-row:2; }
+  .kpos-7 { grid-column:9 / 11; grid-row:1; }
+  .kghost {
+    display:none; background:#111620; border:1px dashed #222b3a; border-radius:12px;
+    padding:8px 6px; flex-direction:column; align-items:center; justify-content:center;
+    opacity:.55; pointer-events:none; user-select:none; text-align:center;
+  }
+  .knobs.hw-layout .kghost { display:flex; }
+  .kghost-vol { grid-column:1 / 3; grid-row:1; }
+  .kghost-flt { grid-column:10 / 12; grid-row:2; }
+  .kghost svg { width:56px; height:56px; }
+  .kghost .klbl { font-size:9.5px; color:var(--dim); margin-top:4px; }
+  .kcard {
+    background:var(--card); border:1px solid var(--line); border-radius:12px;
+    padding:7px 6px 8px; display:flex; flex-direction:column; align-items:center;
+    user-select:none; -webkit-user-select:none; touch-action:none;
+    position:relative; transition:border-color .12s, opacity .15s;
+  }
+  .kcard.inactive { opacity:.38; cursor:default; }
+  .kcard.ext-cc { border-style:dashed; }
+  .kcard:active:not(.inactive) { border-color:var(--acc); }
+  .knum {
+    position:absolute; top:5px; left:7px; font-size:10px; font-weight:800;
+    color:var(--dim); opacity:.9;
+  }
+  .ksh-tag {
+    position:absolute; top:5px; right:7px; font-size:9px; font-weight:700;
+    color:var(--dim); max-width:64%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+  .ksvg { width:100%; max-width:98px; height:72px; display:block; pointer-events:none; margin-top:6px; }
+  .kled {
+    width:20px; height:5px; border-radius:99px; background:#1c2330;
+    margin:1px 0 3px; transition:background .1s, box-shadow .1s, opacity .1s;
+  }
+  .klbl {
+    margin-top:1px; font-size:10.5px; font-weight:800; letter-spacing:.02em;
+    color:#d8e1ec; text-align:center; text-transform:uppercase; line-height:1.15;
+  }
+  .ksub {
+    font-size:8.5px; color:#6b788b; text-align:center; line-height:1.1; min-height:10px;
+  }
+  .kval {
+    margin-top:2px; font-size:12.5px; font-weight:700; color:#fff;
+    font-variant-numeric:tabular-nums; text-align:center; min-height:16px;
+  }
+  .kraw {
+    font-size:9.5px; color:var(--dim); font-variant-numeric:tabular-nums;
+  }
+
+  .ports {
+    display:none; gap:8px; margin-top:6px; flex-wrap:wrap;
+  }
+  .ports.show { display:flex; }
+  .ports select { flex:1; min-width:160px; font-size:12px; padding:5px 8px; }
+  footer {
+    margin-top:14px; text-align:center; font-size:11.5px; color:var(--dim);
+  }
+  footer a { color:var(--cyan); text-decoration:none; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span id="connDot" class="dot"></span>
+      <h1>CT Live Monitor <span style="color:var(--cyan)">v5.2.2</span></h1>
+      <span id="connTxt" style="font-size:12px;color:var(--dim)">Disconnected</span>
+    </div>
+    <div class="conn-row">
+      <button id="btnLayout" title="Toggle staggered hardware vs 2x4 grid layout">Layout: HW</button>
+      <button id="btnShift" title="Toggle Shift layer preview">SHIFT</button>
+      <button id="btnPorts" title="Select MIDI ports and Drum channel">Ports</button>
+      <button id="btnConn" class="primary">Connect USB MIDI</button>
+    </div>
+    <div id="portsPanel" class="ports" style="width:100%">
+      <select id="inSel" aria-label="MIDI Input"></select>
+      <select id="outSel" aria-label="MIDI Output"></select>
+      <select id="drumChSel" aria-label="Drum MIDI Channel" style="max-width:130px"></select>
+    </div>
+  </header>
+
+  <div id="iosWarn" class="banner banner-info"></div>
+  <div id="saveBanner" class="banner banner-save">PRESET SAVE ARMED — Tap any pad in Preset View (Pages 1–3) on hardware to save</div>
+  <div id="viewBanner" class="banner banner-info"></div>
+
+  <section class="hud">
+    <div class="hud-row">
+      <div class="seg" role="tablist" aria-label="Active Track">
+        <button id="tabS1" type="button">Synth 1</button>
+        <button id="tabS2" type="button">Synth 2</button>
+        <button id="tabD1" type="button">Drum 1</button>
+        <button id="tabD2" type="button">Drum 2</button>
+        <button id="tabD3" type="button">Drum 3</button>
+        <button id="tabD4" type="button">Drum 4</button>
+      </div>
+      <div class="preset-box">
+        <button id="btnDrumHit" type="button" style="display:none;padding:4px 9px;font-size:11.5px;font-weight:700">Hit Drum</button>
+        <span id="slotBadge" class="badge">#00</span>
+        <span id="presetName" class="preset-name">XFOLDINIT</span>
+        <span id="sdBadge" class="badge">ROM</span>
+      </div>
+    </div>
+
+    <div class="hud-row">
+      <div id="pagesRow" class="pages"></div>
+      <div id="extPill" class="badge badge-purple" style="display:none"></div>
+    </div>
+
+    <div id="padsWrap" class="pads-wrap" aria-label="LXR-02 16 Drum Pads"></div>
+  </section>
+
+  <section class="ct-chassis" aria-label="Circuit Tracks Physical Knob Faceplate">
+    <div class="chassis-head">
+      <strong>Circuit Tracks · 8 Macro Encoders (Staggered Panel)</strong>
+      <span id="chassisLegend">Top Row: 2 · 4 · 6 · 8 &nbsp;|&nbsp; Bottom Row: 1 · 3 · 5 · 7</span>
+    </div>
+    <div class="chassis-scroll">
+      <main id="knobsGrid" class="knobs hw-layout"></main>
+    </div>
+  </section>
+
+  <footer>
+    Novation Circuit Tracks v5.2.2 USB-MIDI Live Telemetry ·
+    <a href="manual.html">Mod Manual</a> ·
+    <a href="ct_uploader.html">Firmware Patcher</a> ·
+    <a href="https://components.novationmusic.com/api/v2/firmwares/168/file" target="_blank" rel="noopener noreferrer">Novation 4486 .syx</a> ·
+    <a href="https://pichenettes.github.io/mutable-instruments-documentation/modules/warps/manual/" target="_blank" rel="noopener noreferrer">Warps Manual</a> ·
+    <a href="https://mqtthiqs.github.io/parasites/warps.html" target="_blank" rel="noopener noreferrer">Warps Parasites</a> ·
+    <a href="https://www.ericasynths.lv/media/LXR_manual.pdf" target="_blank" rel="noopener noreferrer">LXR-02 Manual (PDF)</a> ·
+    <a href="https://www.ericasynths.lv/shop/standalone-instruments-1/drum-synthesizer-lxr-02/" target="_blank" rel="noopener noreferrer">LXR-02 Page</a>
+  </footer>
+</div>
+
+<script>
+"use strict";
+
+const WARPS_NAMES = ["XFOLDINIT", "BUCHLA_LD", "SERGE_BS", "RUBBERFLD", "HOLLOWKEY", "WARPFANG", "GLASSFOLD", "SUBSMASH", "RINGBELL", "DALEKMOR", "IRONCLAD", "CHIMERNG", "ANALOG_RM", "GONG_ZDF", "ACIDRING", "WOODPERC", "TZFM_EP", "TZ_BASS", "FM_PLUCK", "MARIMBAFM", "CRYSTALPD", "METALZFM", "UNISONFM", "CYBERLEAD", "VOCODER_0", "TALKCHORD", "ROBOT_VX", "FEM_CHOIR", "DEEP_BASS", "S2_VOCOD", "IN1_VOCOD", "DRUM_VOCO", "CHEB_WAVE", "ORGN_CHEB", "HARMONIX", "BRASS_CHB", "TUBULAR_T", "GROWLPOLY", "VOWEL_CHB", "SLAP_CHEB", "FREQSH_0", "SHFT_BELL", "BARBER_FB", "DOWNSHFT", "ALIEN_SSB", "PHAS_DRFT", "METALKICK", "EXT_SHFT", "DOPPLER_0", "ORBIT_PAD", "JET_PLANE", "DOPPL_KEY", "WHIRL_BS", "RADAR_3D", "S2_ORBIT", "IN12_3D", "BITMANGLE", "COMPARATOR", "XOR_CYBER", "LADDER_SC", "S2_CRUSH", "DRM_SMASH", "IN1_FLDFX", "DRY_FILTR"];
+const LXR_NAMES = ["Badonka", "Shortcir", "Dubees", "Metroid", "BLUMP404", "Woodstyk", "BOW", "Karpcore", "String", "Zartan", "Polydrum", "Dirtbag", "Broke", "Nervous", "Slapper", "Hacked", "Udusmack", "Robowasp", "NuYork", "8-bit", "Warmtube", "Clickity", "VHS", "MillsBel", "FreakUFO", "Brownie", "Clunk", "Atarist", "Napalm", "Steelbar", "Sawer", "Junglist", "Faxmach", "Sizzurp", "Liu Dang", "Replicnt", "JuraPark", "Tetrix", "Drumtrix", "Submarin", "Autobot", "FlipPhon", "BitJazz", "Zubat", "Nightcit", "Simmoner", "Roterdam", "Amazona", "Errorcod", "Banzaii", "Tanker", "Loadin", "Railgun", "DynaSnr", "Berliner", "MegaDriv", "Delorean", "Burner", "Robokop", "LinnKrak", "Assembly", "Octopus", "Brownie", "Brownie2", "Brownie3", "VHS", "Faxmach", "Simmoner", "Robowasp", "pa:", "Railgun", "Zubat", "Loadin", "JuraPark", "Dubees", "Dubees2", "BakedOne", "Schiebt", "Lectro", "Lyserg", "Acid", "Chimeson", "Boom !", "Stomp", "Kraftwok"];
+
+const LXR_PAD_LABELS = [
+  "BD 1","BD 2","BD 3","SNARE","CYM","HAT C","HAT O","TOM 1",
+  "KICK 2","PERC 1","PERC 2","SNR 2","CLAP","HAT 2","CYM 2","SNR 3"
+];
+// PAD_SUB[0..15] from port/lxr_port.c -> sub 0..2:Drum, 3:Snare, 4:Cym, 5:Hat
+const PAD_SUB = [0,1,2,3,4,5,5,2,0,1,2,3,4,5,4,3];
+
+const EXT_SRCS = ["Internal","Synth 2 (LXR)","Audio In 1","Audio In 2","In 1+2","Drum 1","Drum 2","Drum 3","Drum 4","Drums 1-4"];
+const EXT_COLS = ["#e879f9","#3ddc84","#58a6ff","#a866f7","#38bdf8","#f39126","#f2d024","#fb7185","#37d6e0","#f85149"];
+const S1_PAGE_COLS = { "-1":"#a866f7", "0":"#37d6e0", "1":"#3ddc84", "2":"#f39126" };
+const S2_PAGE_COLS = { "-2":"#a866f7", "-1":"#58a6ff", "0":"#f2d024", "1":"#37d6e0", "2":"#f39126" };
+
+const W_ALGOS = ["Cross-Fold","Ring Mod","TZ-FM","Vocoder","Chebyshev","Freq Shift","Doppler","Bit / Cmp"];
+const W_FILT = ["LP 12dB","BP 12dB","HP 12dB","Ladder 24"];
+const W_RATIO = ["0.25x","0.50x","0.75x","1.00x","1.25x","1.33x","1.50x","2.00x","2.50x","3.00x","4.00x","5.00x","6.00x","7.00x","8.00x","1.41x (√2)"];
+const W_LFO_W = ["Sine","Triangle","Saw","S&H"];
+const W_VMODE = ["Poly 4","Mono","Legato","Unison 4"];
+
+const HW_FACEPLATE = [
+  "1 Oscillator", "2 Osc Mod", "3 Amp Env", "4 Filter Env",
+  "5 Filter Freq", "6 Resonance", "7 Modulation", "8 FX"
+];
+const DRUM_COLS = ["#f39126", "#f2d024", "#fb7185", "#37d6e0"];
+const DRUM_NOTES = [60, 62, 64, 65];
+// Stock 4486 Drum Ch10 CCs: [Sample, Level, Pitch(K2), Decay(K4), Dist(K6), EQ(K8), Pan]
+const DRUM_CCS = [
+  [8, 12, 14, 15, 16, 17, 77],
+  [18, 23, 34, 40, 42, 43, 78],
+  [44, 45, 46, 47, 48, 49, 79],
+  [50, 53, 55, 57, 61, 76, 80]
+];
+const DRUM_KNOB_TO_OFF = [0, 2, 1, 3, 6, 4, -1, 5]; // K2->Pitch(2), K4->Decay(3), K6->Dist(4), K8->EQ(5); K1->Sample(0), K3->Level(1), K5->Pan(6), K7->Unused
+
+const L_WAVES = ["Sine","Triangle","Saw","Rect","Noise","PWM"];
+const L_FILTS = ["LP 12","HP 12","BP 12","Unity BP","Notch","Peak","LP 24","Off"];
+const L_SHAPES = ["LXR Fold","Folder","Clip","Asym","Rect","Fuzz","Tape","SoftFld","Bite"];
+const L_LFO_W = ["Sine","Tri","Saw Up","Saw Dn","Rect","S&H","Exp Up","Exp Dn"];
+const L_LFO_M = ["Trig","Hold","One","Half"];
+const L_TRN = ["Snap","Phase Ofs","Click 1","Click 2","Click 3","Pop 1","Pop 2","Punch 1","Punch 2","Burst 1","Burst 2","Noise 1","Noise 2","Long Nse"];
+const L_TGT_DRUM = ["Off","Pitch Coarse","Pitch Fine","Osc Wave","PWM","Amp Attack","Amp Decay","Amp Slope","Mod EG","Pitch Slope","Mod Amt","Vel > Dest","Vel Amt","Vel Vol Mod","FM Amt","FM Freq","Mod Wave","Mix Mod","Trans Wave","Trans Vol","Trans Freq","Filt Freq","Filt Reso","Filt Type","Flt Drive","LFO Rate","LFO Sync","LFO Depth","LFO Wave","LFO Retrig","LFO Offset","Volume","Pan","Crush","Drive"];
+const L_TGT_SNR = ["Off","Pitch Coarse","Pitch Fine","Noise Freq","Osc/Nse Mix","Osc Wave","PWM","Amp Attack","Amp Decay","Snare Rpt","Amp Slope","Mod EG","Pitch Slope","Mod Amt","Vel > Dest","Vel Amt","Vel Vol Mod","Trans Wave","Trans Vol","Trans Freq","Filt Freq","Filt Reso","Filt Type","Flt Drive","LFO Rate","LFO Sync","LFO Depth","LFO Wave","LFO Retrig","LFO Offset","Volume","Pan","Crush","Distortion"];
+const L_TGT_CYM = ["Off","Pitch Coarse","Pitch Fine","Osc Wave","PWM","Amp Attack","Amp Decay","Cym Rpt","Amp Slope","Vel > Dest","Vel Amt","Vel Vol Mod","Mod1 Freq","Mod2 Freq","Mod1 Gain","Mod2 Gain","Mod1 Wave","Mod2 Wave","Trans Wave","Trans Vol","Trans Freq","Filt Freq","Filt Reso","Filt Type","Flt Drive","LFO Rate","LFO Sync","LFO Depth","LFO Wave","LFO Retrig","LFO Offset","Volume","Pan","Crush","Distortion"];
+const L_TGT_HAT = ["Off","Pitch Coarse","Pitch Fine","Osc Wave","PWM","Amp Attack","Closed Dec","Open Decay","Amp Slope","Vel > Dest","Vel Amt","Vel Vol Mod","Mod1 Freq","Mod2 Freq","Mod1 Gain","Mod2 Gain","Mod1 Wave","Mod2 Wave","Trans Wave","Trans Vol","Trans Freq","Filt Freq","Filt Reso","Filt Type","Flt Drive","LFO Rate","LFO Sync","LFO Depth","LFO Wave","LFO Retrig","LFO Offset","Volume","Pan","Crush","Distortion"];
+const NOTE_NAMES = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+
+function fmtBi64(v) { const d = v - 64; return (d > 0 ? "+" : "") + d; }
+function fmtPct(v) { return Math.round((v * 100) / 127) + "%"; }
+function fmtPan(v) { const d = v - 64; return d === 0 ? "Center" : (d < 0 ? "L" + (-d) : "R" + d); }
+function fmtNote(v) { return NOTE_NAMES[v % 12] + (Math.floor(v / 12) - 1) + " (" + v + ")"; }
+function fmtList(arr, v) { return arr[Math.max(0, Math.min(arr.length - 1, v))]; }
+
+function warpsKnobMeta(page, k, sh, extSrc, trk) {
+  const specs = {
+    "0": [
+      { l:"Carr Shape", sl:"Osc1 Drive", s:0, fmt:v=>v, sfmt:v=>(1 + (v*3/127)).toFixed(2)+"x" },
+      { l:"Algorithm", sl:"Bias", s:7, fmt:v=>fmtList(W_ALGOS,v), sfmt:fmtBi64 },
+      { l:"Decay / Rel", s:0, fmt:v=>v },
+      { l:"Env > Mod", s:0, fmt:fmtBi64 },
+      { l:"Cutoff", sl:"Filter Type", s:0, ss:3, fmt:v=>v, sfmt:v=>fmtList(W_FILT,v) },
+      { l:"Resonance", sl:"Keytrack", s:0, fmt:fmtPct, sfmt:fmtPct },
+      { l:"Mod Level", sl:"Sub / Noise", s:0, fmt:fmtPct, sfmt:v=>v===64?"Off":(v<64?"Sub "+(64-v):"Nse "+(v-64)) },
+      { l:"Timbre", s:0, fmt:v=>v }
+    ],
+    "1": [
+      { l:"Osc2 Ratio", s:15, fmt:v=>fmtList(W_RATIO,v) },
+      { l:"Attack", s:0, fmt:v=>v },
+      { l:"Sustain", s:0, fmt:fmtPct },
+      { l:"Mod Decay", s:0, fmt:v=>v },
+      { l:"Filter Type", s:3, fmt:v=>fmtList(W_FILT,v) },
+      { l:"Keytrack", s:0, fmt:fmtPct },
+      { l:"Env Split", s:0, fmt:v=>v<52?"Timbre":(v>76?"Filter":"50 / 50") },
+      { l:"Dry / Wet", s:0, fmt:fmtPct }
+    ],
+    "2": [
+      { l:"Voice Mode", s:3, fmt:v=>fmtList(W_VMODE,v) },
+      { l:"Glide", s:0, fmt:v=>v===0?"Off":v },
+      { l:"LFO Rate", s:0, fmt:v=>v },
+      { l:"LFO Wave", s:3, fmt:v=>fmtList(W_LFO_W,v) },
+      { l:"LFO > Cutoff", s:0, fmt:fmtBi64 },
+      { l:"LFO > Timbre", s:0, fmt:fmtBi64 },
+      { l:"FB / Width", sl:"LFO > Pitch", s:0, fmt:v=>v, sfmt:fmtBi64 },
+      { l:"Patch Vol", s:0, fmt:fmtPct }
+    ],
+    "-1": [
+      { l:"Ext Source", s:9, fmt:v=>fmtList(EXT_SRCS,v), col:EXT_COLS[extSrc % EXT_COLS.length] },
+      { l:"Ext Role", s:1, fmt:v=>(v&1)?"Carrier":"Modulator" },
+      { l:"Ext Gate", s:1, fmt:v=>(v&1)?"Live FX Open":"Keyed ADSR" },
+      { l:"Ext Gain", sl:"Fine Tune", s:0, fmt:fmtPct, sfmt:fmtBi64 },
+      { l:"Bias", s:0, fmt:fmtBi64 },
+      { l:"Sub / Noise", s:0, fmt:v=>v===64?"Off":(v<64?"Sub "+(64-v):"Nse "+(v-64)) },
+      { l:"Vel Sens", s:0, fmt:fmtPct },
+      { l:"Stereo Pan", s:0, fmt:fmtPan }
+    ]
+  };
+  const item = (specs[String(page)] || specs["0"])[k];
+  const hasSh = !!(sh && item.sl);
+  return {
+    label: hasSh ? item.sl : item.l,
+    shiftHint: !hasSh && item.sl ? ("Shift: " + item.sl) : "",
+    steps: hasSh ? (item.ss || 0) : item.s,
+    fmt: hasSh ? (item.sfmt || (v=>v)) : item.fmt,
+    color: item.col || (page === -1 ? "#a866f7" : S1_PAGE_COLS[String(page)] || "#37d6e0"),
+  };
+}
+
+function lxrKnobMeta(page, pad, k, trk) {
+  const sub = PAD_SUB[pad];
+  const tgts = sub <= 2 ? L_TGT_DRUM : (sub === 3 ? L_TGT_SNR : (sub === 4 ? L_TGT_CYM : L_TGT_HAT));
+  const tmax = tgts.length - 1;
+  let l = "", s = 0, fmt = v => v;
+  if (page === 0) {
+    const arr = [
+      ["Coarse Pitch", 0, fmtNote],
+      ["Osc Wave", 5, v=>fmtList(L_WAVES,v)],
+      [sub < 5 ? "Amp Decay" : (pad === 6 ? "Open Decay" : "Closed Dec"), 0, v=>v],
+      ["Amp Attack", 0, v=>v],
+      ["Filter Freq", 0, v=>v],
+      ["Filter Reso", 0, fmtPct],
+      [sub <= 3 ? "Mod Amt" : "Mod1 Gain", 0, v=>v],
+      ["Shaper Drive", 0, v=>v]
+    ];
+    [l, s, fmt] = arr[k];
+  } else if (page === 1) {
+    const k2 = sub <= 2 ? ["Mod Wave", 5, v=>fmtList(L_WAVES,v)] : (sub === 3 ? ["Snare Rpt", 15, v=>v] : ["Mod2 Freq", 0, v=>v]);
+    const k4 = sub <= 2 ? ["Mix Mod", 1, v=>(v?"Ring/Mix":"FM")] : (sub === 3 ? ["Pitch Slope", 0, v=>v] : (sub === 4 ? ["Cym Rpt", 15, v=>v] : ["Open Decay", 0, v=>v]));
+    const arr = [
+      [sub <= 2 ? "FM Freq" : (sub === 3 ? "Noise Freq" : "Mod1 Freq"), 0, v=>v],
+      [sub <= 2 ? "FM Amount" : (sub === 3 ? "Osc/Nse Mix" : "Mod1 Gain"), 0, v=>v],
+      k2,
+      [sub <= 3 ? "Mod > EG" : "Mod2 Gain", 0, v=>v],
+      k4,
+      ["Trans Wave", 13, v=>fmtList(L_TRN,v)],
+      ["Trans Vol", 0, fmtPct],
+      ["Trans Freq", 0, v=>v]
+    ];
+    [l, s, fmt] = arr[k];
+  } else if (page === 2) {
+    const arr = [
+      ["Pad Level", 0, fmtPct],
+      ["Stereo Pan", 0, fmtPan],
+      ["Pad Crush", 0, v=>v],
+      ["Bit Depth", 15, v=>(16 - Math.min(15,v)) + " bit"],
+      ["Filter Type", 7, v=>fmtList(L_FILTS,v)],
+      ["Filter Drive", 0, v=>v],
+      ["Tilt EQ", 0, fmtBi64],
+      ["Waveshaper", 8, v=>fmtList(L_SHAPES,v)]
+    ];
+    [l, s, fmt] = arr[k];
+  } else if (page === -1) {
+    const arr = [
+      ["LFO Rate", 0, v=>v],
+      ["LFO Depth", 0, fmtBi64],
+      ["LFO Wave", 7, v=>fmtList(L_LFO_W,v)],
+      ["LFO Dest", tmax, v=>fmtList(tgts,v)],
+      ["LFO Mode", 3, v=>fmtList(L_LFO_M,v)],
+      ["Vel > Mod", 0, fmtBi64],
+      ["Vel Dest", tmax, v=>fmtList(tgts,v)],
+      ["Choke Grp", 4, v=>v===0?"Off":"Grp "+v]
+    ];
+    [l, s, fmt] = arr[k];
+  } else {
+    const arr = [
+      ["Kit A", 84, v=>"#"+String(v).padStart(2,"0")+" "+(LXR_NAMES[v]||"")],
+      ["Kit B", 84, v=>"#"+String(v).padStart(2,"0")+" "+(LXR_NAMES[v]||"")],
+      ["Kit Morph", 0, fmtPct],
+      ["Rnd Pitch", 0, fmtPct],
+      ["Rnd Filter", 0, fmtPct],
+      ["Rnd Decay", 0, fmtPct],
+      ["X-Mod Amt", 0, fmtPct],
+      ["All Crush", 0, v=>v]
+    ];
+    [l, s, fmt] = arr[k];
+  }
+  return {
+    label: l,
+    shiftHint: page >= -1 ? "Shift: All 16 Pads" : "",
+    steps: s,
+    fmt,
+    color: S2_PAGE_COLS[String(page)] || "#f2d024",
+  };
+}
+
+function drumKnobMeta(d, k) {
+  const col = DRUM_COLS[d] || "#f39126";
+  const off = DRUM_KNOB_TO_OFF[k];
+  if (off < 0) {
+    return { label: "Unused", shiftHint: "Not Mapped", steps: 0, fmt: () => "—", color: "#485466", inactive: true, hwRow: false, cc: -1, off: -1 };
+  }
+  const defs = {
+    2: { label: "Pitch",      s: 0,  fmt: fmtBi64,                                    hwRow: true,  hint: "HW K2" },
+    3: { label: "Decay",      s: 0,  fmt: v => v,                                     hwRow: true,  hint: "HW K4" },
+    4: { label: "Distortion", s: 0,  fmt: v => v,                                     hwRow: true,  hint: "HW K6" },
+    5: { label: "EQ",         s: 0,  fmt: v => v === 64 ? "Flat" : fmtBi64(v),        hwRow: true,  hint: "HW K8" },
+    0: { label: "Sample",     s: 63, fmt: v => "#" + String((v & 63) + 1).padStart(2,"0"), hwRow: false, hint: "MIDI CC" },
+    1: { label: "Level",      s: 0,  fmt: fmtPct,                                     hwRow: false, hint: "MIDI CC" },
+    6: { label: "Pan",        s: 0,  fmt: fmtPan,                                     hwRow: false, hint: "MIDI CC" }
+  };
+  const m = defs[off];
+  return {
+    label: m.label,
+    shiftHint: `${m.hint} · CC ${DRUM_CCS[d][off]}`,
+    steps: m.s,
+    fmt: m.fmt,
+    color: col,
+    inactive: false,
+    hwRow: m.hwRow,
+    cc: DRUM_CCS[d][off],
+    off,
+  };
+}
+
+const st = {
+  actTrk: 0, qTrk: 0, hwTrk: 0, s1Pg: 0, s2Pg: 0, s2Vc: 0, s1Pre: 0, s2Pre: 0,
+  extSrc: 0, extMode: 0, hwShift: 0, webShift: 0, psaveArm: 0, flags: 0,
+  hwLayout: true, drumCh: 9,
+  raw: new Uint8Array(8), shRaw: new Uint8Array(8),
+  drumRaw: [
+    new Uint8Array([0, 100, 64, 64, 0, 64, 64]),
+    new Uint8Array([0, 100, 64, 64, 0, 64, 64]),
+    new Uint8Array([0, 100, 64, 64, 0, 64, 64]),
+    new Uint8Array([0, 100, 64, 64, 0, 64, 64])
+  ],
+  connected: false, txStamp: new Float64Array(8),
+  drumTxStamp: [new Float64Array(7), new Float64Array(7), new Float64Array(7), new Float64Array(7)],
+};
+
+let midi = null, inPort = null, outPort = null, kaTimer = null;
+const el = id => document.getElementById(id);
+
+function polar(cx, cy, r, deg) {
+  const rad = ((deg - 90) * Math.PI) / 180;
+  return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
+}
+function arcPath(cx, cy, r, a0, a1) {
+  if (Math.abs(a1 - a0) < 0.01) return "";
+  const [x0, y0] = polar(cx, cy, r, a0);
+  const [x1, y1] = polar(cx, cy, r, a1);
+  const large = Math.abs(a1 - a0) > 180 ? 1 : 0;
+  return `M ${x0.toFixed(1)} ${y0.toFixed(1)} A ${r} ${r} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+}
+
+function buildKnobGrid() {
+  const grid = el("knobsGrid");
+  grid.innerHTML = "";
+  const volGhost = document.createElement("div");
+  volGhost.className = "kghost kghost-vol";
+  volGhost.innerHTML = `<svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="26" fill="#0d1118" stroke="#2c3749" stroke-width="2"/><line x1="40" y1="40" x2="40" y2="17" stroke="#64748b" stroke-width="2.5" stroke-linecap="round"/></svg><div class="klbl">Master Vol (Analog)</div>`;
+  grid.appendChild(volGhost);
+
+  for (let k = 0; k < 8; k++) {
+    const card = document.createElement("div");
+    card.className = `kcard kpos-${k}`;
+    card.dataset.k = k;
+    card.innerHTML = `
+      <span class="knum">K${k + 1}</span>
+      <span class="ksh-tag" id="ksh${k}"></span>
+      <svg class="ksvg" viewBox="0 0 120 92">
+        <path id="kbg${k}" d="${arcPath(60,52,36,-135,135)}" fill="none" stroke="#242d3b" stroke-width="8" stroke-linecap="round"/>
+        <path id="kfg${k}" d="" fill="none" stroke="#37d6e0" stroke-width="8" stroke-linecap="round"/>
+        <g id="ktk${k}"></g>
+        <circle cx="60" cy="52" r="24" fill="#10151d" stroke="#2b3648" stroke-width="1.5"/>
+        <line id="kptr${k}" x1="60" y1="52" x2="60" y2="31" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+      </svg>
+      <div class="kled" id="kled${k}"></div>
+      <div class="klbl" id="klbl${k}">Knob ${k + 1}</div>
+      <div class="ksub" id="ksub${k}">${HW_FACEPLATE[k]}</div>
+      <div class="kval" id="kval${k}">—</div>
+      <div class="kraw" id="kraw${k}">raw 0</div>
+    `;
+    attachKnobDrag(card, k);
+    grid.appendChild(card);
+  }
+
+  const fltGhost = document.createElement("div");
+  fltGhost.className = "kghost kghost-flt";
+  fltGhost.innerHTML = `<svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="26" fill="#0d1118" stroke="#2c3749" stroke-width="2"/><line x1="40" y1="40" x2="40" y2="17" stroke="#64748b" stroke-width="2.5" stroke-linecap="round"/></svg><div class="klbl">Master Filter (HW)</div>`;
+  grid.appendChild(fltGhost);
+}
+
+function buildPads() {
+  const wrap = el("padsWrap");
+  wrap.innerHTML = "";
+  for (let p = 0; p < 16; p++) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "padbtn";
+    b.dataset.pad = p;
+    b.innerHTML = `P${p + 1}<span>${LXR_PAD_LABELS[p]}</span>`;
+    b.addEventListener("click", () => {
+      st.s2Vc = p;
+      sendSelect(1, st.s2Pg, p);
+      render();
+    });
+    wrap.appendChild(b);
+  }
+}
+
+function knobMetaFor(trk, k, sh) {
+  if (trk === 0) return warpsKnobMeta(st.s1Pg, k, sh, st.extSrc, trk);
+  if (trk === 1) return lxrKnobMeta(st.s2Pg, st.s2Vc, k, trk);
+  return drumKnobMeta(trk - 4, k);
+}
+
+function attachKnobDrag(card, k) {
+  let pid = null, startY = 0, startVal = 0, lastSent = 0;
+  card.addEventListener("pointerdown", e => {
+    const trk = currentViewTrack();
+    const sh = (st.hwShift || st.webShift) ? 1 : 0;
+    const meta = knobMetaFor(trk, k, sh);
+    if (meta.inactive) return;
+    pid = e.pointerId;
+    card.setPointerCapture(pid);
+    startY = e.clientY;
+    if (trk >= 4) {
+      startVal = st.drumRaw[trk - 4][meta.off];
+    } else {
+      startVal = (trk === 0 && sh) ? st.shRaw[k] : st.raw[k];
+    }
+  });
+  card.addEventListener("pointermove", e => {
+    if (e.pointerId !== pid) return;
+    const trk = currentViewTrack();
+    const pg = trk === 0 ? st.s1Pg : st.s2Pg;
+    const sh = (st.hwShift || st.webShift) ? 1 : 0;
+    const meta = knobMetaFor(trk, k, sh);
+    if (meta.inactive) return;
+    const maxV = meta.steps > 0 ? meta.steps : 127;
+    const pxRange = meta.steps > 0 && meta.steps <= 16 ? Math.max(90, meta.steps * 18) : 180;
+    const dy = startY - e.clientY;
+    const nv = Math.max(0, Math.min(maxV, Math.round(startVal + (dy / pxRange) * maxV)));
+    const now = performance.now();
+    if (trk >= 4) {
+      const d = trk - 4;
+      st.drumRaw[d][meta.off] = nv;
+      st.drumTxStamp[d][meta.off] = now;
+      renderKnob(k);
+      if (now - lastSent > 20) {
+        lastSent = now;
+        sendCC(st.drumCh, meta.cc, nv);
+      }
+      return;
+    }
+    if (trk === 0 && sh) st.shRaw[k] = nv;
+    else st.raw[k] = nv;
+    st.txStamp[k] = now;
+    renderKnob(k);
+    if (now - lastSent > 28) {
+      lastSent = now;
+      sendKnob(trk, pg, st.s2Vc, k, nv, sh);
+    }
+  });
+  const end = e => {
+    if (e.pointerId !== pid) return;
+    const trk = currentViewTrack();
+    const pg = trk === 0 ? st.s1Pg : st.s2Pg;
+    const sh = (st.hwShift || st.webShift) ? 1 : 0;
+    const meta = knobMetaFor(trk, k, sh);
+    if (trk >= 4 && !meta.inactive) {
+      const d = trk - 4;
+      sendCC(st.drumCh, meta.cc, st.drumRaw[d][meta.off]);
+    } else if (trk <= 1) {
+      const val = (trk === 0 && sh) ? st.shRaw[k] : st.raw[k];
+      sendKnob(trk, pg, st.s2Vc, k, val, sh);
+    }
+    pid = null;
+  };
+  card.addEventListener("pointerup", end);
+  card.addEventListener("pointercancel", end);
+}
+
+function currentViewTrack() {
+  if (st.qTrk === 0 || st.qTrk === 1 || (st.qTrk >= 4 && st.qTrk <= 7)) return st.qTrk;
+  return (st.flags >> 3) & 7;
+}
+
+function renderKnob(k) {
+  const trk = currentViewTrack();
+  const sh = (st.hwShift || st.webShift) ? 1 : 0;
+  const meta = knobMetaFor(trk, k, sh);
+  const val = meta.inactive ? 0 : (trk >= 4 ? st.drumRaw[trk - 4][meta.off] : ((trk === 0 && sh) ? st.shRaw[k] : st.raw[k]));
+  const maxV = meta.steps > 0 ? meta.steps : 127;
+  const frac = maxV > 0 ? Math.max(0, Math.min(1, val / maxV)) : 0;
+  const deg = -135 + frac * 270;
+
+  const card = el("knobsGrid").querySelector(`.kcard[data-k="${k}"]`);
+  if (card) {
+    card.className = `kcard kpos-${k}` + (meta.inactive ? " inactive" : (trk >= 4 && !meta.hwRow ? " ext-cc" : ""));
+  }
+  el("klbl" + k).textContent = meta.label;
+  el("ksh" + k).textContent = meta.shiftHint;
+  el("kval" + k).textContent = meta.fmt(val);
+  el("kval" + k).style.color = meta.inactive ? "#64748b" : meta.color;
+  el("kraw" + k).textContent = meta.inactive ? "unused on HW" : (meta.steps > 0 ? `step ${val}/${maxV}` : `val ${val}`);
+
+  const led = el("kled" + k);
+  if (meta.inactive || (trk >= 4 && !meta.hwRow)) {
+    led.style.background = "#181f2b";
+    led.style.boxShadow = "none";
+    led.style.opacity = "0.55";
+  } else {
+    const glow = Math.max(0.25, 0.25 + frac * 0.75);
+    led.style.background = meta.color;
+    led.style.opacity = glow.toFixed(2);
+    led.style.boxShadow = `0 0 ${Math.round(4 + frac * 8)}px ${meta.color}`;
+  }
+
+  const fg = el("kfg" + k);
+  fg.setAttribute("stroke", meta.color);
+  fg.setAttribute("d", meta.inactive ? "" : arcPath(60, 52, 36, -135, deg));
+
+  const [px, py] = polar(60, 52, 21, meta.inactive ? 0 : deg);
+  const ptr = el("kptr" + k);
+  ptr.setAttribute("x2", px.toFixed(1));
+  ptr.setAttribute("y2", py.toFixed(1));
+  ptr.setAttribute("stroke", meta.inactive ? "#475569" : meta.color);
+
+  const tk = el("ktk" + k);
+  const key = String(meta.steps);
+  if (tk.dataset.s !== key) {
+    tk.dataset.s = key;
+    if (meta.steps > 0 && meta.steps <= 16) {
+      let s = "";
+      for (let i = 0; i <= meta.steps; i++) {
+        const a = -135 + (i / meta.steps) * 270;
+        const [x0, y0] = polar(60, 52, 41.5, a);
+        const [x1, y1] = polar(60, 52, 44.5, a);
+        s += `<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="#4e5b6e" stroke-width="1.3"/>`;
+      }
+      tk.innerHTML = s;
+    } else {
+      tk.innerHTML = "";
+    }
+  }
+}
+
+function render() {
+  const trk = currentViewTrack();
+  const sBtn = el("btnShift");
+  const shActive = st.hwShift || st.webShift;
+  sBtn.className = shActive ? "shift-on" : "";
+  sBtn.textContent = st.hwShift ? "SHIFT (HW)" : (st.webShift ? "SHIFT (UI)" : "SHIFT");
+
+  const lBtn = el("btnLayout");
+  lBtn.textContent = st.hwLayout ? "Layout: HW" : "Layout: 2×4";
+  lBtn.className = st.hwLayout ? "active" : "";
+  el("knobsGrid").className = "knobs" + (st.hwLayout ? " hw-layout" : "");
+
+  el("saveBanner").className = "banner banner-save" + (st.psaveArm ? " show" : "");
+  const vb = el("viewBanner");
+  const webPinned = ((st.flags >> 6) & 1) !== 0;
+  const trkLbl = t => t === 0 ? "Synth 1" : (t === 1 ? "Synth 2" : (t >= 4 && t <= 7 ? `Drum ${t - 3}` : "Mixer/FX"));
+  if (webPinned) {
+    vb.innerHTML = `Web monitor pinned to <b>${trkLbl(trk)}</b> (Hardware on ${trkLbl(st.hwTrk)}) &nbsp;<button id="btnFollowHw" type="button" style="padding:2px 8px;font-size:11px;margin-left:6px">Follow HW</button>`;
+    vb.className = "banner banner-info show";
+    const fb = document.getElementById("btnFollowHw");
+    if (fb) fb.addEventListener("click", () => { sendTrackSelect(0x7F); });
+  } else if (st.connected && st.actTrk === 0x7F) {
+    vb.textContent = `Hardware in Mixer / MIDI / FX View — showing ${trkLbl(trk)}`;
+    vb.className = "banner banner-info show";
+  } else {
+    vb.className = "banner banner-info";
+  }
+
+  el("tabS1").className = trk === 0 ? "sel-s1" : "";
+  el("tabS2").className = trk === 1 ? "sel-s2" : "";
+  el("tabD1").className = trk === 4 ? "sel-d1" : "";
+  el("tabD2").className = trk === 5 ? "sel-d2" : "";
+  el("tabD3").className = trk === 6 ? "sel-d3" : "";
+  el("tabD4").className = trk === 7 ? "sel-d4" : "";
+
+  const hitBtn = el("btnDrumHit");
+  const pr = el("pagesRow");
+  const extPill = el("extPill");
+
+  if (trk >= 4 && trk <= 7) {
+    const d = trk - 4;
+    hitBtn.style.display = "inline-block";
+    hitBtn.textContent = `Hit D${d + 1} (${fmtNote(DRUM_NOTES[d]).split(" ")[0]})`;
+    hitBtn.style.borderColor = DRUM_COLS[d];
+    el("slotBadge").textContent = `CH ${st.drumCh + 1}`;
+    el("presetName").textContent = `DRUM ${d + 1} (Sample #${(st.drumRaw[d][0] & 63) + 1})`;
+    el("sdBadge").textContent = "STOCK PCM";
+    el("sdBadge").className = "badge";
+    extPill.style.display = "inline-block";
+    extPill.textContent = `Top Row (2·4·6·8) = HW Knobs · Ch ${st.drumCh + 1} CC`;
+    el("chassisLegend").textContent = `Drum ${d + 1}: Top Row = Pitch · Decay · Dist · EQ  |  Bottom Row = Sample · Level · Pan · Unused`;
+    pr.innerHTML = `<span class="badge" style="color:${DRUM_COLS[d]};border-color:${DRUM_COLS[d]}">Stock PCM Drum · 4 HW Macros (K2/K4/K6/K8) + 3 Ch ${st.drumCh + 1} CC Controls (K1/K3/K5)</span>`;
+  } else {
+    hitBtn.style.display = "none";
+    el("chassisLegend").textContent = "Top Row: K2 · K4 · K6 · K8   |   Bottom Row: K1 · K3 · K5 · K7";
+    const slot = trk === 0 ? st.s1Pre : st.s2Pre;
+    const romCnt = trk === 0 ? 64 : 85;
+    const userBit = trk === 0 ? ((st.flags >> 1) & 1) : ((st.flags >> 2) & 1);
+    const pgPos = Math.floor(slot / 32) + 1;
+    const padPos = (slot % 32) + 1;
+    el("slotBadge").textContent = `P${pgPos}·${String(padPos).padStart(2, "0")}`;
+    const names = trk === 0 ? WARPS_NAMES : LXR_NAMES;
+    el("presetName").textContent = names[slot] ? names[slot] : `USER SLOT ${slot + 1}`;
+    const sd = el("sdBadge");
+    if (userBit || slot >= romCnt) {
+      sd.textContent = `SD USER #${slot}`;
+      sd.className = "badge " + (trk === 0 ? "badge-cyan" : "badge-yellow");
+    } else {
+      sd.textContent = `ROM #${slot}`;
+      sd.className = "badge";
+    }
+
+    if (trk === 0) {
+      extPill.style.display = "inline-block";
+      extPill.textContent = `EXT: ${EXT_SRCS[st.extSrc] || "?"} · ${(st.extMode & 1) ? "Car" : "Mod"} · ${(st.extMode & 2) ? "Live FX" : "Keyed"}`;
+    } else {
+      extPill.style.display = "none";
+    }
+
+    const curPg = trk === 0 ? st.s1Pg : st.s2Pg;
+    const pgs = trk === 0 ? [
+      [-1, "Pg -1 · Ext"], [0, "Pg 0 · Core"], [1, "Pg +1 · Env/Flt"], [2, "Pg +2 · LFO"]
+    ] : [
+      [-2, "Pg -2 · Morph"], [-1, "Pg -1 · LFO"], [0, "Pg 0 · Core"], [1, "Pg +1 · FM"], [2, "Pg +2 · Mix"]
+    ];
+    pr.innerHTML = "";
+    for (const [p, lbl] of pgs) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = lbl;
+      const c = p === -1 && trk === 0 ? "#a866f7" : (trk === 0 ? S1_PAGE_COLS : S2_PAGE_COLS)[String(p)];
+      if (p === curPg) {
+        b.style.background = c;
+        b.style.color = "#080b10";
+        b.style.borderColor = c;
+      }
+      b.addEventListener("click", () => {
+        if (trk === 0) st.s1Pg = p; else st.s2Pg = p;
+        sendSelect(trk, p, st.s2Vc);
+        render();
+      });
+      pr.appendChild(b);
+    }
+  }
+
+  const pw = el("padsWrap");
+  pw.className = "pads-wrap" + (trk === 1 ? " show" : "");
+  if (trk === 1) {
+    for (const btn of pw.children) {
+      btn.className = "padbtn" + (Number(btn.dataset.pad) === st.s2Vc ? " sel" : "");
+    }
+  }
+
+  for (let k = 0; k < 8; k++) renderKnob(k);
+}
+
+function sendSysEx(bytes) {
+  if (!outPort) return;
+  try { outPort.send(bytes); } catch (_) {}
+}
+function sendCC(ch, cc, val) {
+  if (!outPort || cc < 0) return;
+  try { outPort.send([0xB0 | (ch & 15), cc & 127, val & 127]); } catch (_) {}
+}
+function sendDrumHit(d) {
+  if (!outPort) return;
+  const note = DRUM_NOTES[d & 3];
+  const ch = st.drumCh & 15;
+  try {
+    outPort.send([0x90 | ch, note, 110]);
+    setTimeout(() => { try { outPort.send([0x80 | ch, note, 0]); } catch (_) {} }, 80);
+  } catch (_) {}
+}
+function sendSyncReq() { sendSysEx([0xF0, 0x7D, 0x57, 0x4C, 0x01, 0xF7]); }
+function sendKnob(trk, pg, vc, kb, val, sh) {
+  sendSysEx([0xF0, 0x7D, 0x57, 0x4C, 0x02, trk & 1, (pg + 2) & 7, vc & 15, kb & 7, val & 127, sh & 1, 0xF7]);
+}
+function sendSelect(trk, pg, vc) {
+  sendSysEx([0xF0, 0x7D, 0x57, 0x4C, 0x03, trk & 1, (pg + 2) & 7, vc & 15, 0xF7]);
+}
+function sendTrackSelect(trk) {
+  sendSysEx([0xF0, 0x7D, 0x57, 0x4C, 0x04, trk & 127, 0xF7]);
+}
+
+function onMidiMsg(ev) {
+  const d = ev.data;
+  if (!d || d.length === 0) return;
+  if ((d[0] & 0xF0) === 0xB0 && d.length >= 3 && (d[0] & 15) === st.drumCh) {
+    const cc = d[1] & 127, val = d[2] & 127;
+    const now = performance.now();
+    for (let di = 0; di < 4; di++) {
+      const idx = DRUM_CCS[di].indexOf(cc);
+      if (idx >= 0 && now - st.drumTxStamp[di][idx] > 180) {
+        st.drumRaw[di][idx] = val;
+        if (currentViewTrack() === 4 + di) render();
+        break;
+      }
+    }
+    return;
+  }
+  if (d.length < 34) return;
+  if (d[0] !== 0xF0 || d[1] !== 0x7D || d[2] !== 0x57 || d[3] !== 0x4C || d[4] !== 0x41 || d[5] !== 0x01) return;
+  st.hwTrk = d[6];
+  st.actTrk = (d[6] <= 1 || (d[6] >= 4 && d[6] <= 7)) ? d[6] : 0x7F;
+  st.s1Pg = (d[7] & 7) - 2;
+  st.s2Pg = (d[8] & 7) - 2;
+  st.s2Vc = d[9] & 15;
+  st.s1Pre = d[10] & 127;
+  st.s2Pre = d[11] & 127;
+  st.extSrc = d[12] & 15;
+  st.extMode = d[13] & 3;
+  st.hwShift = d[14] & 1;
+  st.psaveArm = d[15] & 1;
+  st.flags = d[16] & 127;
+  st.qTrk = (st.flags >> 3) & 7;
+  const now = performance.now();
+  if (st.qTrk >= 4 && st.qTrk <= 7) {
+    const di = st.qTrk - 4;
+    const dp = di ^ 1;
+    for (let j = 0; j < 7; j++) {
+      if (now - st.drumTxStamp[di][j] > 180) st.drumRaw[di][j] = d[17 + j] & 127;
+      if (now - st.drumTxStamp[dp][j] > 180) st.drumRaw[dp][j] = d[25 + j] & 127;
+    }
+  } else {
+    for (let k = 0; k < 8; k++) {
+      if (now - st.txStamp[k] > 180) {
+        st.raw[k] = d[17 + k] & 127;
+        st.shRaw[k] = d[25 + k] & 127;
+      }
+    }
+  }
+  render();
+}
+
+function populatePorts() {
+  if (!midi) return;
+  const inS = el("inSel"), outS = el("outSel");
+  const prevIn = inPort ? inPort.id : "", prevOut = outPort ? outPort.id : "";
+  inS.innerHTML = ""; outS.innerHTML = "";
+  const ins = [...midi.inputs.values()], outs = [...midi.outputs.values()];
+  for (const p of ins) inS.add(new Option(p.name, p.id));
+  for (const p of outs) outS.add(new Option(p.name, p.id));
+
+  const pickIn = ins.find(p => p.id === prevIn) || ins.find(p => /circuit\s*tracks/i.test(p.name) && !/midi/i.test(p.name)) || ins.find(p => /circuit/i.test(p.name)) || ins[0];
+  const pickOut = outs.find(p => p.id === prevOut) || outs.find(p => /circuit\s*tracks/i.test(p.name) && !/midi/i.test(p.name)) || outs.find(p => /circuit/i.test(p.name)) || outs[0];
+
+  if (inPort) inPort.onmidimessage = null;
+  inPort = pickIn || null;
+  outPort = pickOut || null;
+  if (inPort) { inS.value = inPort.id; inPort.onmidimessage = onMidiMsg; }
+  if (outPort) { outS.value = outPort.id; }
+
+  st.connected = !!(inPort && outPort);
+  el("connDot").className = "dot " + (st.connected ? "ok" : "warn");
+  el("connTxt").textContent = st.connected ? outPort.name : "Select Circuit Tracks MIDI port";
+  if (st.connected) sendSyncReq();
+}
+
+async function connectMidi() {
+  if (!navigator.requestMIDIAccess) {
+    const w = el("iosWarn");
+    w.textContent = "Web MIDI unavailable in this browser. Use Chrome/Edge on Android, macOS, Windows, Linux, or a WebMIDI browser on iOS.";
+    w.className = "banner banner-info show";
+    return;
+  }
+  try {
+    midi = await navigator.requestMIDIAccess({ sysex: true });
+    midi.onstatechange = populatePorts;
+    populatePorts();
+    if (!kaTimer) kaTimer = setInterval(() => { if (st.connected) sendSyncReq(); }, 2000);
+  } catch (err) {
+    el("connDot").className = "dot warn";
+    el("connTxt").textContent = "SysEx MIDI permission denied";
+  }
+}
+
+for (let c = 0; c < 16; c++) {
+  el("drumChSel").add(new Option(`Drum CC Ch ${c + 1}`, String(c)));
+}
+el("drumChSel").value = "9";
+el("drumChSel").addEventListener("change", () => { st.drumCh = Number(el("drumChSel").value) & 15; render(); });
+el("btnConn").addEventListener("click", connectMidi);
+el("btnLayout").addEventListener("click", () => { st.hwLayout = !st.hwLayout; render(); });
+el("btnPorts").addEventListener("click", () => el("portsPanel").classList.toggle("show"));
+el("btnShift").addEventListener("click", () => { st.webShift ^= 1; render(); });
+el("btnDrumHit").addEventListener("click", () => { const t = currentViewTrack(); if (t >= 4 && t <= 7) sendDrumHit(t - 4); });
+function selectWebTrack(t) {
+  st.qTrk = t;
+  st.flags = (st.flags & ~(7 << 3)) | ((t & 7) << 3);
+  if (st.connected) sendTrackSelect(t);
+  else if (t === 0 || t === 1) sendSelect(t, t === 0 ? st.s1Pg : st.s2Pg, st.s2Vc);
+  render();
+}
+el("tabS1").addEventListener("click", () => selectWebTrack(0));
+el("tabS2").addEventListener("click", () => selectWebTrack(1));
+el("tabD1").addEventListener("click", () => selectWebTrack(4));
+el("tabD2").addEventListener("click", () => selectWebTrack(5));
+el("tabD3").addEventListener("click", () => selectWebTrack(6));
+el("tabD4").addEventListener("click", () => selectWebTrack(7));
+el("inSel").addEventListener("change", () => {
+  if (inPort) inPort.onmidimessage = null;
+  inPort = midi.inputs.get(el("inSel").value) || null;
+  if (inPort) inPort.onmidimessage = onMidiMsg;
+  st.connected = !!(inPort && outPort);
+});
+el("outSel").addEventListener("change", () => {
+  outPort = midi.outputs.get(el("outSel").value) || null;
+  st.connected = !!(inPort && outPort);
+  if (st.connected) sendSyncReq();
+});
+
+buildPads();
+buildKnobGrid();
+render();
+</script>
+</body>
+</html>
