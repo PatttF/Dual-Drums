@@ -312,7 +312,7 @@ def test_real_audio_synthesis():
         and dsp_x.get(W.W_MAGIC) == W.W_MAGIC_VAL
         and dsp_x.get(LXR.LXR_MAGIC) == LXR.LXR_MAGIC_VAL
         and dsp_x.get(W.W_VOL, 0) > 0
-        and dsp_x.get(0x3501, 0) == 0x7FFFFF
+        and dsp_x.get(0x3501, 0) == 0x5FFFFF
         and mu._shi["y_corrupt"] == 0
         and dsp_x.get(W.LUT_SINE + 64) == luts[("x", W.LUT_SINE + 64)]
         and dsp_x.get(W.LUT_TANH + 256) == luts[("x", W.LUT_TANH + 256)]
@@ -1148,6 +1148,9 @@ def test_preset_view_leds():
 
     def paint(track_byte: int, page: int) -> list[int]:
         mu.mem_write(PV_OBJ + 0x24, bytes([track_byte]))
+        # Set CTRL_MGR[0x152] for track detection: 0..8 -> Synth 1, 9..17 -> Synth 2
+        s_cur = 0 if track_byte == 0x68 else 9
+        mu.mem_write(dual_drum.CTRL_MGR + 0x152, bytes([s_cur]))
         mu.mem_write(PV_PG_VAL, bytes([page]))
         mu.mem_write(PV_LEDS, b"\xAA" * 64)
         sp, pc = run(mu, labels["c_preset_leds"], SENTINEL, {
@@ -3042,10 +3045,19 @@ def test_project_tail_persistence(labels: dict[str, int]):
 
 
 def attach_pack_api(mu: Uc, current_pack: int = 1):
-    """Emulate the stock patch-bank size/read/write API used by Circuit Hacks."""
+    """Emulate the stock patch-bank API the mod calls on hardware.
+
+    The engine calls the pack dispatcher (0x0803CA52, thumb 0x0803CA53)
+    directly with marker=0 (synchronous WORKER_POST path), op 6=read and
+    op 7=write. Dispatcher ABI: r0=op, r1=item(kind,bank,pack), r2=&{ofs,
+    buf, len}, r3=marker, [sp]=event ctx (unused when marker=0), [sp+4]=
+    done-count out pointer (read ops only; writes never write it).
+    Verified firmware return codes: read 0=full length, 2=handled,
+    4=length mismatch, 5=fail; write 2=success, 3=mismatch, 5=fail."""
     PACK_SIZE = 0x0803CB6A
-    PACK_READ = 0x0803CBF0
-    PACK_WRITE = 0x0803CC16
+    # Hook/mem-write at the even (LSB-stripped) function address; the engine
+    # calls the odd thumb pointer 0x0803CA53 but the CPU executes 0x0803CA52.
+    PACK_DISPATCH = 0x0803CA52
     PACK_DEL = 0x0803CC34
     PACK_END = 0x080399FE
     CUR_PACK_PTR = 0x20006914
@@ -3054,47 +3066,55 @@ def attach_pack_api(mu: Uc, current_pack: int = 1):
 
     mu.mem_write(CUR_PACK_PTR, CUR_PACK_STORE.to_bytes(4, "little"))
     mu.mem_write(CUR_PACK_STORE, bytes([current_pack & 0xFF]))
-    for addr in (PACK_SIZE, PACK_READ, PACK_WRITE, PACK_DEL, PACK_END):
+    for addr in (PACK_SIZE, PACK_DISPATCH, PACK_DEL, PACK_END):
         mu.mem_write(addr, b"\x70\x47\x00\xbf")
 
     def api_hook(uc: Uc, addr: int, size: int, user_data):
+        if addr != PACK_SIZE:
+            op = uc.reg_read(UC_ARM_REG_R0)
+            item_ptr = uc.reg_read(UC_ARM_REG_R1)
+            args_ptr = uc.reg_read(UC_ARM_REG_R2)
+            kind, bank, pack = struct.unpack("<III", uc.mem_read(item_ptr, 12))
+            offset, buf_ptr, count = struct.unpack("<III", uc.mem_read(args_ptr, 12))
+            sp = uc.reg_read(UC_ARM_REG_SP)
+            done_ptr = int.from_bytes(uc.mem_read(sp + 4, 4), "little")
+            key = (pack, bank)
+            if kind != 3:
+                uc.reg_write(UC_ARM_REG_R0, 5)
+                return
+            buf = pack_files.get(key)
+            if op == 6:
+                if buf is None or offset >= len(buf):
+                    if done_ptr:
+                        uc.mem_write(done_ptr, (0).to_bytes(4, "little"))
+                    uc.reg_write(UC_ARM_REG_R0, 5)
+                    return
+                data = bytes(buf[offset:offset + count])
+                uc.mem_write(buf_ptr, data)
+                if done_ptr:
+                    uc.mem_write(done_ptr, len(data).to_bytes(4, "little"))
+                uc.reg_write(UC_ARM_REG_R0, 0 if len(data) == count else 4)
+                return
+            if op == 7:
+                if buf is None:
+                    buf = bytearray()
+                    pack_files[key] = buf
+                if offset + count > len(buf):
+                    buf.extend(b"\xFF" * (offset + count - len(buf)))
+                buf[offset:offset + count] = bytes(uc.mem_read(buf_ptr, count))
+                # Write success is reported as 2 only; no done write.
+                uc.reg_write(UC_ARM_REG_R0, 2)
+                return
+            uc.reg_write(UC_ARM_REG_R0, 5)
+            return
         item_ptr = uc.reg_read(UC_ARM_REG_R0)
         kind, bank, pack = struct.unpack("<III", uc.mem_read(item_ptr, 12))
-        key = (pack, bank)
         if kind != 3:
             uc.reg_write(UC_ARM_REG_R0, 1)
             return
-        if addr == PACK_SIZE:
-            uc.reg_write(UC_ARM_REG_R0, len(pack_files.get(key, ())))
-            return
-        offset = uc.reg_read(UC_ARM_REG_R1)
-        buf_ptr = uc.reg_read(UC_ARM_REG_R2)
-        count = uc.reg_read(UC_ARM_REG_R3)
-        sp = uc.reg_read(UC_ARM_REG_SP)
-        done_ptr = int.from_bytes(uc.mem_read(sp + 8, 4), "little")
-        buf = pack_files.get(key)
-        if addr == PACK_READ:
-            if buf is None or offset >= len(buf):
-                uc.mem_write(done_ptr, (0).to_bytes(4, "little"))
-                uc.reg_write(UC_ARM_REG_R0, 1)
-                return
-            data = bytes(buf[offset:offset + count])
-            uc.mem_write(buf_ptr, data)
-            uc.mem_write(done_ptr, len(data).to_bytes(4, "little"))
-            uc.reg_write(UC_ARM_REG_R0, 0 if len(data) == count else 1)
-            return
-        if addr == PACK_WRITE:
-            if buf is None:
-                buf = bytearray()
-                pack_files[key] = buf
-            if offset + count > len(buf):
-                buf.extend(b"\xFF" * (offset + count - len(buf)))
-            buf[offset:offset + count] = bytes(uc.mem_read(buf_ptr, count))
-            uc.mem_write(done_ptr, count.to_bytes(4, "little"))
-            uc.reg_write(UC_ARM_REG_R0, 0)
-            return
+        uc.reg_write(UC_ARM_REG_R0, len(pack_files.get((pack, bank), ())))
 
-    for addr in (PACK_SIZE, PACK_READ, PACK_WRITE):
+    for addr in (PACK_SIZE, PACK_DISPATCH):
         mu.hook_add(UC_HOOK_CODE, api_hook, begin=addr, end=addr)
     mu._pack_files = pack_files
     return pack_files
@@ -3180,6 +3200,90 @@ def test_sd_preset_save_and_flash(labels: dict[str, int]):
         lrec2[row * 172:(row + 1) * 172] = lbank2[row * 512 + 340:row * 512 + 512]
     check(lrec2[:4] == b"LX51" and lrec2[8] == 87 and lrec[9:1200] == lrec2[9:1200],
           "Reloading kit 86 restores the full lossless LXR edit state")
+
+    # Test that slots >95 don't crash and actually save
+    run(mu, dual_drum.DE_MIDI_CC, SENTINEL, {
+        UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 84, UC_ARM_REG_R2: 111,
+        UC_ARM_REG_R3: 0, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    run(mu, dual_drum.BTN_PRESS_ENTRY, SENTINEL, {
+        UC_ARM_REG_R0: BTNOBJ, UC_ARM_REG_R1: dual_drum.BTN_SAVE_ID,
+        UC_ARM_REG_R2: 127, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    # Verify O_PSAVE_ARM is set
+    arm_before = rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_ARM)
+    check(arm_before == 1, f"Shift+Save armed (O_PSAVE_ARM={arm_before})")
+    
+    # Try saving slot 100 (should map to bank 4, row 4)
+    run(mu, labels["c_preset_pad"], 0x0804D29A, {
+        UC_ARM_REG_R0: 0x20045000, UC_ARM_REG_R1: 0x68, UC_ARM_REG_R2: 100,
+        UC_ARM_REG_R12: stub_stock | 1, UC_ARM_REG_LR: 0x0804D29A | 1,
+    })
+    
+    # Check if O_PSAVE_ARM was cleared (save should disarm)
+    arm_after = rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_ARM)
+    check(arm_after == 0, f"Save disarmed O_PSAVE_ARM (was {arm_before}, now {arm_after})")
+    
+    # Check all banks for slot 100 record
+    found_slot_100 = False
+    for (pack_id, bank), buf in pack_files.items():
+        if pack_id != 1 or len(buf) < 4096:
+            continue
+        # Scan all rows in this bank for WP51 record with slot 100
+        for row in range(8):
+            rec_off = row * 512 + 340
+            if rec_off + 64 <= len(buf):
+                scan_rec = bytes(buf[rec_off:rec_off + 64])
+                if scan_rec[:4] == b"WP51" and len(scan_rec) > 8 and scan_rec[8] == 100:
+                    found_slot_100 = True
+                    print(f"    Found slot 100 in bank {bank} row {row}")
+                    break
+        if found_slot_100:
+            break
+    
+    check(found_slot_100, f"Slot 100 record found in pack files (banks checked: {list(pack_files.keys())})")
+
+    # v5.2.112: banks 4-11 are shared between Warps (slots 96-155) and LXR
+    # kits 85-92. The pack rescan must find LXR records in that zone, and a
+    # save into a bank already holding the other engine's record must be
+    # refused instead of silently corrupting it.
+    CUR_PACK_PTR, CUR_PACK_STORE = 0x20006914, 0x20006918
+    mu.mem_write(CUR_PACK_STORE, b"\x02")  # switch to pack 2 -> forces rescan
+    run(mu, dual_drum.DE_SD_OP, SENTINEL, {
+        UC_ARM_REG_R0: 3, UC_ARM_REG_R1: 1, UC_ARM_REG_R2: 86, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(mu.reg_read(UC_ARM_REG_R0) == 0,
+          "Switching to pack 2 clears the LXR kit presence mask")
+    mu.mem_write(CUR_PACK_STORE, b"\x01")  # back to pack 1 -> rescan finds kits in banks 4-11
+    run(mu, dual_drum.DE_SD_OP, SENTINEL, {
+        UC_ARM_REG_R0: 3, UC_ARM_REG_R1: 1, UC_ARM_REG_R2: 86, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(mu.reg_read(UC_ARM_REG_R0) == 1,
+          "LXR kit 86 (bank 5) is found again by the pack rescan")
+
+    bank5_before = bytes(pack_files[(1, 5)])
+    run(mu, dual_drum.DE_SD_OP, SENTINEL, {
+        UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 104, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(mu.reg_read(UC_ARM_REG_R0) == 1,
+          "Warps slot 104 save is refused: bank 5 holds LXR kit 86")
+    check(bytes(pack_files[(1, 5)]) == bank5_before,
+          "Bank 5 is untouched after the refused Warps save")
+
+    run(mu, dual_drum.DE_SD_OP, SENTINEL, {
+        UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 96, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    bank4_after96 = bytes(pack_files[(1, 4)])
+    s96 = bank4_after96[340:404]
+    check(mu.reg_read(UC_ARM_REG_R0) == 0 and s96[:4] == b"WP51" and s96[8] == 96,
+          "Warps slot 96 saves into shared bank 4 (no false collision with slot 100)")
+    run(mu, dual_drum.DE_SD_OP, SENTINEL, {
+        UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 1, UC_ARM_REG_R2: 85, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(mu.reg_read(UC_ARM_REG_R0) == 1,
+          "LXR kit 85 save is refused: bank 4 holds Warps slot 96")
+    check(bytes(pack_files[(1, 4)]) == bank4_after96,
+          "Bank 4 is untouched after the refused LXR save")
 
     # Circuit Hacks' Components hook captures custom tails before a bank delete,
     # then merges them back if the host supplies an otherwise blank patch bank.

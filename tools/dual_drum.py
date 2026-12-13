@@ -1,4 +1,4 @@
-"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.23 (dual_drum.py).
+"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.113 (dual_drum.py).
 
 Synth 1 Engine: Native DSP56300 Mutable Instruments Warps (Parasites Firmware) + ZDF Filter
                 (8 algorithms, 4-voice + Mono/Legato/Unison4, 64 presets, 10-source Audio Input Matrix).
@@ -3043,7 +3043,7 @@ def arm_code_ext(base_addr: int, labels: dict[str, int]):
     E(subs_imm8, 6, 0x68)
     E(cmp_imm, 6, 1)
     E(b_cond, "ppe_stock", "hi")
-    E(cmp_imm, 5, 96)
+    E(cmp_imm, 5, 160)                        # v5.2.43: expanded from 96 to 160 (pages 0-4)
     E(b_cond, "ppe_oob", "hs")
 
     E(bl, labels["ensure_init"])             # r0 = RAM_STATE
@@ -3127,10 +3127,20 @@ def arm_code_ext(base_addr: int, labels: dict[str, int]):
     E(mov_reg, 4, 0)                         # r4 = view
     E(ldr_imm, 5, 4, 4)
     E(ldr_imm, 5, 5, 0)                      # r5 = leds32
-    E(ldrb_w, 6, 4, 0x24)
-    E(subs_imm8, 6, 0x68)                    # r6 = track (0 or 1)
-    E(cmp_imm, 6, 1)
-    E(b_cond, "plx_exit", "hi")
+    # Correct track detection: read CTRL_MGR[0x152] = 9*track + subview
+    imm32(6, CTRL_MGR)
+    E(ldrb_w, 6, 6, 0x152)                   # r6 = S_CUR
+    E(cmp_imm, 6, 8)
+    E(b_cond, "plx_s1", "ls")                # 0..8 -> Synth 1 (track 0)
+    E(cmp_imm, 6, 17)
+    E(b_cond, "plx_s2", "ls")                # 9..17 -> Synth 2 (track 1)
+    E(b, "plx_exit")                        # Not a synth track
+    a.label("plx_s1")
+    E(movs_imm, 6, 0)
+    E(b, "plx_track_ok")
+    a.label("plx_s2")
+    E(movs_imm, 6, 1)
+    a.label("plx_track_ok")
 
     E(ldr_imm, 0, 4, 0x20)
     E(movs_imm, 1, 0)
@@ -3152,7 +3162,7 @@ def arm_code_ext(base_addr: int, labels: dict[str, int]):
     a.label("plx_loop")
     E(adds_reg, 0, 7, 4)
     E(str_sp, 0, 8)                          # [sp, #8] = idx
-    E(cmp_imm, 0, 96)
+    E(cmp_imm, 0, 160)                       # v5.2.43: expanded from 96 to 160 (pages 0-4)
     E(b_cond, "plx_off", "hs")
 
     E(mov_reg, 2, 0)

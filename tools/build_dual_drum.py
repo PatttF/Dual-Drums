@@ -214,7 +214,7 @@ def build(stock: bytes, engine_blob: bytes):
         (dual_drum.SP_PRESS_SAME, b"\x0f\xd0",               b"\x00\xbf"),
         (dual_drum.SP_PG_LED_B1,  b"\x33\xd5",               b"\x00\xbf"),
         (dual_drum.SP_PG_DN_TBB,  bytes.fromhex("08080502"), bytes.fromhex("08050202")),
-        (dual_drum.SP_PG_MAX,     b"\x03\x29",               b"\x02\x29"),
+        (dual_drum.SP_PG_MAX,     b"\x03\x29",               b"\x04\x29"),  # v5.2.43: pages 0-4 (was 0-2)
         (dual_drum.SP_PG_DN_B1,   b"\x04\xd5",               b"\x00\xbf"),
         (dual_drum.SP_PG_UP_B1,   b"\x04\xd5",               b"\x00\xbf"),
     ]

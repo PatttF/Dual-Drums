@@ -211,6 +211,8 @@ WX_DC_XL    = 0x3474  # DC blocker prev input L (used when W_BIAS != 0)
 WX_DC_YL    = 0x3475  # DC blocker prev output L
 WX_DC_XR    = 0x3476  # DC blocker prev input R
 WX_DC_YR    = 0x3477  # DC blocker prev output R
+WX_POLY_N   = 0x3478  # active voice count this block (polyphony gain staging)
+WX_POLY_NRM = 0x3479  # per-voice pre-shaper norm Q20: $100000/sqrt(N) when ext=0 else $100000
 
 # Drum tap buffer & shared Warps X scratch
 X_DRUM_TAP  = 0x3680  # 32 words Q23 pre-fader Drum 1..4 / All-Drums tap buffer
@@ -400,6 +402,40 @@ def _build(a: D.Asm):
     a.emit(do_imm(192), "w_zmix")
     L("w_zmix"); e("move a,y:(r0)+")
     e("clr a"); st("a", W_MAX_MENV); st("a", W_MAX_AENV); st("a", W_TOP_NOTE); st("a", W_DRY_MOD_FLG)
+
+    # Polyphony gain staging: count voices with live envelopes (AE_STG != 0).
+    # WX_POLY_NRM = 1/sqrt(N) Q20 -> per-voice pre-shaper drive so N-voice chords
+    # don't slam the shared tanh/Chebyshev shapers harder than single notes.
+    # Disabled when W_EXT_SRC != 0 (Live FX path stays unity). N=1 -> norm = $100000 (no change).
+    e("clr a"); st("a", WX_POLY_N)
+    ld(W_VPTR, "r3")
+    ld(W_EXT_SRC, "b"); e("tst b"); a.emit(J("ne"), "w_poly_ext")
+    L("w_poly_cnt")
+    e(f"move x:(r3+{WV_AE_STG}),a", "tst a"); a.emit(J("eq"), "w_poly_next")
+    ld(WX_POLY_N, "b"); e("add #>1,b"); st("b", WX_POLY_N)
+    L("w_poly_next")
+    ld(W_VPTR, "a"); e(f"add #>{WV_STRIDE},a"); st("a", W_VPTR)
+    e(f"move #>${WARPS_VOICES_END:x},x0", "cmp x0,a")
+    a.emit(J("lt"), "w_poly_cnt")
+    # Lookup table: N=1->$100000, N=2->$0B504F, N=3->$093CD4, N=4->$080000 (Q20)
+    ld(WX_POLY_N, "b"); e("cmp #>1,b", "tgt b,a")
+    a.emit(J("ge"), "w_poly_lut")
+    e("move #>$100000,x0"); a.emit(J("al"), "w_poly_store")
+    L("w_poly_lut")
+    e("cmp #>2,b", "tgt b,a"); a.emit(J("ge"), "w_poly_n4")
+    e("move #>$0B504F,x0"); a.emit(J("al"), "w_poly_store")
+    L("w_poly_n4")
+    e("cmp #>3,b", "tgt b,a"); a.emit(J("ge"), "w_poly_n3")
+    e("move #>$080000,x0"); a.emit(J("al"), "w_poly_store")
+    L("w_poly_n3")
+    e("move #>$093CD4,x0")
+    L("w_poly_store")
+    st("x0", WX_POLY_NRM)
+    a.emit(J("al"), "w_poly_done")
+    L("w_poly_ext")
+    e("move #>$100000,a"); st("a", WX_POLY_NRM)
+    L("w_poly_done")
+
     # Precompute sin(W_BIAS) Q20 once per block so XFOLD/TZFM have 0 DC offset and 0 release pop
     ld(W_BIAS, "a"); jsr_to("warps_sine_q20"); st("a", WX_BIAS_SIN)
 
@@ -499,8 +535,9 @@ def _build(a: D.Asm):
     e(f"move #>${Y_CAR_L:x},r0", f"move #>${Y_CAR_R:x},r1", f"move #>${Y_MOD_L:x},r4", f"move #>${Y_MOD_R:x},r5")
     a.emit(do_imm(BLK), "w_osc_end")
 
-    # Ramp gain: W_GAIN_CUR += W_GAIN_STEP -> y1
-    ld(W_GAIN_CUR, "a"); ld(W_GAIN_STEP, "x0"); e("add x0,a"); st("a", W_GAIN_CUR); e("move a,y1")
+    # Ramp gain: W_GAIN_CUR += W_GAIN_STEP -> a, then scale by polyphony norm -> y1
+    ld(W_GAIN_CUR, "a"); ld(W_GAIN_STEP, "x0"); e("add x0,a"); st("a", W_GAIN_CUR)
+    e("move a,x0"); ld(WX_POLY_NRM, "y0"); e("mpy y0,x0,a", "move a,y1")
 
     # Step Osc 1 phase PH0 += W_INC0
     e(f"move x:(r3+{WV_PH0}),a"); ld(W_INC0, "x0"); e("add x0,a", f"move a1,x:(r3+{WV_PH0})")

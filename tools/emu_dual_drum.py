@@ -263,7 +263,7 @@ def test_dual_drum_firmware():
         (dual_drum.SP_PRESS_SAME, b"\x00\xbf",               "SP_PRESS same-preset nop"),
         (dual_drum.SP_PG_LED_B1,  b"\x00\xbf",               "SP Paginator LEDs bit1 nop"),
         (dual_drum.SP_PG_DN_TBB,  bytes.fromhex("08050202"), "SP Paginator DOWN tbb (3 pages)"),
-        (dual_drum.SP_PG_MAX,     b"\x02\x29",               "SP Paginator max page (cmp r1,#2)"),
+        (dual_drum.SP_PG_MAX,     b"\x04\x29",               "SP Paginator max page (cmp r1,#4, pages 0-4)"),
         (dual_drum.SP_PG_DN_B1,   b"\x00\xbf",               "SP Paginator DOWN bit1 nop"),
         (dual_drum.SP_PG_UP_B1,   b"\x00\xbf",               "SP Paginator UP bit1 nop"),
     ]
