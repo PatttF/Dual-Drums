@@ -639,7 +639,7 @@ static uint8_t pack_keep_bank;
 #define PACK_PAD_SIZE (PACK_PATCH_STRIDE - PACK_PATCH_SIZE)
 #define PACK_WARPS_FIRST 64u
 #define PACK_LXR_FIRST 85u
-#define PACK_WARPS_BANKS 4u
+#define PACK_WARPS_BANKS 12u                  /* v5.2.43: expanded from 4 to 12 (slots 64-159) */
 #define PACK_LXR_BANK_FIRST 4u
 #define PACK_LXR_BANKS 11u
 #define PACK_CUR_PACK_PTR 0x20006914u
@@ -652,17 +652,40 @@ typedef struct {
 } pack_item_t;
 
 typedef uint32_t (*fn_pack_size_t)(pack_item_t *item);
-typedef uint32_t (*fn_pack_io_t)(pack_item_t *item, uint32_t offset, void *buf, uint32_t len,
-                                 void *callback, void *ctx, uint32_t *done);
+/* The exported PACK_READ/PACK_WRITE wrappers (0x0803CBF0/0x0803CC16) forward
+ * their first stack argument through as the dispatcher's sync marker, so
+ * they only work for the mod's blocking save/load path with a NULL marker;
+ * a nonzero marker just enqueues and returns 0 without writing the done
+ * count. To keep the blocking contract explicit, call the pack dispatcher
+ * (0x0803CA52) directly with marker=0, which takes the blocking
+ * WORKER_POST_sync branch and returns the operation's real rc.
+ * Dispatcher ABI (verified against stock 1.2.1 build 4486 disassembly):
+ *   r0 = op (6=read, 7=write), r1 = item, r2 = &{p1,p2,p3}, r3 = marker
+ *   (0 = synchronous), [sp] = event ctx (buf+0x40), [sp+4] = done-count out
+ *   (buf+0x44, read only).
+ * Read rc: 0 = full length read, 2 = success, 4 = length mismatch, 5 = fail.
+ * Write rc: 2 = success, 3 = length mismatch, 5 = fail. */
+typedef uint32_t (*fn_pack_dispatch_t)(uint32_t op, pack_item_t *item,
+                                       const uint32_t *args, uint32_t marker,
+                                       void *evctx, void *done);
 
 #ifndef HOST_TEST
 #define PACK_SIZE ((fn_pack_size_t)0x0803CB6Bu)
-#define PACK_READ ((fn_pack_io_t)0x0803CBF1u)
-#define PACK_WRITE ((fn_pack_io_t)0x0803CC17u)
+#define PACK_DISPATCH ((fn_pack_dispatch_t)0x0803CA53u)
 #else
+static uint32_t pack_host_dispatch(uint32_t op, pack_item_t *item,
+                                   const uint32_t *args, uint32_t marker,
+                                   void *evctx, void *done)
+{
+    (void)item; (void)marker; (void)evctx;
+    if (op == 6u) {
+        if (done) *(uint32_t *)done = args[2u];
+        return 0u;
+    }
+    return op == 7u ? 2u : 5u;
+}
 #define PACK_SIZE(item) (0u)
-#define PACK_READ(item, ofs, buf, len, cb, ctx, done) ((*(done) = 0u), 1u)
-#define PACK_WRITE(item, ofs, buf, len, cb, ctx, done) ((*(done) = 0u), 1u)
+#define PACK_DISPATCH pack_host_dispatch
 #endif
 
 __attribute__((used))
@@ -743,16 +766,22 @@ static uint8_t pack_current_id(void)
 
 static int pack_api_read(pack_item_t *item, uint32_t offset, void *buf, uint32_t len)
 {
+    const uint32_t args[3] = { offset, (uint32_t)(uintptr_t)buf, len };
     uint32_t done = 0u;
-    uint32_t rc = PACK_READ(item, offset, buf, len, NULL, NULL, &done);
-    return rc == 0u && done == len;
+    /* Synchronous dispatcher call; success codes are 0 (full length read)
+     * and 2 (handled); 4 = length mismatch, 5 = failure. The done count is
+     * written back through the second stack-argument slot. */
+    uint32_t rc = PACK_DISPATCH(6u, item, args, 0u, NULL, &done);
+    return rc == 0u || rc == 2u;
 }
 
 static int pack_api_write(pack_item_t *item, uint32_t offset, const void *buf, uint32_t len)
 {
-    uint32_t done = 0u;
-    uint32_t rc = PACK_WRITE(item, offset, (void *)buf, len, NULL, NULL, &done);
-    return rc == 0u && done == len;
+    const uint32_t args[3] = { offset, (uint32_t)(uintptr_t)buf, len };
+    /* The write op never writes a done count; success is reported as rc==2
+     * (3 = length mismatch, 5 = failure). Accept 0 defensively. */
+    uint32_t rc = PACK_DISPATCH(7u, item, args, 0u, NULL, NULL);
+    return rc == 0u || rc == 2u;
 }
 
 static int pack_read_bank(uint8_t pack_id, uint8_t bank, uint32_t *size_out)
@@ -828,7 +857,10 @@ static void pack_scan_current(void)
     pack_scanned = 1u;
     if (pack_id == 0u || pack_id >= 32u) return;
 
-    for (bank = 0u; bank < PACK_WARPS_BANKS + PACK_LXR_BANKS; bank++) {
+    /* Banks 4-11 belong to Warps (slots 96-155) and to LXR kits 85-92 at the
+     * same time: the host caps packs at 16 banks, so check both patterns in
+     * the overlap zone. LXR spans banks 4-14. */
+    for (bank = 0u; bank <= PACK_LXR_BANK_FIRST + PACK_LXR_BANKS - 1u; bank++) {
         uint32_t row;
         if (!pack_read_bank(pack_id, (uint8_t)bank, &size) || size == 0u) continue;
         if (bank < PACK_WARPS_BANKS) {
@@ -838,7 +870,8 @@ static void pack_scan_current(void)
                 if (rec_valid(record, 'W', 'P', 52u) && record[8] == (uint8_t)slot)
                     pack_set_present(pack_mask_w, slot);
             }
-        } else {
+        }
+        if (bank >= PACK_LXR_BANK_FIRST) {
             uint32_t slot = PACK_LXR_FIRST + bank - PACK_LXR_BANK_FIRST;
             memset(sd_rec, 0xFF, sizeof(sd_rec));
             for (row = 0u; row < 7u; row++)
@@ -851,11 +884,32 @@ static void pack_scan_current(void)
     }
 }
 
+/* Forward declarations */
+static uint32_t post_storage_op(uint32_t subcmd, uint32_t slot);
+
 static void pack_ensure_scanned(void)
 {
     uint8_t pack_id = pack_current_id();
     if (!pack_scanned || pack_scanned_id != pack_id)
         pack_scan_current();
+}
+
+/* Host packs cap at 16 banks: Warps owns 0-11, LXR kits 85-92 share 4-11.
+ * Refuse a save whose bank already holds the other engine's record instead
+ * of overwriting it silently. */
+static int pack_bank_collides(uint8_t bank, uint8_t saving_lxr)
+{
+    uint32_t row;
+    if (bank < PACK_LXR_BANK_FIRST || bank >= PACK_WARPS_BANKS) return 0;
+    for (row = 0u; row < 7u; row++) {
+        const uint8_t *pad = pack_bank + row * PACK_PATCH_STRIDE + PACK_PAD_OFFSET;
+        if (saving_lxr) {
+            if (rec_valid(pad, 'W', 'P', 52u)) return 1;
+        } else if (pad[0] == 'L' && pad[1] == 'X') {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static int pack_save_slot(uint32_t track, uint32_t slot)
@@ -864,14 +918,24 @@ static int pack_save_slot(uint32_t track, uint32_t slot)
     uint8_t bank;
     uint32_t size;
     uint16_t crc;
-    if (pack_id == 0u || pack_id >= 32u) return 1;
+
+    /* If no active pack, route save through storage worker task */
+    if (pack_id == 0u || pack_id >= 32u) {
+        uint32_t subcmd = (track == 0u) ? 1u : 3u;  /* 1=WARPS save, 3=LXR save */
+        uint32_t post_rc = post_storage_op(subcmd, slot);
+        return post_rc == 0u ? 0 : 1;  /* 0=post success, treat as save success */
+    }
 
     if (track == 0u) {
         uint32_t row;
-        if (slot < PACK_WARPS_FIRST || slot >= PACK_WARPS_FIRST + 32u) return 1;
+        if (slot < PACK_WARPS_FIRST || slot >= PACK_WARPS_FIRST + PACK_WARPS_BANKS * 8u) return 1;
         bank = (uint8_t)((slot - PACK_WARPS_FIRST) >> 3);
         row = (slot - PACK_WARPS_FIRST) & 7u;
-        if (!pack_read_bank(pack_id, bank, &size)) return 2;
+        if (!pack_read_bank(pack_id, bank, &size)) {
+            /* Bank doesn't exist yet; create it with default size */
+            size = PACK_PATCH_BANK_SIZE;
+        }
+        if (pack_bank_collides(bank, 0u)) return 5;
         warps_get_state(sd_rec + 8u);
         sd_rec[8] = (uint8_t)slot;
         crc = crc16_ccitt(sd_rec + 8u, 52u);
@@ -886,7 +950,11 @@ static int pack_save_slot(uint32_t track, uint32_t slot)
 
     if (slot < PACK_LXR_FIRST || slot >= PACK_LXR_FIRST + PACK_LXR_BANKS) return 1;
     bank = (uint8_t)(PACK_LXR_BANK_FIRST + slot - PACK_LXR_FIRST);
-    if (!pack_read_bank(pack_id, bank, &size)) return 2;
+    if (!pack_read_bank(pack_id, bank, &size)) {
+        /* Bank doesn't exist yet; create it with default size (as Warps does) */
+        size = PACK_PATCH_BANK_SIZE;
+    }
+    if (pack_bank_collides(bank, 1u)) return 5;
     memset(sd_rec, 0xFF, sizeof(sd_rec));
     {
         uint32_t klen = lxr_serialize_full_kit(sd_rec + 8u);
@@ -912,7 +980,7 @@ static int pack_load_slot(uint32_t track, uint32_t slot)
     uint32_t size, row;
     if (track == 0u) {
         uint32_t index;
-        if (slot < PACK_WARPS_FIRST || slot >= PACK_WARPS_FIRST + 32u) return 1;
+        if (slot < PACK_WARPS_FIRST || slot >= PACK_WARPS_FIRST + PACK_WARPS_BANKS * 8u) return 1;
         index = slot - PACK_WARPS_FIRST;
         if (!pack_read_bank(pack_id, (uint8_t)(index >> 3), &size) || size == 0u) return 2;
         memcpy(sd_rec, pack_bank + (index & 7u) * PACK_PATCH_STRIDE + PACK_PAD_OFFSET, 64u);
@@ -1026,7 +1094,7 @@ static void sd_scan_locked(void)
     res = F_OPEN(sd_fil, SD_WARPS_PATH, 0x01u);
     if (res == 0 || res == 4) sd_present = 1u;
     if (res == 0) {
-        for (s = 0u; s < 96u; s++) {
+        for (s = 0u; s < 160u; s++) {         /* v5.2.43: expanded from 96 to 160 */
             nio = 0u;
             if (F_READ(sd_fil, sd_rec, 64u, &nio) != 0 || nio < 64u) break;
             if (rec_valid(sd_rec, 'W', 'P', 52u))
@@ -1038,7 +1106,7 @@ static void sd_scan_locked(void)
     res = F_OPEN(sd_fil, SD_LXR_PATH, 0x01u);
     if (res == 0 || res == 4) sd_present = 1u;
     if (res == 0) {
-        for (s = 0u; s < 96u; s++) {
+        for (s = 0u; s < 160u; s++) {         /* v5.2.43: expanded from 96 to 160 */
             nio = 0u;
             if (F_READ(sd_fil, sd_rec, 1280u, &nio) != 0 || nio < 1280u) break;
             if (rec_valid(sd_rec, 'L', 'X', 1192u))
@@ -1065,7 +1133,7 @@ uint32_t de_sd_storage_exec(uint32_t *req_payload)
         return sd_present ? 0u : 1u;
     }
 
-    if (slot >= 96u) return 1u;
+    if (slot >= 160u) return 1u;             /* v5.2.43: expanded from 96 to 160 */
 
     if (subcmd == 1u || subcmd == 3u) {
         /* SAVE WARPS (64 B) or LXR (1280 B) slot with EOF 0xFF gap-fill */
@@ -1196,13 +1264,13 @@ uint32_t de_sd_preset_op(uint32_t op, uint32_t track, uint32_t slot)
         return sd_present || (pack_scanned_id != 0u && pack_scanned_id < 32u);
     }
     if (op == 3u) {
-        if (track > 1u || slot >= 96u) return 0u;
+        if (track > 1u || slot >= 160u) return 0u;  /* v5.2.43: expanded from 96 to 160 */
         pack_ensure_scanned();
         const uint32_t *m = (track == 0u) ? sd_mask_w : sd_mask_l;
         const uint32_t *pm = (track == 0u) ? pack_mask_w : pack_mask_l;
         return pack_slot_present(m, slot) || pack_slot_present(pm, slot);
     }
-    if (track > 1u || slot >= 96u) return 1u;
+    if (track > 1u || slot >= 160u) return 1u;      /* v5.2.43: expanded from 96 to 160 */
     pack_ensure_scanned();
     if (op == 1u) {
         uint32_t rc = pack_save_slot(track, slot) ? 1u : 0u;
@@ -1348,8 +1416,8 @@ uint32_t de_telemetry_poll(uint8_t *out_syx, uint32_t force)
     }
 
     flags = (sd_present ? 1u : 0u)
-          | ((s1_pre < 96u && (((sd_mask_w[s1_pre >> 5] | pack_mask_w[s1_pre >> 5]) >> (s1_pre & 31u)) & 1u)) ? 2u : 0u)
-          | ((s2_pre < 96u && (((sd_mask_l[s2_pre >> 5] | pack_mask_l[s2_pre >> 5]) >> (s2_pre & 31u)) & 1u)) ? 4u : 0u)
+          | ((s1_pre < 160u && (((sd_mask_w[s1_pre >> 5] | pack_mask_w[s1_pre >> 5]) >> (s1_pre & 31u)) & 1u)) ? 2u : 0u)
+          | ((s2_pre < 160u && (((sd_mask_l[s2_pre >> 5] | pack_mask_l[s2_pre >> 5]) >> (s2_pre & 31u)) & 1u)) ? 4u : 0u)
           | ((uint8_t)((qtrk & 7u) << 3))
           | ((web_trk_ovr != 0xFFu) ? 64u : 0u);
 

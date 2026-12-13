@@ -1743,7 +1743,7 @@ void lxr_fill_dsp_state(uint32_t *dst)
         lxr_slot_dirty = 0x3Fu;
     }
 
-    dst[0] = 0x7FFFFFu; /* LXR_VOLUME (X:$3501) */
+    dst[0] = 0x5FFFFFu; /* LXR_VOLUME (X:$3501), -25% vs stock 0x7FFFFF (0.75 * 0x7FFFFF) */
     for (si = 0; si < NVOICE; si++) {
         if (!(lxr_slot_dirty & (uint8_t)(1u << si))) continue;
         uint32_t pad = slot_pad[si] & 15u;
