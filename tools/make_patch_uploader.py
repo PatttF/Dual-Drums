@@ -141,6 +141,14 @@ def make_clean_patch(src: bytes, dst: bytes, min_match: int = 8) -> list[list[An
     flush()
 
     # Track destination offset of every raw op for exact single-byte stride refinement.
+    new_dsp_ptr = int.from_bytes(dst[DSP_TABLE_OFF:DSP_TABLE_OFF + 4], "little") if len(dst) > DSP_TABLE_OFF + 4 else DSP0_ADDR
+    new_dsp_off = new_dsp_ptr - APP_BASE
+    reloc_dsp_active = (
+        new_dsp_ptr != DSP0_ADDR
+        and new_dsp_off >= 0
+        and new_dsp_off + 6 + 3 * DSP0_WORDS <= n_dst
+    )
+
     pos: list[int] = []
     p = 0
     for op in raw_ops:
@@ -155,13 +163,19 @@ def make_clean_patch(src: bytes, dst: bytes, min_match: int = 8) -> list[list[An
 
         base_dst = pos[k]
         raw = op[1]
+        reloc_start = new_dsp_off + 6
+        reloc_end = reloc_start + 3 * DSP0_WORDS
         delta: int | None = None
-        if 0 < k < len(raw_ops) - 1 and raw_ops[k - 1][0] == 0 and raw_ops[k + 1][0] == 0:
+        reloc_only = False
+        if reloc_dsp_active and base_dst < reloc_end and (base_dst + len(raw)) > reloc_start:
+            delta = DSP0_STOCK_OFF - new_dsp_off
+            reloc_only = True
+        elif 0 < k < len(raw_ops) - 1 and raw_ops[k - 1][0] == 0 and raw_ops[k + 1][0] == 0:
             d_prev = raw_ops[k - 1][1] - pos[k - 1]
             d_next = raw_ops[k + 1][1] - pos[k + 1]
             if d_prev == d_next:
                 delta = d_prev
-        elif base_dst < n_src and (
+        if delta is None and base_dst < n_src and (
             k == 0
             or (raw_ops[k - 1][0] == 0 and raw_ops[k - 1][1] == pos[k - 1])
             or (k + 1 < len(raw_ops) and raw_ops[k + 1][0] == 0 and raw_ops[k + 1][1] == pos[k + 1])
@@ -172,24 +186,33 @@ def make_clean_patch(src: bytes, dst: bytes, min_match: int = 8) -> list[list[An
             refined.append(op)
             continue
 
+        def _is_copy_byte(off_in_raw: int) -> tuple[bool, int]:
+            dp_ = base_dst + off_in_raw
+            so_ = dp_ + delta  # type: ignore[operator]
+            if reloc_only:
+                ok_ = (
+                    reloc_start <= dp_ < reloc_end
+                    and (DSP0_STOCK_OFF + 6) <= so_ < (DSP0_STOCK_OFF + 6 + 3 * DSP0_WORDS)
+                    and src[so_] == raw[off_in_raw]
+                )
+            else:
+                ok_ = 0 <= so_ < n_src and src[so_] == raw[off_in_raw]
+                if ok_ and reloc_dsp_active and reloc_start <= dp_ < reloc_end:
+                    ok_ = (DSP0_STOCK_OFF + 6) <= so_ < (DSP0_STOCK_OFF + 6 + 3 * DSP0_WORDS)
+            return ok_, so_
+
         j = 0
         while j < len(raw):
-            so = base_dst + j + delta
-            if 0 <= so < n_src and src[so] == raw[j]:
+            in_src, so = _is_copy_byte(j)
+            if in_src:
                 j2 = j + 1
-                while j2 < len(raw):
-                    so2 = base_dst + j2 + delta
-                    if not (0 <= so2 < n_src and src[so2] == raw[j2]):
-                        break
+                while j2 < len(raw) and _is_copy_byte(j2)[0]:
                     j2 += 1
                 refined.append([0, so, j2 - j])
                 j = j2
             else:
                 j2 = j + 1
-                while j2 < len(raw):
-                    so2 = base_dst + j2 + delta
-                    if 0 <= so2 < n_src and src[so2] == raw[j2]:
-                        break
+                while j2 < len(raw) and not _is_copy_byte(j2)[0]:
                     j2 += 1
                 refined.append([1, raw[j:j2]])
                 j = j2
@@ -365,7 +388,7 @@ def _extract_version_prefix(manifest: dict[str, Any] | None) -> str:
         m = re.search(r"\bv(\d+\.\d+(?:\.\d+)?)\b", name)
         if m:
             return f"v{m.group(1)}"
-    return "v5.2.123"
+    return "v5.2.124"
 
 
 def build_patch_entry(

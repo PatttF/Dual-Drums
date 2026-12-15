@@ -173,6 +173,10 @@ def build(stock: bytes, engine_blob: bytes):
         (dual_drum.S2_NOROOT_MOFF,  bytes.fromhex("e9680878"),                   bl(dual_drum.S2_NOROOT_MOFF, labels["c_s2_noroot_moff"])),
         # v5.2.123: octave-ladder brightness hook for converter loop 1's palette load
         (dual_drum.LED_LOOP1_HOOK,  bytes.fromhex("52f82080"),                   b_w(dual_drum.LED_LOOP1_HOOK, ext_labels["c_led_loop1"])),
+        # FX Page One-Pad Master Performance FX (pads 25..31)
+        (dual_drum.FX_VT_PAD,       bytes.fromhex("c1560408"),                   (ext_labels["c_fx_pad_press"] | 1).to_bytes(4, "little")),
+        (dual_drum.FX_VT_PAD_REL,   bytes.fromhex("9b750408"),                   (ext_labels["c_fx_pad_rel"] | 1).to_bytes(4, "little")),
+        (dual_drum.FX_VT_LEDS,      bytes.fromhex("23570408"),                   (ext_labels["c_fx_leds"] | 1).to_bytes(4, "little")),
     ]
     for site, expected, repl in pad_guard_patches:
         off = site - BASE
@@ -236,8 +240,10 @@ def build(stock: bytes, engine_blob: bytes):
             "P:01FE": f"jsr >${dsp_info['dual_pre_entry']:04X} (pre-drums unity scalar + m1/m2 setup)",
             "P:20A4": f"jsr >${dsp_info['warps_drum_tap']:04X} (single dry Drum 1..4 tap -> X:$3680)",
             "P:020C": f"jsr >${dsp_info['dual_dsp_entry']:04X} ; jmp >$022C (lxr_entry -> Y:$0880, warps_entry -> Y:$0840)",
+            "P:0276": f"jsr >${dsp_info['perf_fx_entry']:04X} (Master Performance FX -> P:$21C4 limiter)",
             "warps_words": dsp_info["warps_words"],
             "lxr_words": dsp_info["lxr_words"],
+            "perf_fx_words": dsp_info["perf_fx_words"],
             "total_dsp0_words": dsp_info["total_words"],
         },
         "arm_patches": {

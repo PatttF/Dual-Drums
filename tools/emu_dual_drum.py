@@ -27,6 +27,7 @@ import dual_drum
 import emu_lxr_dsp as TL
 import emu_warps_dsp as TW
 import lxr_dsp as LXR
+import perf_fx_dsp
 import warps_dsp as W
 from dspasm_cache import assemble
 from dspemu import run
@@ -143,12 +144,16 @@ def test_dual_drum_firmware():
     p_20a4 = (dual_drum._read_p(bin_data, 0x20A4), dual_drum._read_p(bin_data, 0x20A5))
     p_020c = (dual_drum._read_p(bin_data, 0x020C), dual_drum._read_p(bin_data, 0x020D))
     p_020e = (dual_drum._read_p(bin_data, 0x020E), dual_drum._read_p(bin_data, 0x020F))
+    p_25e6 = (dual_drum._read_p(bin_data, 0x25E6), dual_drum._read_p(bin_data, 0x25E7))
+    p_0276 = (dual_drum._read_p(bin_data, 0x0276), dual_drum._read_p(bin_data, 0x0277))
     assert p_01fc == (0x0BF080, 0x00198D), f"P:$01FC must be stock jsr >$198D, got: {p_01fc}"
     assert p_01fe == (0x0BF080, dual_pre_p), f"Bad P:$01FE: {p_01fe} != jsr >${dual_pre_p:04X}"
     assert p_0200 == (0x0BF080, 0x001277), f"P:$0200 must be stock Drum 1 jsr >$1277, got: {p_0200}"
     assert p_20a4 == (0x0BF080, warps_tap_p), f"Bad P:$20A4: {p_20a4} != jsr >${warps_tap_p:04X}"
     assert p_020c == (0x0BF080, dual_entry_p), f"Bad P:$020C: {p_020c} != jsr >${dual_entry_p:04X}"
     assert p_020e == (0x0AF080, 0x00022C), f"Bad P:$020E: {p_020e} != jmp >$022C"
+    assert p_25e6 == (0x000000, 0x000000), f"Bad P:$25E6 dead wavetable call not NOP'd: {p_25e6}"
+    assert p_0276 == (0x0BF080, perf_fx_dsp.PFX_BASE), f"Bad P:$0276: {p_0276} != jsr >${perf_fx_dsp.PFX_BASE:04X}"
     verify_relocated_dsp_on_dsptool(bin_data, dual_entry_p)
     print(
         f"[ok] DSP Core 0 P:$01FC (stock setup), P:$01FE (dual_pre_entry @ ${dual_pre_p:04X}), "
@@ -272,29 +277,42 @@ def test_dual_drum_firmware():
         assert got == expected_b, f"{desc} at {site:#x}: {got.hex()} != {expected_b.hex()}"
     print(f"[ok] Preset View SP_VT[7] ({sp_vt_ptr:#010x}) & 7 Paginator/gate patches verified")
 
-    # 7. Verify patched Core 0 DSP image has zero DO-loop LA-2..LA silicon hazards in custom code
+    # 6b. Verify FX View vtable (0x0805A6E0) Performance FX hooks
+    fx_checks = [
+        (dual_drum.FX_VT_PAD,     "c_fx_pad_press", "FX_VIEW VT[0] pad_press"),
+        (dual_drum.FX_VT_PAD_REL, "c_fx_pad_rel",   "FX_VIEW VT[1] pad_rel"),
+        (dual_drum.FX_VT_LEDS,    "c_fx_leds",      "FX_VIEW VT[7] leds"),
+    ]
+    for site, sym, desc in fx_checks:
+        got_ptr = int.from_bytes(bin_data[site - BASE:site - BASE + 4], "little")
+        exp_ptr = int(man["arm_patches"][sym], 16) | 1
+        assert got_ptr == exp_ptr, f"{desc} at {site:#x}: {got_ptr:#x} != {exp_ptr:#x}"
+    print("[ok] FX View VT[0/1/7] (0x0805A6E0/E4/FC) Performance FX hooks verified")
+
+    # 7. Verify patched Core 0 DSP image has zero DO-loop LA-2..LA silicon hazards in custom & PFX code
     reloc_pwords, _ = extract_relocated_pwords(bin_data)
     hazards = []
     do_count = 0
-    i = dual_drum.DSP0_WORDS
-    while i < len(reloc_pwords):
-        op = reloc_pwords[i]
-        if (op & 0xFF00E0) == 0x060080 and i + 1 < len(reloc_pwords):
-            la = reloc_pwords[i + 1]
-            start = i + 2
-            if start <= la < len(reloc_pwords):
-                do_count += 1
-                for pos in range(max(start, la - 2), la + 1):
-                    w = reloc_pwords[pos]
-                    if (
-                        w in (0x00000C, 0x000004, 0x00008C)
-                        or (w & 0xFF0000) in (0x060000, 0x0A0000, 0x0B0000, 0x0D0000)
-                        or (w & 0xFFF000) == 0x050000
-                    ):
-                        hazards.append((hex(i), hex(la), hex(pos), hex(w)))
-            i += 2
-            continue
-        i += 1
+    for rng_start, rng_end in ((0x22A3, 0x25DB), (dual_drum.DSP0_WORDS, len(reloc_pwords))):
+        i = rng_start
+        while i < rng_end:
+            op = reloc_pwords[i]
+            if (op & 0xFF00E0) == 0x060080 and i + 1 < rng_end:
+                la = reloc_pwords[i + 1]
+                start = i + 2
+                if start <= la < rng_end:
+                    do_count += 1
+                    for pos in range(max(start, la - 2), la + 1):
+                        w = reloc_pwords[pos]
+                        if (
+                            w in (0x00000C, 0x000004, 0x00008C)
+                            or (w & 0xFF0000) in (0x060000, 0x0A0000, 0x0B0000, 0x0D0000)
+                            or (w & 0xFFF000) == 0x050000
+                        ):
+                            hazards.append((hex(i), hex(la), hex(pos), hex(w)))
+                i += 2
+                continue
+            i += 1
     assert do_count >= 40 and not hazards, f"Core 0 custom DSP DO-loop hazards: {hazards}"
     print(f"[ok] Core 0 custom DSP DO-loop LA-2..LA silicon audit passed ({do_count} loops, 0 hazards)")
 

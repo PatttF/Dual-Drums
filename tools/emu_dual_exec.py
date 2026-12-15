@@ -38,6 +38,7 @@ import emu_dual_drum as EDD
 import emu_lxr_dsp as TL
 import emu_warps_dsp as TW
 import lxr_dsp as LXR
+import perf_fx_dsp as PFX
 import warps_dsp as W
 from dspemu import run as dsp_run
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE
@@ -4046,6 +4047,149 @@ def test_clear_store_routing_regression(labels: dict[str, int]):
         PARAM_CALLS.clear()
 
 
+def test_fx_page_performance_fx(labels: dict[str, int]):
+    print("25. FX Page One-Pad Performance FX (Pads 25..31 -> ARM vtable/LEDs -> DE_SYNC_DSP -> Core 0 DSP):")
+    mu = make_mu(hw_shift=0)
+    dsp_x: dict[int, int] = {}
+    log: list[tuple[str, int, int]] = []
+    attach_dsp_spy(mu, dsp_x, log)
+
+    # Wire real Shift store on CTRL_MGR (+0x0C) so hardware get_shift(CTRL_MGR) is exercised directly
+    mu.mem_write(dual_drum.CTRL_MGR + 0x0C, SHIFT_STORE.to_bytes(4, "little"))
+    PARAM_ROUTES[SHIFT_STORE] = SHIFT_BYTE
+    FX_VIEW_FAKE = 0x2004EA00
+    mu.mem_write(FX_VIEW_FAKE, dual_drum.FX_VT_BASE.to_bytes(4, "little"))
+    mu.mem_write(dual_drum.CTRL_MGR + 0x6C, FX_VIEW_FAKE.to_bytes(4, "little"))
+
+    # Boot sync to DSP (emulating Mode 0 ready + O_RING_INIT=2)
+    run(mu, labels["ensure_init"], SENTINEL, {UC_ARM_REG_LR: SENTINEL | 1})
+    total_boot = flush_svc_to_dsp(mu, labels, log, max_ticks=300)
+    check(total_boot > 0 and dsp_x.get(PFX.PFX_CTRL) == 0,
+          f"Boot synced PFX_CTRL=0x{dsp_x.get(PFX.PFX_CTRL, -1):06x} ({total_boot} writes)")
+
+    # Verify steady state emits ZERO SPI writes
+    log.clear()
+    step_svc_tick(mu, labels)
+    check(len(log) == 0, "Steady idle emits 0 SPI writes")
+
+    # Helper to call FX_VIEW vtable[0] / vtable[1] / vtable[7]
+    vt_press = rword(mu, dual_drum.FX_VT_PAD) & ~1
+    vt_rel   = rword(mu, dual_drum.FX_VT_PAD_REL) & ~1
+    vt_leds  = rword(mu, dual_drum.FX_VT_LEDS) & ~1
+
+    # 1. Stock pads 0..24 dispatch untouched to FX_PAD_STOCK (0x080456C0)
+    sp, pc = run(mu, vt_press, dual_drum.FX_PAD_STOCK,
+                 {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_R1: 24, UC_ARM_REG_R2: 100, UC_ARM_REG_LR: SENTINEL | 1})
+    check(sp == S and pc == dual_drum.FX_PAD_STOCK, "FX pad 24 falls through to stock FX_PAD_STOCK")
+
+    # 2. Momentary Beat Repeat 1/8 (Pad 25) + 1/32 Hyper-Roll Chord (25 + 26)
+    run(mu, vt_press, SENTINEL, {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_R1: 25, UC_ARM_REG_R2: 127, UC_ARM_REG_LR: SENTINEL | 1})
+    check(rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PFX_HELD) == 0x01, "Hold Pad 25 -> O_PFX_HELD=0x01")
+    step_svc_tick(mu, labels)
+    check(dsp_x[PFX.PFX_CTRL] == 0x0101, f"Pad 25 streams PFX_CTRL=0x{dsp_x[PFX.PFX_CTRL]:04x} (Rep 1/8)")
+
+    # Add Pad 26 while holding Pad 25 -> 1/32 Hyper-Roll (time_mode=3)
+    run(mu, vt_press, SENTINEL, {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_R1: 26, UC_ARM_REG_R2: 127, UC_ARM_REG_LR: SENTINEL | 1})
+    step_svc_tick(mu, labels)
+    check(dsp_x[PFX.PFX_CTRL] == 0x0303, f"Chord 25+26 streams PFX_CTRL=0x{dsp_x[PFX.PFX_CTRL]:04x} (Rep 1/32 Hyper-Roll)")
+
+    # Release Pad 25 & 26
+    run(mu, vt_rel, SENTINEL, {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_R1: 25, UC_ARM_REG_LR: SENTINEL | 1})
+    run(mu, vt_rel, SENTINEL, {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_R1: 26, UC_ARM_REG_LR: SENTINEL | 1})
+    step_svc_tick(mu, labels)
+    check(rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PFX_HELD) == 0x00 and dsp_x[PFX.PFX_CTRL] == 0,
+          "Release 25+26 -> O_PFX_HELD=0, PFX_CTRL=0")
+
+    # 3. Shift + Pad Latch Toggle + Time-FX Mutual Exclusion + Series Stacking
+    try:
+        mu.mem_write(SHIFT_BYTE, bytes([1]))
+        # Shift+Pad 28 (Tape Stop, idx 3 -> mask 0x08, time_mode=5)
+        run(mu, vt_press, SENTINEL, {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_R1: 28, UC_ARM_REG_R2: 127, UC_ARM_REG_LR: SENTINEL | 1})
+        # Shift+Pad 29 (Filter Sweep, idx 4 -> mask 0x10)
+        run(mu, vt_press, SENTINEL, {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_R1: 29, UC_ARM_REG_R2: 127, UC_ARM_REG_LR: SENTINEL | 1})
+        # Shift+Pad 31 (Crusher, idx 6 -> mask 0x40)
+        run(mu, vt_press, SENTINEL, {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_R1: 31, UC_ARM_REG_R2: 127, UC_ARM_REG_LR: SENTINEL | 1})
+        # Now Shift+Pad 27 (Slip Rev, idx 2 -> mask 0x04) clears Tape Stop (0x08) while keeping 29+31!
+        run(mu, vt_press, SENTINEL, {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_R1: 27, UC_ARM_REG_R2: 127, UC_ARM_REG_LR: SENTINEL | 1})
+        latch = rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PFX_LATCH)
+        check(latch == 0x54, f"Shift latch stacking & mutual exclusion -> O_PFX_LATCH=0x{latch:02x} (27+29+31)")
+        step_svc_tick(mu, labels)
+        check(dsp_x[PFX.PFX_CTRL] == 0x5454, f"Latched 27+29+31 streams PFX_CTRL=0x{dsp_x[PFX.PFX_CTRL]:04x}")
+
+        # Quick-unlatch Pad 27 without Shift
+        mu.mem_write(SHIFT_BYTE, bytes([0]))
+        run(mu, vt_press, SENTINEL, {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_R1: 27, UC_ARM_REG_R2: 127, UC_ARM_REG_LR: SENTINEL | 1})
+        run(mu, vt_rel, SENTINEL, {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_R1: 27, UC_ARM_REG_LR: SENTINEL | 1})
+        latch2 = rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PFX_LATCH)
+        check(latch2 == 0x50, f"Plain tap unlatches Pad 27 -> O_PFX_LATCH=0x{latch2:02x} (29+31 still latched)")
+    finally:
+        PARAM_ROUTES.clear()
+        PARAM_CALLS.clear()
+
+    # 4. LED Painter (c_fx_leds): verify idle dim, held white, latched pulse, pads 0..24 untouched
+    # Hold Pad 26 temporarily while 29 & 31 are latched
+    run(mu, vt_press, SENTINEL, {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_R1: 26, UC_ARM_REG_R2: 127, UC_ARM_REG_LR: SENTINEL | 1})
+    for idx in range(25):
+        mu.mem_write(FRAME + 2 * idx, (0x2200 + idx).to_bytes(2, "little"))
+
+    def _stub_fx_leds_stock(uc: Uc, addr: int, size: int, user_data):
+        uc.reg_write(UC_ARM_REG_R0, FRAME)
+    mu.mem_write(dual_drum.FX_LEDS_STOCK, b"\x70\x47")
+    h_fxl = mu.hook_add(UC_HOOK_CODE, _stub_fx_leds_stock, begin=dual_drum.FX_LEDS_STOCK, end=dual_drum.FX_LEDS_STOCK)
+    try:
+        mu.mem_write(dual_drum.HAL_TICK_ADDR, (0x0100).to_bytes(4, "little"))  # bit 8 == 1 -> 0xFFxx pulse
+        run(mu, vt_leds, SENTINEL, {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_LR: SENTINEL | 1})
+        p24_same = all(rhalf(mu, FRAME + 2 * i) == 0x2200 + i for i in range(25))
+        c25 = rhalf(mu, FRAME + 2 * 25)  # idle Cyan -> 0x924D
+        c26 = rhalf(mu, FRAME + 2 * 26)  # held -> COL_WHITE (0x0001)
+        c29 = rhalf(mu, FRAME + 2 * 29)  # latched Orange (pulse hi) -> 0xFF2B
+        c31 = rhalf(mu, FRAME + 2 * 31)  # latched Yellow (pulse hi) -> 0xFF2D
+        mu.mem_write(dual_drum.HAL_TICK_ADDR, (0x0000).to_bytes(4, "little"))  # bit 8 == 0 -> 0xC8xx pulse
+        run(mu, vt_leds, SENTINEL, {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_LR: SENTINEL | 1})
+        c29_lo = rhalf(mu, FRAME + 2 * 29)
+        check(p24_same and c25 == 0x924D and c26 == dual_drum.COL_WHITE and c29 == 0xFF2B and c31 == 0xFF2D and c29_lo == 0xC82B,
+              f"FX LEDs OK (0..24 intact, idle=0x{c25:04x}, held=0x{c26:04x}, latch={c29:#x}/{c29_lo:#x})")
+    finally:
+        mu.hook_del(h_fxl)
+
+    # 5. c_led_wrap Auto-Release on leaving FX View (momentary 26 clears, latch 29+31 persists)
+    run(mu, labels["c_led_wrap"], SENTINEL,
+        {UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: FRAME, UC_ARM_REG_LR: SENTINEL | 1})
+    check(rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PFX_HELD) == 0x02,
+          "Staying on FX View preserves momentary held Pad 26")
+    mu.mem_write(FX_VIEW_FAKE, dual_drum.SP_VT_LEDS.to_bytes(4, "little"))  # switch cur_view->vtable away from FX_VT_BASE
+    run(mu, labels["c_led_wrap"], SENTINEL,
+        {UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: FRAME, UC_ARM_REG_LR: SENTINEL | 1})
+    check(rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PFX_HELD) == 0x00 and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PFX_LATCH) == 0x50,
+          "Leaving FX View auto-releases momentary Pad 26 while preserving latched 29+31")
+
+    # 6. Replay Unicorn-captured PFX_CTRL (29+31 = 0x5050) on Core 0 DSP56300 (dsptool)
+    step_svc_tick(mu, labels)
+    captured_ctrl = dsp_x[PFX.PFX_CTRL]
+    check(captured_ctrl == 0x5050, f"Captured PFX_CTRL from DE_SYNC_DSP = 0x{captured_ctrl:04x}")
+    import emu_perf_fx_dsp as EP
+    rts_p = EP.make_rts_pwords(EP.extract_pwords())
+    sine_blk = EP.stereo_block_sine(100.0, 0, amp=0.6)
+    res_d, _ = dsp_run(
+        rts_p, PFX.PFX_BASE,
+        mem=[("x", PFX.PFX_CTRL, EP.make_state(ctrl=captured_ctrl, flt_pos=0x400000)),
+             ("x", PFX.PFX_MIX_BUF, sine_blk)] + EP.svf_lut_mem(),
+        dumps=[("x", PFX.PFX_MIX_BUF, 64)],
+    )
+    crushed_filtered = [TW.s24(w) for w in res_d[("x", PFX.PFX_MIX_BUF)]]
+    check(crushed_filtered != [TW.s24(w) for w in sine_blk] and len(set(crushed_filtered[0:12:2])) == 1,
+          "End-to-end Unicorn PFX_CTRL -> dsptool produces audibly filtered & crushed stereo mix")
+
+    # 7. Project New resets all Performance FX state (held, latch, time)
+    run(mu, labels["c_proj_new"], 0x08029A00, {UC_ARM_REG_LR: SENTINEL | 1})
+    step_svc_tick(mu, labels)
+    check(rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PFX_HELD) == 0
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PFX_LATCH) == 0
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PFX_TIME) == 0
+          and dsp_x[PFX.PFX_CTRL] == 0,
+          "c_proj_new clears all PFX held/latch/time and syncs PFX_CTRL=0 to DSP")
+
+
 if __name__ == "__main__":
     import json
     man_patches = json.loads((ROOT / "build/dual_drum/manifest.json").read_text())["report"]["arm_patches"]
@@ -4075,6 +4219,7 @@ if __name__ == "__main__":
     test_v512_fixes_and_drum_telemetry(labels)
     test_v514_audit_regressions(labels)
     test_clear_store_routing_regression(labels)
+    test_fx_page_performance_fx(labels)
     print(f"\n{'[+] ALL UNICORN EXEC & NATIVE DSP56300 AUDIO TESTS PASSED' if FAIL == 0 else f'[-] {FAIL} FAILURES'} "
           f"({PASS} ok)\n")
     sys.exit(1 if FAIL else 0)

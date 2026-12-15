@@ -1,4 +1,4 @@
-"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.123 (dual_drum.py).
+"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.124 (dual_drum.py).
 
 Synth 1 Engine: Native DSP56300 Mutable Instruments Warps (Parasites Firmware) + ZDF Filter
                 (8 algorithms, 4-voice + Mono/Legato/Unison4, 64 presets, 10-source Audio Input Matrix).
@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ct_fw
 import dsp56 as D
 import lxr_dsp
+import perf_fx_dsp
 import warps_dsp
 from thumb import (Asm, add_sp_imm, adds_imm8, adds_reg, ands_reg, b, b_cond, b_w, bics_reg, bl,
                    bx_lr, cmp_imm, cmp_reg, eors_reg, h, it, ldr_imm, ldr_sp, ldrb_imm, ldrb_reg, ldrb_w,
@@ -254,6 +255,18 @@ O_PSAVE_FL_OK   = 0x2B # uint8: 1 = saved flash, 2 = SD error red flash
 O_PSAVE_FL_END  = 0x2C # uint32: HAL_TICK deadline for save flash
 O_SHIFT_LIVE    = 0x30 # uint8: live Shift state sampled in c_led_task
 O_TELEM_REQ     = 0x31 # uint8: force telemetry packet emit
+O_PFX_HELD      = 0x32 # uint8: bitmask (bits 0..6) of held FX Page pads 25..31
+O_PFX_LATCH     = 0x33 # uint8: bitmask (bits 0..6) of Shift-latched FX Page pads 25..31
+O_PFX_TIME      = 0x34 # uint8: most-recently-pressed time-domain FX pad (1..4 for pads 25..28)
+
+# FX View (0x0805A6E0) Performance FX Hook Sites (bottom-right pads 25..31)
+FX_VT_BASE      = 0x0805A6E0
+FX_VT_PAD       = 0x0805A6E0 # stock 0x080456C1
+FX_VT_PAD_REL   = 0x0805A6E4 # stock 0x0804759B (no-op bx lr)
+FX_VT_LEDS      = 0x0805A6FC # stock 0x08045723
+FX_PAD_STOCK    = 0x080456C0
+FX_LEDS_STOCK   = 0x08045722
+PFX_PAL_COLS    = (0x4D, 0x25, 0x31, 0x05, 0x2B, 0x17, 0x2D) # Cyan, Blue, Purple, Red, Orange, Green, Yellow
 
 # v5.1 SD Preset Save, Project Tail Persistence & USB-MIDI Telemetry Hook Sites
 BTN_PRESS_ENTRY  = 0x08033320
@@ -438,6 +451,25 @@ def patch_dsp_core0(img: bytearray) -> dict[str, int]:
     w4 = [_read_p(img, 0x020C + k) for k in range(4)]
     assert w4 == [0x61F400, 0x002DF0, 0x223700, 0x0BF080], f"Unexpected P:$020C..020F: {[hex(x) for x in w4]}"
     _write_p(img, 0x020C, [0x0BF080, info["dual_dsp_entry"], 0x0AF080, 0x00022C])
+
+    # 5. Reclaim dead stock Nova wavetable init ROM P:$22A3..$25DA for Master Performance FX:
+    #    NOP P:$25E6 (jsr func_0022a3), install perf_fx_dsp at P:$22A3, hook P:$0276 (jsr func_0021c4)
+    d0, d1 = _read_p(img, 0x25E6), _read_p(img, 0x25E7)
+    assert (d0, d1) == (0x0BF080, 0x0022A3), f"Unexpected P:$25E6: {d0:#08x} {d1:#08x}"
+    _write_p(img, 0x25E6, [0x000000, 0x000000])
+
+    pfx_words, pfx_lbls = perf_fx_dsp.code(perf_fx_dsp.PFX_BASE)
+    assert len(pfx_words) <= perf_fx_dsp.PFX_MAX_WORDS, (
+        f"perf_fx_dsp overflow: {len(pfx_words)} > {perf_fx_dsp.PFX_MAX_WORDS}"
+    )
+    assert pfx_lbls["perf_fx_entry"] == perf_fx_dsp.PFX_BASE
+    _write_p(img, perf_fx_dsp.PFX_BASE, pfx_words)
+    info["perf_fx_entry"] = pfx_lbls["perf_fx_entry"]
+    info["perf_fx_words"] = len(pfx_words)
+
+    l0, l1 = _read_p(img, 0x0276), _read_p(img, 0x0277)
+    assert (l0, l1) == (0x0BF080, 0x0021C4), f"Unexpected P:$0276: {l0:#08x} {l1:#08x}"
+    _write_p(img, 0x0276, [0x0BF080, info["perf_fx_entry"]])
     return info
 
 
@@ -2646,11 +2678,12 @@ def arm_code_ext(base_addr: int, labels: dict[str, int]):
         E(movw, reg, val & 0xFFFF)
         E(movt, reg, (val >> 16) & 0xFFFF)
 
-    # Fixed 12-byte constant header at base_addr (4-byte aligned)
+    # Fixed 20-byte constant header at base_addr (4-byte aligned)
     t_ext_mask = base_addr
     t_zero_byte = base_addr + 10
+    t_pfx_cols = base_addr + 12
     a.label("t_ext_mask")
-    E(raw, bytes(EXT_SRC_TRK_MASK) + b"\x00\x00")
+    E(raw, bytes(EXT_SRC_TRK_MASK) + b"\x00\x00" + bytes(PFX_PAL_COLS) + b"\x00")
 
     # ------------------------------------------------------------------
     # c_wsrc_muted(r0 = track 1..7) -> r0 = 1 if active Warps EXT SRC AND Mixer-muted
@@ -3003,11 +3036,20 @@ def arm_code_ext(base_addr: int, labels: dict[str, int]):
     E(cmp_reg, 1, 2)
     E(b_cond, "lw_exsync", "ne")
 
-    # Auto-clear O_PSAVE_ARM when UI leaves Synth 1 / Synth 2 Preset View
+    # Auto-clear O_PSAVE_ARM when UI leaves Synth 1 / Synth 2 Preset View,
+    # and auto-release momentary O_PFX_HELD when leaving FX View.
     imm32(1, CTRL_MGR)
     E(ldr_imm, 2, 1, 0x6C)
     E(cmp_imm, 2, 0)
     E(b_cond, "lw_chk_led", "eq")            # unit tests without CTRL_MGR
+    E(ldr_imm, 3, 2, 0)                      # cur_view->vtable
+    imm32(1, FX_VT_BASE)
+    E(cmp_reg, 3, 1)
+    E(b_cond, "lw_pfx_ok", "eq")
+    E(movs_imm, 1, 0)
+    E(strb_w, 1, 0, O_PFX_HELD)              # Release held FX pads when leaving FX View (latch persists)
+    a.label("lw_pfx_ok")
+    imm32(1, CTRL_MGR)
     imm32(3, CONT_OBJ)
     E(cmp_reg, 2, 3)
     E(b_cond, "lw_clr_arm", "ne")
@@ -3511,6 +3553,9 @@ def arm_code_ext(base_addr: int, labels: dict[str, int]):
     E(movs_imm, 1, 0)
     E(strb_w, 1, 0, O_PSAVE_ARM)
     E(strb_w, 1, 0, O_PSAVE_FL_OK)
+    E(strb_w, 1, 0, O_PFX_HELD)
+    E(strb_w, 1, 0, O_PFX_LATCH)
+    E(strb_w, 1, 0, O_PFX_TIME)
     E(movs_imm, 1, 0xFF)
     E(strb_w, 1, 0, O_PREV_EXTSRC)
     imm32(1, SESSION_OBJ)
@@ -3532,6 +3577,9 @@ def arm_code_ext(base_addr: int, labels: dict[str, int]):
     E(movs_imm, 1, 0)
     E(strb_w, 1, 0, O_PSAVE_ARM)
     E(strb_w, 1, 0, O_PSAVE_FL_OK)
+    E(strb_w, 1, 0, O_PFX_HELD)
+    E(strb_w, 1, 0, O_PFX_LATCH)
+    E(strb_w, 1, 0, O_PFX_TIME)
     E(movs_imm, 1, 0xFF)
     E(strb_w, 1, 0, O_PREV_EXTSRC)
     imm32(1, SESSION_OBJ)
@@ -3617,6 +3665,149 @@ def arm_code_ext(base_addr: int, labels: dict[str, int]):
     E(movs_imm, 1, 2)                      # r1 = 2 — stock PARAM_GET idx arg
     E(raw, bytes.fromhex("52f82080"))      # stock ldr r8, [r2, r0, lsl #2]
     E(b_w, LED_LOOP1_STK)
+
+    # ------------------------------------------------------------------
+    # FX Page One-Pad Master Performance FX (FX_VIEW vtable 0x0805A6E0, pads 25..31)
+    # ------------------------------------------------------------------
+    a.label("c_fx_pad_press")
+    E(cmp_imm, 1, 25)
+    E(b_cond, "fxp_stock", "lo")
+    E(cmp_imm, 1, 31)
+    E(b_cond, "fxp_stock", "hi")
+    E(b, "fxp_perf")
+    a.label("fxp_stock")
+    E(b_w, FX_PAD_STOCK)
+
+    a.label("fxp_perf")
+    E(push_list, [4, 5, 6], lr=True)         # 16B = 8B aligned
+    E(mov_reg, 4, 1)
+    E(subs_imm8, 4, 25)                      # r4 = fx_idx (0..6)
+    E(movs_imm, 5, 1)
+    E(lsls_reg, 5, 4)                        # r5 = 1 << fx_idx
+    E(bl, labels["ensure_init"])
+    E(mov_reg, 6, 0)                         # r6 = RAM_STATE
+    imm32(0, CTRL_MGR)
+    E(bl, labels["get_shift"])               # r0 = 0 or 1
+    E(ldrb_w, 1, 6, O_PFX_LATCH)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "fxp_moment", "eq")
+
+    # Shift + Pad: toggle latch (time-domain mutual exclusion, stacks cleanly with Filter/Gate/Crush)
+    E(tst_reg, 1, 5)
+    E(b_cond, "fxp_latch_off", "ne")
+    E(cmp_imm, 4, 3)
+    E(b_cond, "fxp_set_l", "hi")
+    E(cmp_imm, 4, 2)
+    E(b_cond, "fxp_l_rep", "lo")
+    E(movs_imm, 2, 0x0F)
+    E(bics_reg, 1, 2)
+    E(b, "fxp_l_time")
+    a.label("fxp_l_rep")
+    E(movs_imm, 2, 0x0C)
+    E(bics_reg, 1, 2)
+    a.label("fxp_l_time")
+    E(mov_reg, 2, 4)
+    E(adds_imm8, 2, 1)
+    E(strb_w, 2, 6, O_PFX_TIME)
+    a.label("fxp_set_l")
+    E(orrs_reg, 1, 5)
+    E(strb_w, 1, 6, O_PFX_LATCH)
+    E(pop_list, [4, 5, 6], pc=True)
+
+    a.label("fxp_latch_off")
+    E(bics_reg, 1, 5)
+    E(strb_w, 1, 6, O_PFX_LATCH)
+    E(ldrb_w, 2, 6, O_PFX_HELD)
+    E(bics_reg, 2, 5)
+    E(strb_w, 2, 6, O_PFX_HELD)
+    E(pop_list, [4, 5, 6], pc=True)
+
+    a.label("fxp_moment")
+    # Plain Pad: quick-unlatch if currently latched; otherwise engage momentary hold
+    E(tst_reg, 1, 5)
+    E(b_cond, "fxp_latch_off", "ne")
+    E(ldrb_w, 2, 6, O_PFX_HELD)
+    E(orrs_reg, 2, 5)
+    E(strb_w, 2, 6, O_PFX_HELD)
+    E(cmp_imm, 4, 3)
+    E(b_cond, "fxp_done", "hi")
+    E(mov_reg, 2, 4)
+    E(adds_imm8, 2, 1)
+    E(strb_w, 2, 6, O_PFX_TIME)
+    a.label("fxp_done")
+    E(pop_list, [4, 5, 6], pc=True)
+
+    a.label("c_fx_pad_rel")
+    E(cmp_imm, 1, 25)
+    E(b_cond, "fxr_ret", "lo")
+    E(cmp_imm, 1, 31)
+    E(b_cond, "fxr_ret", "hi")
+    imm32(0, RAM_STATE)
+    E(ldr_imm, 2, 0, O_MAGIC)
+    imm32(3, MAGIC)
+    E(cmp_reg, 2, 3)
+    E(b_cond, "fxr_ret", "ne")
+    E(subs_imm8, 1, 25)
+    E(movs_imm, 2, 1)
+    E(lsls_reg, 2, 1)
+    E(ldrb_w, 3, 0, O_PFX_HELD)
+    E(bics_reg, 3, 2)
+    E(strb_w, 3, 0, O_PFX_HELD)
+    a.label("fxr_ret")
+    E(bx_lr)
+
+    a.label("c_fx_leds")
+    E(push_list, [4, 5, 6, 7], lr=True)      # 20B
+    E(sub_sp_imm, 4)                         # 24B = 8B aligned
+    E(bl, FX_LEDS_STOCK)                     # r0 = out_buf
+    E(mov_reg, 4, 0)                         # r4 = out_buf
+    imm32(0, RAM_STATE)
+    E(ldr_imm, 1, 0, O_MAGIC)
+    imm32(2, MAGIC)
+    E(cmp_reg, 1, 2)
+    E(b_cond, "fxl_ret", "ne")
+    E(ldrb_w, 5, 0, O_PFX_HELD)
+    E(ldrb_w, 6, 0, O_PFX_LATCH)
+    imm32(1, HAL_TICK_ADDR)
+    E(ldr_imm, 1, 1, 0)
+    E(lsrs_imm, 1, 1, 8)
+    E(movs_imm, 2, 1)
+    E(ands_reg, 1, 2)
+    E(movs_imm, 7, 0xFF)
+    E(cmp_imm, 1, 0)
+    E(it, "eq")
+    E(movs_imm, 7, 0xC8)
+    E(lsls_imm, 7, 7, 8)                     # r7 = 0xFF00 or 0xC800 latch pulse
+    imm32(2, t_pfx_cols)
+    E(movs_imm, 0, 0)                        # idx = 0..6
+    a.label("fxl_lp")
+    E(ldrb_reg, 3, 2, 0)                     # r3 = palette byte
+    E(movs_imm, 1, 1)
+    E(lsls_reg, 1, 0)                        # r1 = 1 << idx
+    E(tst_reg, 5, 1)
+    E(b_cond, "fxl_held", "ne")
+    E(tst_reg, 6, 1)
+    E(b_cond, "fxl_latch", "ne")
+    E(movw, 1, 0x9200)                       # dim colored idle
+    E(orrs_reg, 3, 1)
+    E(b, "fxl_wr")
+    a.label("fxl_held")
+    E(movs_imm, 3, COL_WHITE)
+    E(b, "fxl_wr")
+    a.label("fxl_latch")
+    E(orrs_reg, 3, 7)
+    a.label("fxl_wr")
+    E(mov_reg, 1, 0)
+    E(adds_imm8, 1, 25)
+    E(lsls_imm, 1, 1, 1)
+    E(strh_reg, 3, 4, 1)
+    E(adds_imm8, 0, 1)
+    E(cmp_imm, 0, 7)
+    E(b_cond, "fxl_lp", "lo")
+    a.label("fxl_ret")
+    E(mov_reg, 0, 4)
+    E(add_sp_imm, 4)
+    E(pop_list, [4, 5, 6, 7], pc=True)
 
     return a.assemble()
 

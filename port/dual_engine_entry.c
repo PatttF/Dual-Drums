@@ -85,6 +85,35 @@ typedef const uint8_t *(*fn_param_get_t)(void *store, uint32_t index);
 static uint8_t mixer_mute_seen;
 static uint8_t mixer_mute_synced;
 
+#define PFX_DSP_CTRL_X   0x3700u
+#define PFX_RAM_HELD     0x20046032u
+#define PFX_RAM_LATCH    0x20046033u
+#define PFX_RAM_TIME     0x20046034u
+static uint32_t pfx_shadow;
+
+static uint32_t compute_pfx_ctrl(uint8_t held, uint8_t latch, uint8_t last_time)
+{
+    uint32_t active = (uint32_t)(held | latch) & 0x7Fu;
+    uint32_t tmask = active & 0x0Fu;
+    uint32_t tmode = 0u;
+    if ((tmask & 0x03u) == 0x03u) {
+        tmode = 3u; /* 1/32 Hyper-Roll chord (Pads 25 + 26) */
+    } else if (tmask != 0u) {
+        if (last_time >= 1u && last_time <= 4u && (tmask & (1u << (last_time - 1u)))) {
+            tmode = (last_time <= 2u) ? (uint32_t)last_time : (uint32_t)(last_time + 1u);
+        } else if (tmask & 0x08u) {
+            tmode = 5u;
+        } else if (tmask & 0x04u) {
+            tmode = 4u;
+        } else if (tmask & 0x02u) {
+            tmode = 2u;
+        } else {
+            tmode = 1u;
+        }
+    }
+    return (tmode & 0x07u) | (active & 0x70u) | (active << 8);
+}
+
 static void sync_warps_mixer_mute(void)
 {
     uint32_t table = *((volatile const uint32_t *)(uintptr_t)(MIX_VIEW_ADDR + 0x68u));
@@ -229,6 +258,9 @@ void de_init(void)
     lxr_dirty = 1u;
     pending_tx = 0u;
     sync_has_tick = 0u;
+#ifndef HOST_TEST
+    pfx_shadow = 0xFFFFFFFFu;
+#endif
     warps_init();
     lxr_init();
     web_trk_ovr = 0xFFu;
@@ -324,6 +356,7 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
      * DSP Mode-1 -> Mode-0 reload, re-stream LUTs, mailbox state, and magic words from 0. */
     if (*((volatile const uint8_t *)0x20046011u) == 0u && dsp_boot_idx == BOOT_DONE) {
         dsp_boot_idx = 0u;
+        pfx_shadow = 0xFFFFFFFFu;
         lxr_mark_all_dirty();
     }
 #endif
@@ -392,6 +425,18 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
 
     #ifndef HOST_TEST
     sync_warps_mixer_mute();
+    {
+        uint8_t held  = *((volatile const uint8_t *)(uintptr_t)PFX_RAM_HELD);
+        uint8_t latch = *((volatile const uint8_t *)(uintptr_t)PFX_RAM_LATCH);
+        uint8_t ptime = *((volatile const uint8_t *)(uintptr_t)PFX_RAM_TIME);
+        uint32_t ctrl = compute_pfx_ctrl(held, latch, ptime);
+        if (ctrl != pfx_shadow && n < max_pairs) {
+            pfx_shadow = ctrl;
+            out_pairs[2u * n]      = PFX_DSP_CTRL_X;
+            out_pairs[2u * n + 1u] = ctrl;
+            n++;
+        }
+    }
     #endif
 
     do_w = (warps_dirty || (tick_changed && warps_has_active_lfo())) ? 1u : 0u;
