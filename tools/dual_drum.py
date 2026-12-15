@@ -1,4 +1,4 @@
-"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.113 (dual_drum.py).
+"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.123 (dual_drum.py).
 
 Synth 1 Engine: Native DSP56300 Mutable Instruments Warps (Parasites Firmware) + ZDF Filter
                 (8 algorithms, 4-voice + Mono/Legato/Unison4, 64 presets, 10-source Audio Input Matrix).
@@ -171,6 +171,10 @@ SVC_HOOK        = 0x080213AA          # stock: b.w 0x08028382
 SVC_CONT        = 0x08028382
 LED_CONV_HOOK   = 0x080342B0          # inside FUN_0803423c: ldrh r7, [r6] ; movs r4, #0xff
 LED_CONV_CONT   = 0x080342B4
+LED_LOOP1_HOOK  = 0x08034266          # FUN_0803423c loop 1 (codes 0-59): ldr r8,[r2,r0,lsl#2]
+LED_LOOP1_TAIL  = 0x0803429A          # loop 1 tail: adds r4,#1 ; str r8,[fp],#4 ; blt
+LED_LOOP1_STK   = 0x0803426A          # after the stock ldr: ldr r0,[sb,#0x78]
+LED_SCALER      = 0x080475A6          # (r0=word ptr, r1=intensity 0..127): scales 4 bytes in place
 
 # Stock SPI / DSP host driver routines & globals
 SPI_FAST        = 0x0803BAD6          # void spi_fast(void)
@@ -194,6 +198,15 @@ COL_WHITE     = 0x01
 COL_RED       = 0x05
 COL_GREEN_HI  = 0x17
 COL_GREEN_DIM = 0x20
+# Tagged-brightness greens (0x8000 | brightness<<8 | palette): S1 octave-pad
+# ladder. Brightness 0..127 is scaled by the stock RGB scaler at 0x080475A6
+# (same mechanism as the knob-ring macro LEDs).
+COL_GREEN_MID  = 0xC017  # COL_GREEN_HI @ 50%  (0x8000 | 64<<8 | 0x17)
+COL_GREEN_FULL = 0xFF17  # COL_GREEN_HI @ 100% (0x8000 | 127<<8 | 0x17)
+# Scaler-floor green (brightness 0 -> ~10% of the palette entry). All three
+# ladder levels stay on the tagged scaler path; the untagged raw-RAM table
+# (renderer content unverified) is not used for the octave pads.
+COL_GREEN_NEUTRAL = 0x8017  # COL_GREEN_HI @ ~10% (0x8000 | 0<<8 | 0x17)
 COL_ORANGE    = 0x2B
 COL_YELLOW    = 0x2D
 COL_BLUE      = 0x25
@@ -221,14 +234,14 @@ O_ENG_INIT   = 0x10  # 1 once DE_INIT completed
 O_RING_INIT  = 0x11  # 0=uninit, 1=prefilling, 2=DSP magic armed
 O_IN_MODE1   = 0x12  # 1 while Core 0 is in Mode 1 sample loader or mid-reboot
 O_WD_TICK    = 0x13  # 0..255 counter for periodic 256-tick DSP magic self-heal check
-O_S1_OCT_POS = 0x16  # last S1 octave position (0..4, 2 = middle)
-O_S1_OCT_FLASH = 0x17 # S1 octave flash frame counter (0 = idle)
+O_S1_OCT_POS = 0x16   # uint8: MOD-tracked S1 octave echo 0..4, init 2 (v5.2.116 ladder fallback)
+O_S1_OCT_FLASH = 0x17 # reserved (was: S1 octave flash frame counter)
 O_S1_PRESET  = 0x14  # uint8: active Warps preset 0..95 (boot init 0)
 O_S2_PRESET  = 0x15  # uint8: active LXR-02 kit 0..95 (boot init 0)
 O_S2_SWAL     = 0x18  # uint32: bitmask of Synth 2 Note View swallowed pads 0..31
 O_S1_OCT_SWAL = 0x1C # uint8: bit 0=pad 16 OctUP swallowed, bit 1=pad 24 OctDN swallowed
 O_S2_RSTEP    = 0x1D # uint8: Synth 2 Ratchet View selected step 0..31
-O_S1_OCT_PAD  = 0x1F # S1 octave flash target pad (16 or 24)
+O_S1_OCT_PAD  = 0x1F # reserved (was: S1 octave flash target pad)
 O_S2_RSWAL    = 0x20 # uint32: bitmask of Synth 2 Ratchet View swallowed pads 0..31
 O_S1_EXTSRC   = 0x24 # uint8: Warps active External Audio Source 0..9
 O_S1_EXTMODE  = 0x25 # uint8: bit 0 = ext_role (0=Mod, 1=Car), bit 1 = ext_gate (0=Key, 1=Open)
@@ -462,6 +475,8 @@ def arm_code(base_addr: int = BASE_CODE_ADDR):
         E(str_imm, 1, 4, off)
     E(movs_imm, 1, WARPS_BOOT_PRESET)
     E(strb_imm, 1, 4, O_S1_PRESET)           # warps_init() starts on preset 0 (XFOLDINIT)
+    E(movs_imm, 1, 2)
+    E(strb_imm, 1, 4, O_S1_OCT_POS)          # v5.2.116: octave ladder starts centered
     E(bl, DE_INIT)
     E(movs_imm, 1, 1)
     E(strb_imm, 1, 4, O_ENG_INIT)
@@ -1383,98 +1398,97 @@ def arm_code(base_addr: int = BASE_CODE_ADDR):
     E(bl, "c_s1_is_noteview")
     E(cmp_imm, 0, 0)
     E(b_cond, "s1nl_exit", "eq")
-    E(mov_reg, 0, 4)
-    E(bl, "c_s2_is_clr_dup")
-    E(cmp_imm, 0, 0)
-    E(b_cond, "s1nl_exit", "ne")
 
-    # Read current octave (stock range 0..4, middle = 2)
-    imm32(2, CONT_OBJ + 0x124)
-    E(ldr_imm, 2, 2, 0)
-    E(cmp_imm, 2, 0)
-    E(b_cond, "s1nl_exit", "eq")
-    E(ldr_imm, 0, 2, 0x10)
+    # v5.2.116 octave source with hardware fallback. v5.2.115 read the octave
+    # stock-faithfully (cont[0x18C]==1, idx=PARAM_GET([cont+0x188],0) in 4..7,
+    # model=[cont+idx*4+0x124], store=[model+0x10]) and STILL showed stock
+    # colors on hardware — one gate in that chain silently kills the overlay.
+    # Keep the live read as the preferred source (it self-syncs the echo byte),
+    # but on ANY gate failure fall back to the MOD-managed O_S1_OCT_POS byte
+    # maintained by the pad-press hook, so the ladder can never go dark. The
+    # clr_dup gate is gone: holding Clear/Duplicate in Note View no longer
+    # hides the ladder (the pads themselves still pass through to stock).
+    imm32(4, CONT_OBJ)                        # r4 = cont object
+    E(ldrb_w, 6, 4, 0x18C)                    # r6 = cont[0x18C] view-mode byte
+    E(cmp_imm, 6, 1)                          # stock octave path only runs when == 1
+    E(b_cond, "s1nl_fallback", "ne")
+    imm32(2, CONT_OBJ + 0x188)
+    E(ldr_imm, 0, 2, 0)                       # r0 = idx param store
     E(cmp_imm, 0, 0)
-    E(b_cond, "s1nl_exit", "eq")
+    E(b_cond, "s1nl_fallback", "eq")          # NULL guard (stock skips this; avoid a fault)
+    E(movs_imm, 1, 0)
+    E(bl, PARAM_GET)                          # r0 = &idx byte (clobbers r0/r2/r3 only)
+    E(ldrb_imm, 3, 0, 0)                      # r3 = live track idx (stock range 4..7)
+    E(cmp_imm, 3, 3)
+    E(b_cond, "s1nl_fallback", "lo")          # idx < 4 -> not a track slot
+    E(cmp_imm, 3, 7)
+    E(b_cond, "s1nl_fallback", "hi")          # idx > 7 -> not a track slot
+    E(lsls_imm, 3, 3, 2)                      # r3 = idx*4
+    imm32(2, CONT_OBJ + 0x124)                # r2 = &model[idx]
+    E(adds_reg, 2, 2, 3)                      # r2 += idx*4  (arithmetic, NOT ldrh_reg — that loads memory)
+    E(ldr_imm, 2, 2, 0)                       # r2 = model slot
+    E(cmp_imm, 2, 0)
+    E(b_cond, "s1nl_fallback", "eq")
+    E(ldr_imm, 0, 2, 0x10)                    # r0 = [model+0x10] octave param store
+    E(cmp_imm, 0, 0)
+    E(b_cond, "s1nl_fallback", "eq")
     E(movs_imm, 1, 0)
     E(bl, PARAM_GET)
-    E(ldrb_imm, 4, 0, 0)                      # r4 = octave 0..4
-    imm32(3, RAM_STATE)
+    E(ldrb_imm, 4, 0, 0)                      # r4 = live octave 0..4
+    imm32(0, RAM_STATE)
+    E(strb_imm, 4, 0, O_S1_OCT_POS)           # self-sync the echo byte from the live read
 
-    # Restart flash counter when octave position changes
-    E(ldrb_imm, 1, 3, O_S1_OCT_POS)
-    E(cmp_reg, 4, 1)
-    E(b_cond, "s1nl_flash_read", "eq")
-    E(strb_imm, 4, 3, O_S1_OCT_POS)
+    a.label("s1nl_fallback")                  # gate-independent: trust the MOD echo byte
+    imm32(0, RAM_STATE)
+    E(ldrb_imm, 4, 0, O_S1_OCT_POS)           # r4 = echo (init 2, kept fresh by pad hook)
+    E(cmp_imm, 4, 4)
+    E(it, "hi")                               # corrupt/foreign byte -> middle
+    E(movs_imm, 4, 2)
+    a.label("s1nl_ok")
+
+    # Brightness ladder (no flash): both octave pads share the same
+    # neutral green at the middle octave (tagged, brightness 0 -> the stock
+    # scaler's ~10% floor); stepping up/down brightens that direction's pad one
+    # level (neutral -> mid -> full) so direction and distance from middle are
+    # readable at a glance. All three levels go through the proven tagged
+    # scaler path — never the untagged raw-RAM table. Pads mirror the live
+    # octave every frame.
     E(cmp_imm, 4, 2)
-    E(b_cond, "s1nl_set_up", "lo")
-    E(b_cond, "s1nl_set_dn", "hi")
-    E(movs_imm, 1, 0)                         # middle: no flash
-    E(strb_imm, 1, 3, O_S1_OCT_FLASH)
-    E(b, "s1nl_flash_read")
-    a.label("s1nl_set_up")                    # pad 16, flashes = 2 - octave
-    E(movs_imm, 1, 16)
-    E(strb_imm, 1, 3, O_S1_OCT_PAD)
-    E(movs_imm, 1, 2)
-    E(subs_reg, 1, 1, 4)
-    E(b, "s1nl_set_flash")
-    a.label("s1nl_set_dn")                    # pad 24, flashes = octave - 2
-    E(movs_imm, 1, 24)
-    E(strb_imm, 1, 3, O_S1_OCT_PAD)
-    E(movs_imm, 1, 2)
-    E(subs_reg, 1, 4, 1)
-    a.label("s1nl_set_flash")                 # counter = flashes * 16 - 1
-    E(lsls_imm, 1, 1, 4)
-    E(subs_imm8, 1, 1)
-    E(strb_imm, 1, 3, O_S1_OCT_FLASH)
-
-    a.label("s1nl_flash_read")
-    E(ldrb_imm, 2, 3, O_S1_OCT_FLASH)
-    E(cmp_imm, 2, 0)
-    E(b_cond, "s1nl_steady", "eq")
-    E(subs_imm8, 2, 1)
-    E(strb_imm, 2, 3, O_S1_OCT_FLASH)
-    # Inactive pad stays dim while the active pad flashes
-    E(ldrb_imm, 1, 3, O_S1_OCT_PAD)
-    E(movs_imm, 0, 40)                        # other pad = 16 + 24 - active
-    E(subs_reg, 0, 0, 1)
-    E(lsls_imm, 0, 0, 1)
-    E(movs_imm, 1, COL_GREEN_DIM)
-    E(strh_reg, 1, 5, 0)
-    # Active pad: 8 frames on, 8 frames off per flash
-    E(ldrb_imm, 1, 3, O_S1_OCT_PAD)
-    E(lsls_imm, 1, 1, 1)                      # out_buf index = pad * 2
-    E(movs_imm, 0, 8)
-    E(tst_reg, 2, 0)
-    E(b_cond, "s1nl_flash_off", "eq")
-    E(movs_imm, 0, COL_GREEN_HI)
-    E(b, "s1nl_flash_write")
-    a.label("s1nl_flash_off")
-    E(movs_imm, 0, 0)
-    a.label("s1nl_flash_write")
-    E(strh_reg, 0, 5, 1)
+    E(b_cond, "s1nl_lat_up", "lo")            # octave 0..1: pad 16 brightens
+    E(b_cond, "s1nl_lat_dn", "hi")            # octave 3..4: pad 24 brightens
+    imm32(0, COL_GREEN_NEUTRAL)                 # middle: both neutral
+    E(strh_imm, 0, 5, 2 * 16)
+    E(strh_imm, 0, 5, 2 * 24)
     E(b, "s1nl_exit")
 
-    # Steady state: octave < 2 -> UP bright, > 2 -> DOWN bright, == 2 both dim
-    a.label("s1nl_steady")
-    E(cmp_imm, 4, 2)
-    E(b_cond, "s1nl_steady_up", "lo")
-    E(b_cond, "s1nl_steady_dn", "hi")
-    E(movs_imm, 0, COL_GREEN_DIM)
-    E(strh_imm, 0, 5, 2 * 16)
+    a.label("s1nl_lat_up")
+    E(cmp_imm, 4, 0)
+    E(b_cond, "s1nl_up_full", "eq")
+    imm32(0, COL_GREEN_MID)
+    E(strh_imm, 0, 5, 2 * 16)                 # one up: pad 16 mid green
+    imm32(0, COL_GREEN_NEUTRAL)
     E(strh_imm, 0, 5, 2 * 24)
     E(b, "s1nl_exit")
-    a.label("s1nl_steady_up")
-    E(movs_imm, 0, COL_GREEN_HI)
-    E(strh_imm, 0, 5, 2 * 16)
-    E(movs_imm, 0, COL_GREEN_DIM)
+    a.label("s1nl_up_full")
+    imm32(0, COL_GREEN_FULL)
+    E(strh_imm, 0, 5, 2 * 16)                 # two up: pad 16 full green
+    imm32(0, COL_GREEN_NEUTRAL)
     E(strh_imm, 0, 5, 2 * 24)
     E(b, "s1nl_exit")
-    a.label("s1nl_steady_dn")
-    E(movs_imm, 0, COL_GREEN_DIM)
+
+    a.label("s1nl_lat_dn")
+    E(cmp_imm, 4, 4)
+    E(b_cond, "s1nl_dn_full", "eq")
+    imm32(0, COL_GREEN_MID)
+    E(strh_imm, 0, 5, 2 * 24)                 # one down: pad 24 mid green
+    imm32(0, COL_GREEN_NEUTRAL)
     E(strh_imm, 0, 5, 2 * 16)
-    E(movs_imm, 0, COL_GREEN_HI)
-    E(strh_imm, 0, 5, 2 * 24)
+    E(b, "s1nl_exit")
+    a.label("s1nl_dn_full")
+    imm32(0, COL_GREEN_FULL)
+    E(strh_imm, 0, 5, 2 * 24)                 # two down: pad 24 full green
+    imm32(0, COL_GREEN_NEUTRAL)
+    E(strh_imm, 0, 5, 2 * 16)
     a.label("s1nl_exit")
     E(pop_list, [3, 4, 5], pc=True)
 
@@ -1929,9 +1943,29 @@ def arm_code(base_addr: int = BASE_CODE_ADDR):
     E(cmp_imm, 5, 24)
     E(b_cond, "pad_s1_dn", "eq")
     E(bl, CONT_OCT_UP)
-    E(b, "pad_ret")
+    E(movs_imm, 1, 0)                         # v5.2.116 echo delta: UP moves toward 0
+    E(b, "pad_s1_oct")
     a.label("pad_s1_dn")
     E(bl, CONT_OCT_DN)
+    E(movs_imm, 1, 1)                         # DOWN moves toward 4
+    # r7 = RAM_STATE here (set at pad_chk entry; every bl on this path -
+    # c_s1_is_noteview, c_s2_is_mod, the stock CONT_OCT_* - preserves it),
+    # so no imm32 reload is needed. Keeps the 4 KB hook window under budget.
+    a.label("pad_s1_oct")
+    E(ldrb_imm, 2, 7, O_S1_OCT_POS)           # r2 = current octave echo (0..4)
+    E(cmp_imm, 1, 0)
+    E(b_cond, "pad_s1_up_ok", "eq")           # UP: delta 0 -> echo -= 1
+    E(adds_imm8, 2, 1)                        # DOWN: echo += 1
+    E(cmp_imm, 2, 4)
+    E(b_cond, "pad_s1_oct_st", "lo")          # <= 4 is fine
+    E(movs_imm, 2, 4)                         # clamp at 4
+    E(b, "pad_s1_oct_st")
+    a.label("pad_s1_up_ok")
+    E(subs_imm8, 2, 1)                        # UP: echo -= 1
+    E(b_cond, "pad_s1_oct_st", "pl")          # >= 0 is fine
+    E(movs_imm, 2, 0)                         # clamp at 0
+    a.label("pad_s1_oct_st")
+    E(strb_imm, 2, 7, O_S1_OCT_POS)           # keep the LED fallback byte in sync
     E(b, "pad_ret")
 
     a.label("pad_pass")
@@ -3029,7 +3063,8 @@ def arm_code_ext(base_addr: int, labels: dict[str, int]):
     E(pop_list, [4, 5], pc=True)
 
     # ------------------------------------------------------------------
-    # c_preset_pad (hooks PRESET_PAD_ENTRY 0x0804D296): 96-slot load & Save->Tap SD write
+    # c_preset_pad (hooks PRESET_PAD_ENTRY 0x0804D296): 160-slot load, Save->Tap SD write,
+    # and v5.2.116 Clear+user-slot delete
     # ------------------------------------------------------------------
     a.label("c_preset_pad")
     E(push_list, [4, 5, 6, 7], lr=True)      # 20B
@@ -3043,41 +3078,113 @@ def arm_code_ext(base_addr: int, labels: dict[str, int]):
     E(subs_imm8, 6, 0x68)
     E(cmp_imm, 6, 1)
     E(b_cond, "ppe_stock", "hi")
+    # Synth pads (0x68/0x69) fall through to the MOD path; the skip must sit
+    # BEFORE the stock tail, which lives directly after the entry test because
+    # b_cond reach is only +254 B (the old tail copy was 258 B away).
+    E(b, "ppe_main")
+
+    # ppe_stock: non-synth pads replay the patched stock instructions
+    # (uxtb r2,r2 was folded into the r5 save; blx ip -> bx ip tail call) and
+    # return to stock 0x804D29A with the original r0/r1/r2/ip/lr.
+    a.label("ppe_stock")
+    E(ldr_sp, 1, 0)                           # restore saved preset id
+    E(mov_reg, 0, 4)                          # r0 = ctx for the stock call
+    E(mov_reg, 2, 5)                          # r2 = slot
+    E(raw, h(0x46BC))                         # mov ip, r7
+    E(ldr_sp, 6, 20)                          # saved lr
+    E(mov_reg, 14, 6)
+    E(add_sp_imm, 4)
+    E(pop_list, [4, 5, 6, 7])
+    E(add_sp_imm, 4)
+    E(raw, h(0x4760))                         # bx ip (tail call into stock store method)
+
+    a.label("ppe_main")
     E(cmp_imm, 5, 160)                        # v5.2.43: expanded from 96 to 160 (pages 0-4)
     E(b_cond, "ppe_oob", "hs")
 
     E(bl, labels["ensure_init"])             # r0 = RAM_STATE
     E(ldrb_w, 1, 0, O_PSAVE_ARM)
     E(cmp_imm, 1, 0)
-    E(b_cond, "ppe_load", "eq")
+    E(b_cond, "ppe_save", "ne")              # Save armed -> write path below
 
-    # Save Armed: disarm, write slot into current native pack, trigger flash
+    # v5.2.116: Clear + user preset pad deletes that user slot. Clear is read
+    # from the global button object (CTRL_MGR[0x20] -> [+0xC] -> param byte;
+    # byte & 3 == 1 means Clear held and Duplicate not). Factory slots and any
+    # failed delete fall through to the normal load path.
+    imm32(0, CTRL_MGR)
+    E(ldr_imm, 1, 0, 0x20)                   # Clear/Dup button object
+    E(cmp_imm, 1, 0)
+    E(b_cond, "ppe_load", "eq")              # no button object -> normal load
+    E(ldr_imm, 0, 1, 0x0C)                   # its param store (v5.2.123: r0,
+                                             # not r1 - PARAM_GET takes the
+                                             # store in r0; r0 still held
+                                             # CTRL_MGR so the stock hook read
+                                             # the wrong object and every
+                                             # user-slot tap read a stale byte)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "ppe_load", "eq")              # no param store -> normal load
+    E(movs_imm, 1, 0)
+    E(bl, PARAM_GET)                         # r0 = store; clobbers r0/r2/r3
+    E(ldrb_imm, 1, 0, 0)
+    E(movs_imm, 2, 3)
+    E(ands_reg, 1, 2)
+    E(cmp_imm, 1, 1)
+    E(b_cond, "ppe_load", "ne")              # Clear alone (not Dup, not both)
+    E(movs_imm, 1, 85)                       # S2 user slots start at 85
+    E(cmp_imm, 6, 0)                         # track (0=S1, 1=S2)
+    E(it, "eq")
+    E(movs_imm, 1, 64)                       # S1 user slots start at 64
+    E(cmp_reg, 5, 1)
+    E(b_cond, "ppe_load", "lo")              # factory slot -> stock load path
+    E(mov_reg, 1, 6)                         # r1 = track (v5.2.122: the range
+                                             # check above leaves the 64/85
+                                             # threshold in r1; the engine
+                                             # rejects track>1 outright)
+    E(movs_imm, 0, 4)                        # op = 4 (DELETE)
+    E(mov_reg, 2, 5)                         # r2 = slot
+    E(bl, DE_SD_OP)                          # r0 = 0 OK, !=0 failed
+    E(cmp_imm, 0, 0)
+    E(b_cond, "ppe_load", "ne")              # delete failed -> stock load path
+    E(movs_imm, 1, 2)                        # deleted -> red "deleted" flash
+    E(b, "ppe_flash")
+
+    a.label("ppe_save")
+    # Save Armed: disarm, write slot into current native pack, then flash
+    # green (600 ms) on success or red (600 ms) if the SD write failed.
     E(movs_imm, 1, 0)
     E(strb_w, 1, 0, O_PSAVE_ARM)
     E(movs_imm, 0, 1)                        # op = 1 (SAVE)
     E(mov_reg, 1, 6)                         # track (0 or 1)
-    E(mov_reg, 2, 5)                         # slot (0..95)
-    E(bl, DE_SD_OP)                          # r0 = 0 OK, !=0 error
+    E(mov_reg, 2, 5)                         # slot
+    E(bl, DE_SD_OP)                          # r0 = 0 OK, !=0 error (clobbers r0-r3)
+    E(movs_imm, 3, 1)                        # green on success (set after the call)
+    E(cmp_imm, 0, 0)
+    E(it, "ne")
+    E(movs_imm, 3, 2)                        # SD error -> red
+    E(mov_reg, 1, 3)                         # r1 = flash color
+    E(b, "ppe_oob")                          # v5.2.113 exit: r0=0, stock returns cleanly
+
+    a.label("ppe_flash")
+    # v5.2.116 shared result flash: r1 = color code (2 red, 1 green),
+    # r4 = ctx, r5 = slot, r6 = track. Force telemetry so the slot LED
+    # task picks up the flash state.
     imm32(2, RAM_STATE)
+    E(strb_w, 1, 2, O_PSAVE_FL_OK)
     E(strb_w, 6, 2, O_PSAVE_FL_TRK)
     E(strb_w, 5, 2, O_PSAVE_FL_SLOT)
-    E(movs_imm, 1, 1)
-    E(cmp_imm, 0, 0)
-    E(it, "ne")
-    E(movs_imm, 1, 2)
-    E(strb_w, 1, 2, O_PSAVE_FL_OK)
     imm32(3, HAL_TICK_ADDR)
     E(ldr_imm, 3, 3, 0)
-    E(movs_imm, 1, 150)                      # 150 * 4 = 600 ms on success
-    E(cmp_imm, 0, 0)
-    E(it, "ne")
-    E(movs_imm, 1, 250)                      # 250 * 4 = 1000 ms on SD error
+    E(movs_imm, 1, 150)                      # 150 * 4 = 600 ms
     E(lsls_imm, 1, 1, 2)
     E(adds_reg, 3, 3, 1)
     E(str_imm, 3, 2, O_PSAVE_FL_END)
     E(movs_imm, 1, 1)
     E(strb_w, 1, 2, O_TELEM_REQ)
-    E(b, "ppe_oob")
+
+    a.label("ppe_del_ok")
+    E(movs_imm, 0, 1)                        # swallow: stock must not touch a deleted slot
+    E(add_sp_imm, 4)
+    E(pop_list, [4, 5, 6, 7], pc=True)
 
     a.label("ppe_load")
     E(movs_imm, 0, 2)                        # op = 2 (load pack/legacy user record or factory ROM)
@@ -3105,18 +3212,6 @@ def arm_code_ext(base_addr: int, labels: dict[str, int]):
     E(movs_imm, 0, 0)
     E(add_sp_imm, 4)
     E(pop_list, [4, 5, 6, 7], pc=True)
-
-    a.label("ppe_stock")
-    E(ldr_sp, 1, 0)
-    E(mov_reg, 0, 4)
-    E(mov_reg, 2, 5)
-    E(raw, h(0x46BC))
-    E(ldr_sp, 6, 20)
-    E(mov_reg, 14, 6)
-    E(add_sp_imm, 4)
-    E(pop_list, [4, 5, 6, 7])
-    E(add_sp_imm, 4)
-    E(raw, h(0x4760))
 
     # ------------------------------------------------------------------
     # c_preset_leds (SP_VT[7] 0x0805ACB8): Pure 96-slot preset/kit grid w/ Cyan/Yellow user slots
@@ -3485,6 +3580,43 @@ def arm_code_ext(base_addr: int, labels: dict[str, int]):
     a.label("srx_stock")
     E(raw, bytes.fromhex("2de9f041"))        # stock push.w {r4, r5, r6, r7, r8, lr}
     E(b_w, SYSEX_RX_CONT)
+
+    # ------------------------------------------------------------------
+    # c_led_loop1 (hooks LED_LOOP1_HOOK 0x08034266): brightness ladder for
+    # tagged codes in converter loop 1 (code-buffer indices 0..59)
+    # ------------------------------------------------------------------
+    # The S1 octave ladder (c_s1_note_leds) writes tagged codes
+    # 0x8000|bright<<8|palette into indices 16/24. Stock loop 1 indexed the
+    # palette table with the whole 16-bit code -> OOB reads -> white/garbage.
+    # Hook intercepts the table load (r0=code, r2=table base live at entry;
+    # r4=idx, r5=0x8d00, r6=buf, r9=sb, r11=fp live; r3/r7/r12 free):
+    #   untagged (high byte < 0x80) -> stock ldr + stock path, restoring the
+    #       r1=2 PARAM_GET idx arg the stock set at 0x8034264
+    #   tagged -> r8 = stock-scaled table[palette] at ladder brightness
+    # The scaler rewrites [r0] in place (never scale the RAM table) and
+    # clobbers r0/r1/r2/r3 but preserves r4..r11 (push/pop {r4,r5,r6}), so
+    # the word copy rides on a 4-byte stack scratch and r8 carries it back.
+    a.label("c_led_loop1")
+    E(lsrs_imm, 1, 0, 8)                   # r1 = code >> 8
+    E(cmp_imm, 1, 0x80)
+    E(b_cond, "cl1_stock", "lo")           # untagged -> stock path
+    E(movs_imm, 7, 0xFF)
+    E(ands_reg, 7, 0)                      # r7 = palette
+    E(movs_imm, 3, 0x7F)
+    E(ands_reg, 1, 3)                      # r1 = brightness 0..127
+    E(raw, bytes.fromhex("52f82730"))      # ldr.w r3, [r2, r7, lsl #2] — table word
+    E(sub_sp_imm, 4)
+    E(str_sp, 3, 0)                        # scratch copy (scaler rewrites [r0])
+    E(mov_reg, 0, 13)                      # r0 = sp
+    E(bl, LED_SCALER)                      # scale in place; preserves r4..r11
+    E(ldr_sp, 3, 0)
+    E(add_sp_imm, 4)
+    E(mov_reg, 8, 3)                       # r8 = scaled word; loop tail stores r8
+    E(b_w, LED_LOOP1_TAIL)
+    a.label("cl1_stock")
+    E(movs_imm, 1, 2)                      # r1 = 2 — stock PARAM_GET idx arg
+    E(raw, bytes.fromhex("52f82080"))      # stock ldr r8, [r2, r0, lsl #2]
+    E(b_w, LED_LOOP1_STK)
 
     return a.assemble()
 

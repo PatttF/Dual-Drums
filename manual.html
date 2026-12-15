@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Circuit Tracks Native DSP56300 Mod v5.2.7 — Complete Manual, Knob &amp; MIDI CC Guide</title>
+<title>Circuit Tracks Native DSP56300 Mod v5.2.115 — Complete Manual, Knob &amp; MIDI CC Guide</title>
 <style>
   :root {
     --bg:#0e1116; --card:#161b22; --card2:#1c222b; --edge:#2b3340; --txt:#e6edf3; --dim:#8b949e;
@@ -68,7 +68,7 @@
 <body>
 <div class="wrap">
 
-<h1>Novation Circuit Tracks — Custom Dual Engine v5.2.7</h1>
+<h1>Novation Circuit Tracks — Custom Dual Engine v5.2.115</h1>
 <p class="sub">Complete User Guide, Knob &amp; MIDI Reference · <strong>Synth 1: Warps (Parasites Firmware)</strong> · <strong>Synth 2: 16-Pad LXR-02 (1:1 Grid &amp; Ratcheting)</strong> · <strong>Pack Preset &amp; Project Save</strong> · <strong>Live Mobile Web Monitor</strong></p>
 
 <nav class="toc">
@@ -100,8 +100,8 @@
   <div class="callout">
     <strong>Bootloader Mode:</strong> Hold <strong>Scales + Preset + Note</strong> while powering on Circuit Tracks.<br>
     <strong>Stock Input Required:</strong> Unmodified <code>circuittracks-firmware-4486.syx</code> (<code>432,961 bytes</code>, SHA-256 <code>bd2d294bafa88fdec7ae1f5fcaaa13158323969c5a40f83405a72e4ad329a0bd</code>)<br>
-    <strong>Verified Locally-Patched Output:</strong> <code>v5.2.7</code>, Marker <code>BUILDING</code>, build verification pending.<br>
-    <strong>Native DSP56300 Footprint:</strong> Warps Parasites <code>3,038 words</code> + LXR-02 <code>2,077 words</code> = <code>16,022 / 16,384 words</code> Core 0 P-RAM (<code>16,024</code> relocated) · <strong>STM32 ARM:</strong> Native Pack Presets (stock pack content API + Components transfer preservation) + Per-Project <code>WL51</code> Snapshot + USB-MIDI Telemetry (Warps / LXR-02 / Stock Drum 1–4)
+    <strong>Verified Locally-Patched Output:</strong> <code>v5.2.115</code>, Marker <code>W92C1</code> — bin <code>438,952 B</code> (CRC32 <code>0x783d23b2</code>) · syx SHA-256 <code>d807ce3ac48e46f91c18b027140b17fe6293c52ded5c395af3909fb29b6b87f9</code>.<br>
+    <strong>Native DSP56300 Footprint:</strong> Warps Parasites <code>3,103 words</code> + LXR-02 <code>2,077 words</code> (+ stock) = <code>16,087 / 16,384 words</code> Core 0 P-RAM · <strong>STM32 ARM:</strong> Native Pack Presets (stock pack content API + Components transfer preservation) + Per-Project <code>WL51</code> Snapshot + USB-MIDI Telemetry (Warps / LXR-02 / Stock Drum 1–4)
   </div>
   <div class="grid2">
     <div>
@@ -109,7 +109,7 @@
       <ul>
         <li>Mutable Instruments <strong>Warps (Parasites Firmware)</strong> running natively on the Freescale DSP56300: <strong>8 sound-shaping &amp; FX algorithms</strong> (<code>Cross-Fold</code>, <code>Ring Mod</code>, <code>TZ-FM</code>, <code>Vocoder</code>, <code>Chebyshev</code>, <code>Freq Shifter</code>, <code>Doppler</code>, <code>Bit / Cmp</code>).</li>
         <li>Post-shaper zero-delay feedback filter (<strong>Cytomic SVF LP12/BP12/HP12</strong> + self-oscillating <strong>24 dB Ladder</strong>), key-tracking, ADSR + split modulation envelope, glide, stereo panning, and 1 ms HAL-clocked LFO.</li>
-        <li><strong>64 Factory Presets + 32 User Pack Slots (96 total, Pages 1–3)</strong>: Preset View is dedicated cleanly to presets (no bottom Matrix blocks); control <code>EXT SRC</code>, <code>EXT ROLE</code>, and <code>EXT GATE</code> directly on <strong>Page -1 Knobs K1–K3</strong> (or MIDI CCs <code>30/31/33</code>).</li>
+        <li><strong>64 Factory Presets + 96 User Pack Slots (160 total, Pages 1–5)</strong>: Preset View is dedicated cleanly to presets (no bottom Matrix blocks); control <code>EXT SRC</code>, <code>EXT ROLE</code>, and <code>EXT GATE</code> directly on <strong>Page -1 Knobs K1–K3</strong> (or MIDI CCs <code>30/31/33</code>).</li>
       </ul>
     </div>
     <div>
@@ -137,7 +137,7 @@
     <tbody>
       <tr>
         <td><strong>Synth 1 (Warps)</strong><br><span class="dim">Track / Note View</span></td>
-        <td><strong>Unshifted Octave &#9660; / &#9650;</strong> changes knob page<br><span class="dim">(Both together resets to Page 0; Octave LEDs show page bounds; Preset View without Shift pages across all 96 preset slots Pages 1–3, or hold Shift + &#9660;/&#9650; to change knob page in Preset View).<br><strong>In Note View:</strong> <strong>Pad 17</strong> = Octave UP · <strong>Pad 25</strong> = Octave DOWN · both use the same green, with brightness showing the current octave position (Shift / Clear / Duplicate + pad passes to stock).</span></td>
+        <td><strong>Unshifted Octave &#9660; / &#9650;</strong> changes knob page<br><span class="dim">(Both together resets to Page 0; Octave LEDs show page bounds; Preset View without Shift pages across all 160 preset slots Pages 1–5, or hold Shift + &#9660;/&#9650; to change knob page in Preset View).<br><strong>In Note View:</strong> <strong>Pad 17</strong> = Octave UP · <strong>Pad 25</strong> = Octave DOWN · both start at the same neutral dim green; one step out brightens that direction's pad (mid green ≈50%), two steps shows full green, the opposite pad stays neutral — no flashing, and the correct color shows immediately on view entry (Shift / Clear / Duplicate + pad passes to stock).</span></td>
         <td>
           <span class="pill pill-purple">-1 Purple</span> Audio Input Matrix &amp; Util<br>
           <span class="pill pill-cyan">0 Cyan</span> Core Warps &amp; ZDF Filter<br>
@@ -232,9 +232,18 @@
 </div>
 
 <div class="card" id="saving">
-  <div class="card-hd"><span class="pill pill-cyan">NEW IN v5.2.6, v5.2.5, v5.2.4, v5.2.3, v5.2.2, v5.2.0, v5.1.9, v5.1.8, v5.1.7, v5.1.6, v5.1.5 &amp; v5.1.4</span><h3 style="margin:0">Encoder Ring LEDs, Octave Position, Pack Presets &amp; Project Save</h3></div>
+  <div class="card-hd"><span class="pill pill-cyan">NEW IN v5.2.123, v5.2.122, v5.2.121, v5.2.116, v5.2.115, v5.2.114, v5.2.109–113, v5.2.43, v5.2.42, v5.2.39, v5.2.6, v5.2.5, v5.2.4, v5.2.3, v5.2.2, v5.2.0, v5.1.9, v5.1.8, v5.1.7, v5.1.6, v5.1.5 &amp; v5.1.4</span><h3 style="margin:0">Encoder Ring LEDs, Octave Position, Pack Presets &amp; Project Save</h3></div>
   <div class="callout" style="margin-bottom:12px">
-    <strong>v5.2.19 Synth 1 Octave Pad Flash Sequence:</strong> S1 Note View octave pads (physical Pads 17 and 25) now flash a number of times equal to the octave distance from the default middle position (Pad 17 = Octave UP, Pad 24 = Octave Down). Each flash cycle shows bright green for ~6 frames then dim, repeating N times where N = steps from middle. After flashing, the active pad stays bright green and the other pad dims. At middle position both pads stay dim green. S1 Page +1 macro LED is Green (distinct from Page 0 Cyan).<br><br>
+    <strong>v5.2.123 Octave Ladder Converter Hook + Clear Store Routing Fix:</strong> Two hardware fixes. <strong>Octave ladder:</strong> the brightness words were entering stock's LED-converter loop, which only understands Novation's 60-entry tag table — so the pads rendered white and dimmed at the bottom octaves. The hook now intercepts the converter loop and scales the tagged palette words directly through the proven brightness scaler; the neutral → mid → full green ladder renders exactly as designed. <strong>Clear + pad delete:</strong> the Clear-flag read loaded the Clear object's parameter store into the wrong register, so pad presses could delete the preset even with nothing held. The accessor now queries the Clear object's own store, and a delete only happens when that store actually reports Clear active.<br><br>
+    <strong>v5.2.122 Clear + User Preset Pad Delete Fix:</strong> Holding <strong>Clear</strong> while tapping a user preset pad deletes that slot’s pack record (red LED flash) — S1 slots <code>64..159</code>, S2 kits <code>85..95</code>. Factory slots still load normally. The delete call was passing the user-range threshold to the engine as the track argument, so every delete failed and fell back to a normal load — fixed by passing the live track index.<br><br>
+    <strong>v5.2.121 Octave Ladder Branch Fix:</strong> The <code>v5.2.114/115</code> brightness ladder still did not render on hardware (both pads stuck at stock colors). A duplicated hook label sent the Octave UP branch down the wrong path and the UP-clamp fell through to stock; both fixed, so the ladder now matches the emulator on every track.<br><br>
+    <strong>v5.2.114 Synth 1 Octave Pad Brightness Ladder:</strong> Replaced the v5.2.19 octave pad flash sequence with a stateless three-level brightness ladder. In S1 Note View both octave pads (physical Pads 17 and 25) share neutral green at the middle octave; stepping one octave up/down brightens that direction's pad to mid green (~50% brightness), and two steps shows full green, while the opposite pad always stays neutral. The ladder re-reads the live octave every frame, so the correct color shows immediately on first entry into Note View — with no flash state, there is no spurious flash on entry.<br><br>
+    <strong>v5.2.115 Octave Ladder Hardware Read Fix:</strong> The v5.2.114 ladder read a fixed model slot that is NULL on hardware, so stock's own colors showed instead (top pad light green, bottom white). The hook now follows stock's Note View octave path exactly — the view-mode gate byte plus the live track index (4–7) select the model slot — and all three brightness levels run through the stock's proven tagged scaler path (neutral = ~10% floor green). The ladder now renders on every track.<br><br>
+    <strong>v5.2.109–113 Native Pack Save Fix:</strong> Shift+Save now writes correctly into added (non-stock) user packs: the pack dispatcher return codes are handled and LXR-02 creates missing banks on save, fixing “slot pads flash white and nothing is saved” for packs added through Novation Components. Saves that would collide with a host pack's 16-bank limit are refused instead of corrupting the pack.<br><br>
+    <strong>v5.2.43 Synth 1 Slot Expansion:</strong> User preset slots expanded from 32 to 96 (160 total slots, UI Pages 1–5); the custom preset LED grid, save dispatch, and Preset View octave paging all follow the expanded range.<br><br>
+    <strong>v5.2.42 LXR-02 Loudness Match:</strong> LXR-02 master output reduced 25% (×0.75, ≈ −2.5 dB) to match Warps / Synth 1 loudness; per-voice balance, filtering, and soft-saturation unchanged.<br><br>
+    <strong>v5.2.39 Preset View Track Detection:</strong> Preset View pads now show open user slots on both synths — track detection reads the stock sub-view register (<code>CTRL_MGR+0x152</code>) instead of a guessed view offset, so the custom slot LED grid renders instead of falling back to stock factory-only LEDs.<br><br>
+    <strong>v5.2.19 (superseded by v5.2.114):</strong> The octave pad flash sequence described in earlier builds has been removed — the pads now use the v5.2.114 brightness ladder instead.<br><br>
     <strong>v5.2.10 Synth 2 Page Color:</strong> Synth 2 Page 0 macro LED ring changed from Cyan to Yellow so S1 (Cyan) and S2 (Yellow) core pages are visually distinct.<br><br>
     <strong>v5.2.6 Synth 1 Octave Pad LEDs:</strong> Both octave pads show static green (Pad 17 bright, Pad 24 dim) in S1 Note View.<br><br>
     <strong>v5.2.5 Encoder Ring Color &amp; Pulse Handling:</strong> Custom Synth 1 and Synth 2 page colors keep their value brightness, while stock animated LED codes pass through unchanged in Mixer and other stock views.<br><br>
@@ -265,11 +274,12 @@
     <div>
       <h4 style="margin-top:0">1. Save User Presets &amp; Kits to the Selected User Pack (<code>Shift + Save &rarr; Tap Pad</code>)</h4>
       <ul>
-        <li>Open <strong>Synth 1 (Warps)</strong> or <strong>Synth 2 (LXR-02)</strong> <strong>Preset View</strong> (Pages 1–3 = <code>96</code> total slots: S1 has <code>0..63</code> ROM + <code>64..95</code> user slots; S2 has <code>0..84</code> ROM + <code>85..95</code> user slots).</li>
-        <li>Load/select a writable user pack with Novation Components, then hold <strong>Shift</strong> and press <strong>Save</strong> (Button 25) to arm a preset save. Plain <strong>Save</strong> starts Project Save. Press <strong>Octave &#9660;/&#9650;</strong> if needed to switch Preset Pages 1–3.</li>
-        <li>Tap a user slot to save it into the selected user pack, replacing that slot’s custom record: Warps slots <code>64..95</code>, or LXR kits <code>85..95</code>.</li>
-        <li>Saving requires a writable user pack to be selected. The built-in pack is read-only for these custom records; a failed save is indicated on the device.</li>
+        <li>Open <strong>Synth 1 (Warps)</strong> or <strong>Synth 2 (LXR-02)</strong> <strong>Preset View</strong> (S1: Pages 1–5 = <code>160</code> total slots, <code>0..63</code> ROM + <code>64..159</code> user; S2: Pages 1–3 = <code>96</code> total slots, <code>0..84</code> ROM + <code>85..95</code> user).</li>
+        <li>Load/select a writable user pack with Novation Components, then hold <strong>Shift</strong> and press <strong>Save</strong> (Button 25) to arm a preset save. Plain <strong>Save</strong> starts Project Save. Press <strong>Octave &#9660;/&#9650;</strong> if needed to switch Preset Pages (S1 Pages 1–5, S2 Pages 1–3).</li>
+        <li>Tap a user slot to save it into the selected user pack, replacing that slot’s custom record: Warps slots <code>64..159</code>, or LXR kits <code>85..95</code>. Since v5.2.113 this also works for packs added through Novation Components; saves that would collide with a host pack's 16-bank limit are refused instead of corrupting the pack.</li>
+        <li>Saving requires a writable user pack to be selected. The built-in pack is read-only for these custom records; a failed save is indicated on the device. On earlier builds, saving into packs added through Components made the slot pads flash white without saving anything — fixed in v5.2.109–113.</li>
         <li>Preset data uses unused padding in the selected pack’s stock synth patch records. The stock pack reader/writer handles the pack files, and Components transfer hooks preserve these custom records when banks are rewritten. Older <code>CT_WARPS.BIN</code> and <code>CT_LXR.BIN</code> sidecar presets remain readable, but new saves go to the selected pack.</li>
+        <li><strong>Delete a user preset:</strong> in Preset View, hold <strong>Clear</strong> and tap the user slot (<code>64..159</code> on S1, <code>85..95</code> on S2) to permanently erase its record from the pack — the pad flashes <strong>red</strong> on success. Factory slots (and failed deletes) ignore Clear and load normally. Fixed in <code>v5.2.123</code>; on <code>v5.2.122</code> pad presses could delete the preset even without Clear held (misrouted Clear-flag read), and on <code>v5.2.116–121</code> every Clear+pad press just loaded the preset instead.</li>
       </ul>
     </div>
     <div>
@@ -280,7 +290,7 @@
       </ul>
       <h4>3. Page -1 Audio Input Matrix &amp; Live Mobile Monitor (<code>ct_live.html</code>)</h4>
       <ul>
-        <li>Synth 1 Preset View Page 3 is now dedicated cleanly to presets (no bottom Matrix blocks). Select <code>EXT SRC</code> (<code>0..9</code>), <code>EXT ROLE</code> (<code>Mod/Car</code>), and <code>EXT GATE</code> (<code>Keyed/LiveFX</code>) on <strong>Page -1 Knobs K1–K3</strong> (or MIDI CCs <code>30/31/33</code>).</li>
+        <li>Synth 1 Preset View pages are dedicated cleanly to presets (no bottom Matrix blocks). Select <code>EXT SRC</code> (<code>0..9</code>), <code>EXT ROLE</code> (<code>Mod/Car</code>), and <code>EXT GATE</code> (<code>Keyed/LiveFX</code>) on <strong>Page -1 Knobs K1–K3</strong> (or MIDI CCs <code>30/31/33</code>).</li>
         <li>Muting any selected <code>EXT SRC</code> track in the <strong>Mixer</strong> still silences its dry audio &amp; sends while keeping its pre-fader audio feeding into Warps!</li>
         <li>Open <a href="ct_live.html" style="color:var(--cyan)"><strong>ct_live.html</strong></a> on Android/macOS/Windows/Linux (Chrome/Edge Web MIDI) for real-time mobile SVG rotary knobs, live Shift/Pad preview, and touch control.</li>
       </ul>

@@ -171,6 +171,8 @@ def build(stock: bytes, engine_blob: bytes):
         (dual_drum.S2_NOROOT_OFF,   bytes.fromhex("e8680178"),                   bl(dual_drum.S2_NOROOT_OFF,  labels["c_s2_noroot_off"])),
         (dual_drum.S2_NOROOT_MON,   bytes.fromhex("f1680878"),                   bl(dual_drum.S2_NOROOT_MON,  labels["c_s2_noroot_mon"])),
         (dual_drum.S2_NOROOT_MOFF,  bytes.fromhex("e9680878"),                   bl(dual_drum.S2_NOROOT_MOFF, labels["c_s2_noroot_moff"])),
+        # v5.2.123: octave-ladder brightness hook for converter loop 1's palette load
+        (dual_drum.LED_LOOP1_HOOK,  bytes.fromhex("52f82080"),                   b_w(dual_drum.LED_LOOP1_HOOK, ext_labels["c_led_loop1"])),
     ]
     for site, expected, repl in pad_guard_patches:
         off = site - BASE

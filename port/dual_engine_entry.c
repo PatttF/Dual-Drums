@@ -1008,6 +1008,36 @@ static int pack_load_slot(uint32_t track, uint32_t slot)
     return 0;
 }
 
+/* v5.2.116: delete one user slot from the active pack by zeroing its record
+ * in the bank and rewriting the bank. The 0xFF pad fails rec_valid, so a
+ * later pack_scan_current() will not resurrect the slot. */
+static int pack_delete_slot(uint32_t track, uint32_t slot)
+{
+    uint8_t pack_id = pack_current_id();
+    uint32_t size, row;
+    if (pack_id == 0u || pack_id >= 32u) return 1;
+    if (track == 0u) {
+        uint32_t index = slot - PACK_WARPS_FIRST;
+        uint8_t bank = (uint8_t)(index >> 3);
+        if (slot < PACK_WARPS_FIRST || index >= PACK_WARPS_BANKS * 8u) return 1;
+        if (!pack_read_bank(pack_id, bank, &size)) return 1;
+        memset(pack_bank + (index & 7u) * PACK_PATCH_STRIDE + PACK_PAD_OFFSET, 0xFFu, PACK_PAD_SIZE);
+        if (!pack_write_bank(pack_id, bank, size)) return 3;
+        pack_mask_w[slot >> 5] &= ~(1u << (slot & 31u));
+        return 0;
+    }
+    if (slot < PACK_LXR_FIRST || slot >= PACK_LXR_FIRST + PACK_LXR_BANKS) return 1;
+    {
+        uint8_t bank = (uint8_t)(PACK_LXR_BANK_FIRST + slot - PACK_LXR_FIRST);
+        if (!pack_read_bank(pack_id, bank, &size)) return 1;
+        for (row = 0u; row < 7u; row++)
+            memset(pack_bank + row * PACK_PATCH_STRIDE + PACK_PAD_OFFSET, 0xFFu, PACK_PAD_SIZE);
+        if (!pack_write_bank(pack_id, bank, size)) return 3;
+        pack_mask_l[slot >> 5] &= ~(1u << (slot & 31u));
+        return 0;
+    }
+}
+
 static int pack_bytes_all_ff(const uint8_t *buf, uint32_t len)
 {
     uint32_t i;
@@ -1227,6 +1257,55 @@ uint32_t de_sd_storage_exec(uint32_t *req_payload)
             mask[slot >> 5] &= ~(1u << (slot & 31u));
         return 4u;
     }
+
+    if (subcmd == 5u || subcmd == 6u) {
+        /* v5.2.116 DELETE: zero the WARPS (5) or LXR (6) slot record in the
+         * sidecar file, gap-filling with 0xFF first if the file is shorter.
+         * A 0xFF record fails rec_valid, so the next scan cannot resurrect it. */
+        uint32_t is_lxr = (subcmd == 6u) ? 1u : 0u;
+        uint32_t rec_sz = is_lxr ? 1280u : 64u;
+        const char *path = is_lxr ? SD_LXR_PATH : SD_WARPS_PATH;
+        uint32_t *mask = is_lxr ? sd_mask_l : sd_mask_w;
+        uint32_t cur_sz, ofs;
+        int cres;
+
+        if (!sd_scanned) sd_scan_locked();
+        memset(sd_fil, 0, sizeof(sd_fil));
+        res = F_OPEN(sd_fil, path, 0x13u);
+        if (res != 0) return 2u;
+        cur_sz = sd_fil[3]; /* FIL.fsize at offset +12 */
+        ofs = slot * rec_sz + rec_sz;       /* zero through the end of this record */
+        if (ofs > cur_sz) {
+            res = F_LSEEK(sd_fil, cur_sz);
+            if (res == 0) {
+                memset(sd_rec, 0xFF, 1280u);
+                while (cur_sz < ofs && res == 0) {
+                    uint32_t chunk = ofs - cur_sz;
+                    if (chunk > 1280u) chunk = 1280u;
+                    nio = 0u;
+                    res = F_WRITE(sd_fil, sd_rec, chunk, &nio);
+                    if (res != 0 || nio != chunk) {
+                        if (res == 0) res = 3;
+                        break;
+                    }
+                    cur_sz += chunk;
+                }
+            }
+        } else {
+            res = F_LSEEK(sd_fil, slot * rec_sz);
+        }
+
+        memset(sd_rec, 0xFF, rec_sz);
+        nio = 0u;
+        if (res == 0) res = F_WRITE(sd_fil, sd_rec, rec_sz, &nio);
+        cres = F_CLOSE(sd_fil);
+        if (res == 0) res = cres;
+        if (res == 0 && nio == rec_sz) {
+            mask[slot >> 5] &= ~(1u << (slot & 31u));
+            return 0u;
+        }
+        return 3u;
+    }
     return 1u;
 }
 
@@ -1323,6 +1402,37 @@ uint32_t de_sd_preset_op(uint32_t op, uint32_t track, uint32_t slot)
             return 0u;
         }
         return 1u;
+    }
+    if (op == 4u) {
+        /* v5.2.116: delete a user slot (Clear + preset pad). Factory ROM is
+         * not deletable. Zero the active-pack bank record and the sidecar
+         * file record (if any), clear both masks, and report success so the
+         * UI can flash the slot. Idempotent: an already-empty slot returns 0. */
+        if (track == 0u && slot < 64u) return 1u;
+        if (track == 1u && slot < 85u) return 1u;
+        {
+            uint32_t failed = 0u;
+            uint32_t posted = 0u;
+            uint32_t *pm = (track == 0u) ? pack_mask_w : pack_mask_l;
+            uint32_t *m = (track == 0u) ? sd_mask_w : sd_mask_l;
+            if (pack_slot_present(pm, slot)) {
+                if (pack_delete_slot(track, slot) != 0u) failed = 1u;
+            } else {
+                pm[slot >> 5] &= ~(1u << (slot & 31u));
+            }
+            if (pack_slot_present(m, slot)) {
+                if (post_storage_op(track == 0u ? 5u : 6u, slot) != 0u) failed = 1u;
+                posted = 1u;
+            } else if (!sd_scanned && !posted) {
+                /* Mask untrustworthy (sidecar scan never ran): best effort. */
+                post_storage_op(track == 0u ? 5u : 6u, slot);
+                posted = 1u;
+            }
+            if (posted)
+                m[slot >> 5] &= ~(1u << (slot & 31u));
+            if (posted || failed) telem_force = 1u;
+            return failed ? 1u : 0u;
+        }
     }
     return 1u;
 }

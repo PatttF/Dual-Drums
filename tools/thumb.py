@@ -178,6 +178,13 @@ class Asm:
         self.items.append(("ins", (fn, args, kw)))
 
     def assemble(self, external=None):
+        # A duplicate label name is silently overwritten by the last emission in pass 1,
+        # which once sent a pad press to the wrong block (pad_s1_dn). Fail loudly instead.
+        seen = set()
+        for kind, p in self.items:
+            if kind == "label":
+                assert p not in seen, f"duplicate label {p!r} in Asm at {self.base:#x}"
+                seen.add(p)
         if COMPACT:
             return _assemble_compact(self, external)
         labels = dict(external or {})

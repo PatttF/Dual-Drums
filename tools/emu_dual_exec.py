@@ -66,6 +66,13 @@ FRAME       = 0x2004E700
 SHIFT_STORE = 0x2004E900
 SHIFT_BYTE  = 0x2004E940
 
+# PARAM_GET (0x0803542C) routing: tests that need the stub to honour its r0
+# (store) argument register store -> flag-byte addresses here. Unregistered
+# stores fall back to SHIFT_BYTE (legacy blind-stub behavior). PARAM_CALLS
+# logs every (store, idx) query while the routing hook is installed.
+PARAM_ROUTES: dict[int, int] = {}
+PARAM_CALLS: list[tuple[int, int]] = []
+
 PASS = 0
 FAIL = 0
 
@@ -133,17 +140,12 @@ def make_mu(stub_led: bool = True, hw_shift: int | None = None):
     ):
         img[fn - BASE:fn - BASE + 2] = bytes([0x70, 0x47])  # bx lr
 
-    # Stub stock PARAM_GET (0x0803542C) to return pointer to SHIFT_BYTE when hw_shift is specified
+    # Stub stock PARAM_GET (0x0803542C) as bx lr; the routing hook installed
+    # below returns a flag-byte address for the r0 (store) argument via
+    # PARAM_ROUTES, falling back to SHIFT_BYTE for unregistered stores (the
+    # legacy blind-stub behavior every existing test was written against).
     if hw_shift is not None:
-        # movw r0, #low(SHIFT_BYTE); movt r0, #high(SHIFT_BYTE); bx lr
-        lo = SHIFT_BYTE & 0xFFFF
-        hi = (SHIFT_BYTE >> 16) & 0xFFFF
-        stub = (
-            dual_drum.movw(0, lo)
-            + dual_drum.movt(0, hi)
-            + dual_drum.bx_lr()
-        )
-        img[dual_drum.PARAM_GET - BASE:dual_drum.PARAM_GET - BASE + len(stub)] = stub
+        img[dual_drum.PARAM_GET - BASE:dual_drum.PARAM_GET - BASE + 2] = bytes([0x70, 0x47])  # bx lr
 
     mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
     mu.mem_map(FLASH, 0x80000)
@@ -158,6 +160,15 @@ def make_mu(stub_led: bool = True, hw_shift: int | None = None):
     mu.mem_write(BTNOBJ + 0x2C, (0x20040DB8).to_bytes(4, "little"))
     if hw_shift is not None:
         mu.mem_write(SHIFT_BYTE, bytes([hw_shift & 1]))
+
+        def _param_route(uc: Uc, addr: int, size: int, user_data):
+            store = uc.reg_read(UC_ARM_REG_R0)
+            ptr = PARAM_ROUTES.get(store)
+            if PARAM_ROUTES:
+                PARAM_CALLS.append((store, uc.reg_read(UC_ARM_REG_R1)))
+            uc.reg_write(UC_ARM_REG_R0, ptr if ptr is not None else SHIFT_BYTE)
+
+        mu.hook_add(UC_HOOK_CODE, _param_route, begin=dual_drum.PARAM_GET, end=dual_drum.PARAM_GET)
 
     return mu
 
@@ -1525,7 +1536,7 @@ def test_s2_16pad_and_note_sequencer():
 
 
 def test_s1_noteview_octave_pads():
-    print("8. Synth 1 Note View left-2 octave pads flash octave distance from middle:")
+    print("8. Synth 1 Note View octave pads track octave via brightness ladder (no flash):")
     mu = make_mu(hw_shift=None)
     S1_MOD_OBJ = 0x2004CEE0
     S1_MOD_ST  = 0x2004CF00
@@ -1533,6 +1544,9 @@ def test_s1_noteview_octave_pads():
     OCT_MODEL  = 0x2004D000
     OCT_STORE  = 0x2004D020
     OCT_VALUE  = 0x2004D040
+    OCT_IDX_ST  = 0x2004D050
+    OCT_IDX_VAL = 0x2004D060
+    OCT_IDX    = 5                               # live track idx (stock 4..7; ≠ 0 — v5.2.114 read the fixed idx=0 slot)
 
     mu.mem_write(SHIFT_STORE + 0x04, (0).to_bytes(4, "little"))
     mu.mem_write(SHIFT_STORE + 0x0C, SHIFT_BYTE.to_bytes(4, "little"))
@@ -1545,7 +1559,19 @@ def test_s1_noteview_octave_pads():
     mu.mem_write(OCT_STORE + 0x0C, OCT_VALUE.to_bytes(4, "little"))
     mu.mem_write(OCT_VALUE, bytes(8))
     mu.mem_write(OCT_MODEL + 0x10, OCT_STORE.to_bytes(4, "little"))
-    mu.mem_write(dual_drum.CONT_OBJ + 0x124, OCT_MODEL.to_bytes(4, "little"))
+    # v5.2.115 stock-faithful read chain: view-mode gate byte, live idx param
+    # store, and the model slot at cont + 0x124 + idx*4 (idx=5 -> 0x20040EF0).
+    # The fixed idx=0 slot at CONT_OBJ+0x124 stays NULL, so the old v5.2.114
+    # read provably fails this layout.
+    mu.mem_write(dual_drum.CONT_OBJ + 0x18C, bytes([1]))
+    mu.mem_write(dual_drum.CONT_OBJ + 0x188, OCT_IDX_ST.to_bytes(4, "little"))
+    mu.mem_write(OCT_IDX_ST + 0x04, (0).to_bytes(4, "little"))
+    mu.mem_write(OCT_IDX_ST + 0x0C, OCT_IDX_VAL.to_bytes(4, "little"))
+    mu.mem_write(OCT_IDX_VAL, bytes([OCT_IDX]) + bytes(7))
+    mu.mem_write(dual_drum.CONT_OBJ + 0x124 + OCT_IDX * 4, OCT_MODEL.to_bytes(4, "little"))
+    # v5.2.116: the LED fallback trusts the MOD echo byte when the live-read
+    # gates fail, so plant it at the middle octave up front (cold-boot value).
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS, bytes([2]))
 
     mu.mem_write(dual_drum.CTRL_MGR + 0x0C, SHIFT_STORE.to_bytes(4, "little"))
     mu.mem_write(dual_drum.CTRL_MGR + 0x20, S1_MOD_OBJ.to_bytes(4, "little"))
@@ -1581,79 +1607,113 @@ def test_s1_noteview_octave_pads():
             out.append((rhalf(mu, FRAME + 2 * 16), rhalf(mu, FRAME + 2 * 24)))
         return out
 
-    # Middle octave (2): both pads dim, no flash
+    # Middle octave (2): both pads share the same neutral tagged green
+    # (brightness 0 -> the stock scaler's ~10% floor), every frame
     mu.mem_write(OCT_VALUE, bytes([2]) + bytes(7))
-    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS, bytes([1]))
-    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_OCT_FLASH, bytes([1]))
-    mid = render_leds(2)[-1]
-    check(mid == (dual_drum.COL_GREEN_DIM, dual_drum.COL_GREEN_DIM),
-          f"S1 middle octave shows both pads dim: {mid}")
+    mid = render_leds(3)
+    check(all(v == (dual_drum.COL_GREEN_NEUTRAL, dual_drum.COL_GREEN_NEUTRAL) for v in mid),
+          f"S1 middle octave shows both pads neutral: {mid}")
 
-    # Two octaves up (0): Pad 17 flashes twice, Pad 25 stays dim, then Pad 17 stays bright
+    # Two octaves up (0): pad 16 (physical 17) full green, pad 24 neutral, every frame
     mu.mem_write(OCT_VALUE, bytes([0]) + bytes(7))
-    up2 = render_leds(40)
-    up2_p16 = [v[0] for v in up2]
-    up2_p24 = [v[1] for v in up2]
-    flashes_up2 = sum(1 for i in range(1, len(up2_p16))
-                      if up2_p16[i - 1] == 0 and up2_p16[i] == dual_drum.COL_GREEN_HI)
-    check(flashes_up2 == 2 and up2_p16[-1] == dual_drum.COL_GREEN_HI
-          and set(up2_p24) <= {dual_drum.COL_GREEN_DIM},
-          f"S1 octave +2 flashes Pad 17 twice then stays bright, Pad 25 dim: {up2_p16[:34]}")
+    up2 = render_leds(3)
+    check(all(v == (dual_drum.COL_GREEN_FULL, dual_drum.COL_GREEN_NEUTRAL) for v in up2),
+          f"S1 octave -2 shows pad 17 full green, pad 25 neutral: {up2}")
 
-    # One octave up (1): single flash then steady bright
-    mu.mem_write(OCT_VALUE, bytes([2]) + bytes(7))
-    render_leds(1)
+    # One octave up (1): pad 16 mid green (50% brightness), pad 24 neutral
     mu.mem_write(OCT_VALUE, bytes([1]) + bytes(7))
-    up1_p16 = [v[0] for v in render_leds(20)]
-    flashes_up1 = sum(1 for i in range(1, len(up1_p16))
-                      if up1_p16[i - 1] == 0 and up1_p16[i] == dual_drum.COL_GREEN_HI)
-    check(flashes_up1 == 1 and up1_p16[-1] == dual_drum.COL_GREEN_HI,
-          f"S1 octave +1 flashes Pad 17 once then stays bright: {up1_p16}")
+    up1 = render_leds(3)
+    check(all(v == (dual_drum.COL_GREEN_MID, dual_drum.COL_GREEN_NEUTRAL) for v in up1),
+          f"S1 octave -1 shows pad 17 mid green, pad 25 neutral: {up1}")
 
-    # One octave down (3): Pad 25 flashes once, Pad 17 dim
-    mu.mem_write(OCT_VALUE, bytes([2]) + bytes(7))
-    render_leds(1)
+    # One octave down (3): pad 24 (physical 25) mid green, pad 16 neutral
     mu.mem_write(OCT_VALUE, bytes([3]) + bytes(7))
-    dn1 = render_leds(20)
-    dn1_p24 = [v[1] for v in dn1]
-    flashes_dn1 = sum(1 for i in range(1, len(dn1_p24))
-                      if dn1_p24[i - 1] == 0 and dn1_p24[i] == dual_drum.COL_GREEN_HI)
-    check(flashes_dn1 == 1 and dn1_p24[-1] == dual_drum.COL_GREEN_HI
-          and all(v[0] == dual_drum.COL_GREEN_DIM for v in dn1),
-          f"S1 octave -1 flashes Pad 25 once then stays bright, Pad 17 dim: {dn1_p24}")
+    dn1 = render_leds(3)
+    check(all(v == (dual_drum.COL_GREEN_NEUTRAL, dual_drum.COL_GREEN_MID) for v in dn1),
+          f"S1 octave +1 shows pad 25 mid green, pad 17 neutral: {dn1}")
 
-    # Two octaves down (4): two flashes
-    mu.mem_write(OCT_VALUE, bytes([2]) + bytes(7))
-    render_leds(1)
+    # Two octaves down (4): pad 24 full green, pad 16 neutral
     mu.mem_write(OCT_VALUE, bytes([4]) + bytes(7))
-    dn2_p24 = [v[1] for v in render_leds(40)]
-    flashes_dn2 = sum(1 for i in range(1, len(dn2_p24))
-                      if dn2_p24[i - 1] == 0 and dn2_p24[i] == dual_drum.COL_GREEN_HI)
-    check(flashes_dn2 == 2 and dn2_p24[-1] == dual_drum.COL_GREEN_HI,
-          f"S1 octave -2 flashes Pad 25 twice then stays bright: {dn2_p24[:34]}")
+    dn2 = render_leds(3)
+    check(all(v == (dual_drum.COL_GREEN_NEUTRAL, dual_drum.COL_GREEN_FULL) for v in dn2),
+          f"S1 octave +2 shows pad 25 full green, pad 17 neutral: {dn2}")
+
+    # v5.2.116: when a live-read gate fails on hardware (view-mode byte ≠ 1,
+    # live idx outside 4..7), the ladder must NOT go dark — it falls back to
+    # the MOD echo byte. Plant echo=1 while the live value reads 0 (which the
+    # live path would render as pad-16 full green): the fallback render proves
+    # the echo byte, not the live read, drove the ladder.
+    for gate_desc, gate_setup, gate_restore in (
+        ("view-mode byte 0 (not the Note View octave path)",
+         lambda: mu.mem_write(dual_drum.CONT_OBJ + 0x18C, bytes([0])),
+         lambda: mu.mem_write(dual_drum.CONT_OBJ + 0x18C, bytes([1]))),
+        ("live idx 0 (< 4, not a track slot)",
+         lambda: mu.mem_write(OCT_IDX_VAL, bytes([0]) + bytes(7)),
+         lambda: mu.mem_write(OCT_IDX_VAL, bytes([OCT_IDX]) + bytes(7))),
+        ("live idx 8 (> 7, not a track slot)",
+         lambda: mu.mem_write(OCT_IDX_VAL, bytes([8]) + bytes(7)),
+         lambda: mu.mem_write(OCT_IDX_VAL, bytes([OCT_IDX]) + bytes(7))),
+    ):
+        mu.mem_write(OCT_VALUE, bytes([0]) + bytes(7))
+        mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS, bytes([1]))
+        gate_setup()
+        g = render_leds(1)
+        gate_restore()
+        check(all(v == (dual_drum.COL_GREEN_MID, dual_drum.COL_GREEN_NEUTRAL) for v in g),
+              f"S1 ladder falls back to the echo octave when {gate_desc}: {g}")
+
+    # A corrupt echo byte (> 4) clamps to the middle octave, and the fallback
+    # never writes the echo — the retired flash offsets stay untouched too
+    mu.mem_write(dual_drum.CONT_OBJ + 0x18C, bytes([0]))
+    for off in (dual_drum.O_S1_OCT_POS, dual_drum.O_S1_OCT_FLASH, dual_drum.O_S1_OCT_PAD):
+        mu.mem_write(dual_drum.RAM_STATE + off, bytes([0xA5]))
+    corrupt = render_leds(1)
+    mu.mem_write(dual_drum.CONT_OBJ + 0x18C, bytes([1]))
+    check(all(v == (dual_drum.COL_GREEN_NEUTRAL, dual_drum.COL_GREEN_NEUTRAL) for v in corrupt)
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS) == 0xA5
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_OCT_FLASH) == 0xA5
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_OCT_PAD) == 0xA5,
+          "S1 ladder clamps a corrupt echo byte to middle, never writes it, and leaves the retired flash offsets untouched")
+
+    # A passing live read self-syncs the echo byte so a later gate failure
+    # renders the octave the user actually set
+    mu.mem_write(OCT_VALUE, bytes([3]) + bytes(7))
+    sync = render_leds(1)
+    check(all(v == (dual_drum.COL_GREEN_NEUTRAL, dual_drum.COL_GREEN_MID) for v in sync)
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS) == 3,
+          "S1 ladder self-syncs the echo byte from the live octave read")
 
     # Overlay uses global CTRL_MGR even if LED caller passes a sub-object
     mu.mem_write(OCT_VALUE, bytes([0]) + bytes(7))
-    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS, bytes([0]))
     mu.mem_write(FRAME, bytes(69 * 2))
     run(mu, labels["c_s1_note_leds"], SENTINEL, {
         UC_ARM_REG_R0: 0x20044A00, UC_ARM_REG_R1: FRAME, UC_ARM_REG_LR: SENTINEL | 1,
     })
-    check(rhalf(mu, FRAME + 2 * 16) == dual_drum.COL_GREEN_HI
-          and rhalf(mu, FRAME + 2 * 24) == dual_drum.COL_GREEN_DIM,
+    check(rhalf(mu, FRAME + 2 * 16) == dual_drum.COL_GREEN_FULL
+          and rhalf(mu, FRAME + 2 * 24) == dual_drum.COL_GREEN_NEUTRAL,
           "S1 octave pad overlay uses global CTRL_MGR despite a different LED caller object")
 
-    # Green and dim pass through c_led_conv unchanged at full intensity
-    for pad, expected in ((16, dual_drum.COL_GREEN_HI), (24, dual_drum.COL_GREEN_DIM)):
-        mu.mem_write(FRAME + 2 * pad, expected.to_bytes(2, "little"))
+    # Plain greens pass the converter at full intensity; tagged codes split
+    # into palette code (low byte) + brightness (high byte & 0x7F) — including
+    # the ladder's brightness-0 neutral, which still reaches the scaler
+    for pad, code, palette, brightness in (
+        (16, dual_drum.COL_GREEN_DIM, 0x20, 0xFF),
+        (24, dual_drum.COL_GREEN_DIM, 0x20, 0xFF),
+        (16, dual_drum.COL_GREEN_NEUTRAL, 0x17, 0),
+        (24, dual_drum.COL_GREEN_NEUTRAL, 0x17, 0),
+        (16, dual_drum.COL_GREEN_MID, 0x17, 64),
+        (24, dual_drum.COL_GREEN_FULL, 0x17, 127),
+    ):
+        mu.mem_write(FRAME + 2 * pad, code.to_bytes(2, "little"))
         run(mu, labels["c_led_conv"], dual_drum.LED_CONV_CONT, {
             UC_ARM_REG_R6: FRAME + 2 * pad, UC_ARM_REG_LR: SENTINEL | 1,
         })
-        check(mu.reg_read(UC_ARM_REG_R7) == expected and mu.reg_read(UC_ARM_REG_R4) == 0xFF,
-              f"S1 octave pad {pad + 1} green passes stock LED converter at full intensity")
+        check(mu.reg_read(UC_ARM_REG_R7) == palette and mu.reg_read(UC_ARM_REG_R4) == brightness,
+              f"S1 octave pad {pad + 1} code 0x{code:04X} -> palette 0x{palette:02X} @ brightness {brightness}")
 
     # Restore middle octave before exercising pad presses.
     mu.mem_write(OCT_VALUE, bytes([2]) + bytes(7))
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS, bytes([2]))
 
     # Tap Pad 16 (Row 3 leftmost) -> CONT_OCT_UP(CONT_OBJ) + release -> CONT_OCT_UP_REL(CONT_OBJ), 0 DE_NOTE
     sp_p16, pc_p16 = run(mu, labels["c_pad"], SENTINEL, {
@@ -1665,8 +1725,9 @@ def test_s1_noteview_octave_pads():
     check(
         pc_p16 == SENTINEL and sp_p16 == S and pc_u16 == SENTINEL and sp_u16 == S
         and spy["up"] == [dual_drum.CONT_OBJ] and spy["up_rel"] == [dual_drum.CONT_OBJ]
-        and spy["de_note"] == 0 and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_OCT_SWAL) == 0,
-        "S1 Note View Pad 16 calls CONT_OCT_UP & CONT_OCT_UP_REL(CONT_OBJ), swallows press/release, 0 DE_NOTE",
+        and spy["de_note"] == 0 and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_OCT_SWAL) == 0
+        and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS) == 1,
+        "S1 Note View Pad 16 calls CONT_OCT_UP & CONT_OCT_UP_REL(CONT_OBJ), swallows press/release, 0 DE_NOTE, echo steps 2->1",
     )
 
     # Tap Pad 24 (Row 4 leftmost) -> CONT_OCT_DN(CONT_OBJ) + release -> CONT_OCT_DN_REL(CONT_OBJ), 0 DE_NOTE
@@ -1679,8 +1740,9 @@ def test_s1_noteview_octave_pads():
     check(
         pc_p24 == SENTINEL and sp_p24 == S and pc_u24 == SENTINEL and sp_u24 == S
         and spy["dn"] == [dual_drum.CONT_OBJ] and spy["dn_rel"] == [dual_drum.CONT_OBJ]
-        and spy["de_note"] == 0 and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_OCT_SWAL) == 0,
-        "S1 Note View Pad 24 calls CONT_OCT_DN & CONT_OCT_DN_REL(CONT_OBJ), swallows press/release, 0 DE_NOTE",
+        and spy["de_note"] == 0 and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_OCT_SWAL) == 0
+        and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS) == 2,
+        "S1 Note View Pad 24 calls CONT_OCT_DN & CONT_OCT_DN_REL(CONT_OBJ), swallows press/release, 0 DE_NOTE, echo steps 1->2",
     )
 
     # Non-octave note pads (e.g. 17, 25) pass straight through to stock PAD_CONT / PADUP_CONT
@@ -1694,13 +1756,18 @@ def test_s1_noteview_octave_pads():
         assert pc_po == dual_drum.PAD_CONT and sp_po == S - 16 and pc_uo == dual_drum.PADUP_CONT and sp_uo == S - 16
     check(True, "S1 Note View non-octave pads (17, 25) pass cleanly through to stock PAD_CONT/PADUP_CONT")
 
-    # Clear / Duplicate / Shift held pass Pad 16 & 24 through to stock PAD_CONT / PADUP_CONT (and Clear hides green LEDs)
+    # Clear / Duplicate / Shift held pass Pad 16 & 24 through to stock PAD_CONT / PADUP_CONT.
+    # v5.2.116: the ladder no longer gates on the Clear/Dup byte (that gate was
+    # one of the chains that failed on hardware), so the octave ladder keeps
+    # rendering its echo state under Clear instead of going dark.
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS, bytes([2]))
     mu.mem_write(S1_MOD_VAL, bytes([1]))
     mu.mem_write(FRAME, bytes(69 * 2))
     run(mu, labels["c_led_task"], SENTINEL, {
         UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: FRAME, UC_ARM_REG_LR: SENTINEL | 1,
     })
-    clr_leds_off = (rhalf(mu, FRAME + 2 * 16) == 0 and rhalf(mu, FRAME + 2 * 24) == 0)
+    clr_leds_ladder = (rhalf(mu, FRAME + 2 * 16) == dual_drum.COL_GREEN_NEUTRAL
+                       and rhalf(mu, FRAME + 2 * 24) == dual_drum.COL_GREEN_NEUTRAL)
     for mod_desc, setup_fn in (
         ("Clear",     lambda: mu.mem_write(S1_MOD_VAL, bytes([1]))),
         ("Duplicate", lambda: mu.mem_write(S1_MOD_VAL, bytes([2]))),
@@ -1715,8 +1782,8 @@ def test_s1_noteview_octave_pads():
                 UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: p_oct, UC_ARM_REG_LR: SENTINEL | 1,
             })
             assert pc_pm == dual_drum.PAD_CONT and sp_pm == S - 16 and pc_um == dual_drum.PADUP_CONT and sp_um == S - 16
-    check(clr_leds_off and len(spy["up"]) == 1 and len(spy["dn"]) == 1,
-          "Clear/Duplicate/Shift pass S1 Pad 16 & 24 to stock PAD_CONT/PADUP_CONT & leave LEDs stock")
+    check(clr_leds_ladder and len(spy["up"]) == 1 and len(spy["dn"]) == 1,
+          "Clear/Duplicate/Shift pass S1 Pad 16 & 24 to stock PAD_CONT/PADUP_CONT; ladder still renders under Clear")
 
 
 def test_warps_all_presets_and_knobs_clean():
@@ -3319,6 +3386,80 @@ def test_sd_preset_save_and_flash(labels: dict[str, int]):
     check(saved_tail[:4] == b"WL51" and mu.reg_read(UC_ARM_REG_R0) == 0x12345678,
           "Project save snapshots custom synth state from the fixed session object")
 
+    # v5.2.116: Clear + a user preset pad deletes that user slot. The Clear/Dup
+    # byte comes from the stubbed PARAM_GET (always &SHIFT_BYTE in this mu), so
+    # the Clear state is just SHIFT_BYTE; plant a minimal Clear button object
+    # chain above the emu stack (S = 0x2004F000) for the hook's NULL checks.
+    CLR_OBJ = 0x2004F100
+    CLR_ST = 0x2004F200
+    CLR_VAL = 0x2004F300
+    mu.mem_write(CLR_OBJ + 0x0C, CLR_ST.to_bytes(4, "little"))
+    mu.mem_write(CLR_ST + 0x04, (0).to_bytes(4, "little"))
+    mu.mem_write(CLR_ST + 0x0C, CLR_VAL.to_bytes(4, "little"))
+    mu.mem_write(dual_drum.CTRL_MGR + 0x20, CLR_OBJ.to_bytes(4, "little"))
+    mu.mem_write(dual_drum.HAL_TICK_ADDR, (0x1000).to_bytes(4, "little"))
+
+    def press_preset(slot):
+        return run(mu, labels["c_preset_pad"], 0x0804D29A, {
+            UC_ARM_REG_R0: 0x20045000, UC_ARM_REG_R1: 0x68, UC_ARM_REG_R2: slot,
+            UC_ARM_REG_R12: stub_stock | 1, UC_ARM_REG_LR: 0x0804D29A | 1,
+        })
+
+    # A: Clear alone + a saved user slot wipes the pack record, flashes red,
+    # and reports the slot gone
+    mu.mem_write(SHIFT_BYTE, bytes([1]))                      # Clear only
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK, b"\x00")
+    sp_a, pc_a = press_preset(65)
+    rec_a = bytes(pack_files[(1, 0)][512 + 340:512 + 404])
+    check(sp_a == S and pc_a == 0x0804D29A and mu.reg_read(UC_ARM_REG_R0) == 1
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_TRK) == 0
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_SLOT) == 65
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK) == 2
+          and rword(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_END) == 0x1258
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_TELEM_REQ) == 1
+          and rec_a == b"\xFF" * 64,
+          "Clear + user pad deletes slot 65: red flash, pack record wiped, telemetry forced")
+
+    # The deleted slot reports gone, and a second delete is an idempotent no-op
+    run(mu, dual_drum.DE_SD_OP, SENTINEL, {
+        UC_ARM_REG_R0: 3, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 65, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    gone3 = mu.reg_read(UC_ARM_REG_R0) == 0
+    run(mu, dual_drum.DE_SD_OP, SENTINEL, {
+        UC_ARM_REG_R0: 4, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 65, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(gone3 and mu.reg_read(UC_ARM_REG_R0) == 0,
+          "Deleted slot 65 reports absent and a second delete is a no-op")
+
+    # B: Clear + a FACTORY slot must not delete — it loads normally
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK, b"\x00")
+    sp_b, pc_b = press_preset(10)
+    check(sp_b == S and pc_b == 0x0804D29A and mu.reg_read(UC_ARM_REG_R0) == 1
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_PRESET) == 10
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK) == 0
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_SLOT) == 65,
+          "Clear + factory slot 10 loads normally instead of deleting")
+
+    # C: without Clear (or with Dup alone) a deleted slot passes through to the
+    # stock handler unloaded (hook returns 0)
+    for shift_val, desc in ((0, "no modifier"), (2, "Dup alone")):
+        mu.mem_write(SHIFT_BYTE, bytes([shift_val]))
+        sp_c, pc_c = press_preset(65)
+        check(sp_c == S and pc_c == 0x0804D29A and mu.reg_read(UC_ARM_REG_R0) == 0
+              and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_PRESET) == 10,
+              f"Deleted slot 65 with {desc} passes through to stock unloaded")
+
+    # D: Clear+Dup held is not a delete either; a valid saved slot still loads
+    # and its pack record survives
+    mu.mem_write(SHIFT_BYTE, bytes([2]))
+    rec_b66 = bytes(pack_files[(1, 0)][2 * 512 + 340:2 * 512 + 404])
+    sp_d, pc_d = press_preset(66)
+    rec_d66 = bytes(pack_files[(1, 0)][2 * 512 + 340:2 * 512 + 404])
+    check(sp_d == S and pc_d == 0x0804D29A and mu.reg_read(UC_ARM_REG_R0) == 1
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_PRESET) == 66
+          and rec_d66[:4] == b"WP51" and rec_d66[8] == 66 and rec_d66 == rec_b66,
+          "Clear+Dup + valid slot 66 loads normally and its record survives")
+
 
 def test_usb_telemetry_tx_and_rx(labels: dict[str, int]):
     print("20. Real-Time USB-MIDI Telemetry TX (port_mask=0x01) & Bidirectional SysEx RX:")
@@ -3812,6 +3953,99 @@ def test_v514_audit_regressions(labels: dict[str, int]):
     )
 
 
+def test_clear_store_routing_regression(labels: dict[str, int]):
+    print("24. v5.2.123 Regression (Clear flag comes from the Clear store, not the shift byte):")
+    PARAM_ROUTES.clear()
+    PARAM_CALLS.clear()
+    try:
+        mu = make_mu(hw_shift=1)
+        pack_files = attach_pack_api(mu, current_pack=1)
+        stub_stock = 0x0807FE40
+        mu.mem_write(stub_stock, b"\x70\x47\x70\x47")
+        mu.mem_write(dual_drum.CTRL_MGR + 0x6C, dual_drum.CONT_OBJ.to_bytes(4, "little"))
+        mu.mem_write(dual_drum.CTRL_MGR + 0x2C, dual_drum.CONT_OBJ.to_bytes(4, "little"))
+        mu.mem_write(dual_drum.CTRL_MGR + 0x152, bytes([dual_drum.S1_PRESET_SUB]))
+        mu.mem_write(BTNOBJ + 0x6C, dual_drum.CONT_OBJ.to_bytes(4, "little"))
+        mu.mem_write(BTNOBJ + 0x152, bytes([dual_drum.S1_PRESET_SUB]))
+        mu.mem_write(BTNOBJ + 0x0C, SHIFT_STORE.to_bytes(4, "little"))
+        run(mu, labels["ensure_init"], SENTINEL, {UC_ARM_REG_LR: SENTINEL | 1})
+
+        def press_preset(slot):
+            PARAM_CALLS.clear()
+            return run(mu, labels["c_preset_pad"], 0x0804D29A, {
+                UC_ARM_REG_R0: 0x20045000, UC_ARM_REG_R1: 0x68, UC_ARM_REG_R2: slot,
+                UC_ARM_REG_R12: stub_stock | 1, UC_ARM_REG_LR: 0x0804D29A | 1,
+            })
+
+        # Save slot 65 into the native pack first, so the delete is proven by
+        # the pack record being wiped rather than by already-empty bytes.
+        # Shift must stay pressed (SHIFT_BYTE=1): the Shift+Save arming path
+        # needs it, and the unpressed stock save path dereferences UI objects
+        # this minimal mu does not plant. The Clear chain is NOT planted yet,
+        # so the pad press is a plain save (same as test 19's flow).
+        mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK, b"\x00")
+        run(mu, dual_drum.DE_MIDI_CC, SENTINEL, {
+            UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 84, UC_ARM_REG_R2: 111,
+            UC_ARM_REG_R3: 0, UC_ARM_REG_LR: SENTINEL | 1,
+        })
+        run(mu, dual_drum.BTN_PRESS_ENTRY, SENTINEL, {
+            UC_ARM_REG_R0: BTNOBJ, UC_ARM_REG_R1: dual_drum.BTN_SAVE_ID,
+            UC_ARM_REG_R2: 127, UC_ARM_REG_LR: SENTINEL | 1,
+        })
+        sp, pc = press_preset(65)
+        rec_before = bytes(pack_files[(1, 0)][512 + 340:512 + 404])
+        check(sp == S and pc == 0x0804D29A and rec_before[:4] == b"WP51" and rec_before[8] == 65,
+              "Slot 65 saved into native pack (routed-PARAM_GET mu)")
+
+        # Plant a Clear-button object chain with its OWN param store. Unlike
+        # test 19 (legacy blind stub), SHIFT_BYTE no longer doubles as the
+        # Clear flag here — only CLR_VAL does.
+        CLR_OBJ = 0x2004F400
+        CLR_ST = 0x2004F500
+        CLR_VAL = 0x2004F600
+        mu.mem_write(CLR_OBJ + 0x0C, CLR_ST.to_bytes(4, "little"))
+        mu.mem_write(CLR_ST + 0x0C, CLR_VAL.to_bytes(4, "little"))
+        mu.mem_write(dual_drum.CTRL_MGR + 0x20, CLR_OBJ.to_bytes(4, "little"))
+        mu.mem_write(dual_drum.HAL_TICK_ADDR, (0x1000).to_bytes(4, "little"))
+        PARAM_ROUTES[CLR_ST] = CLR_VAL
+
+        # A: Clear flag present in the CLR store (shift byte clear) deletes the
+        # user slot, and the hook demonstrably queried PARAM_GET(CLR_ST, 0).
+        # A wrong-store/wrong-register regression (the v5.2.122 class of bug)
+        # queries an unregistered store, falls back to SHIFT_BYTE=0, and fails.
+        mu.mem_write(CLR_VAL, bytes([1]))
+        mu.mem_write(SHIFT_BYTE, bytes([0]))
+        mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK, b"\x00")
+        sp_a, pc_a = press_preset(65)
+        rec_a = bytes(pack_files[(1, 0)][512 + 340:512 + 404])
+        check(sp_a == S and pc_a == 0x0804D29A and (CLR_ST, 0) in PARAM_CALLS
+              and mu.reg_read(UC_ARM_REG_R0) == 1
+              and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK) == 2
+              and rec_a == b"\xFF" * 64,
+              "Clear from CLR store deletes user slot 65 (PARAM_GET(CLR_ST,0) queried, record wiped)")
+
+        # B: CLR store clear but shift byte set must pass through. This is the
+        # exact blind-stub hole: a hook reading the shift byte as its Clear
+        # flag (or the unregistered-store fallback) would swallow the press.
+        mu.mem_write(CLR_VAL, bytes([0]))
+        mu.mem_write(SHIFT_BYTE, bytes([1]))
+        sp_b, pc_b = press_preset(65)
+        check(sp_b == S and pc_b == 0x0804D29A and mu.reg_read(UC_ARM_REG_R0) == 0,
+              "Shift byte set but CLR store clear: press passes through (no delete)")
+
+        # C: factory slot with Clear from the CLR store loads normally
+        mu.mem_write(CLR_VAL, bytes([1]))
+        mu.mem_write(SHIFT_BYTE, bytes([0]))
+        mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK, b"\x00")
+        sp_c, pc_c = press_preset(10)
+        check(sp_c == S and pc_c == 0x0804D29A and mu.reg_read(UC_ARM_REG_R0) == 1
+              and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_PRESET) == 10,
+              "Clear from CLR store + factory slot 10 loads normally instead of deleting")
+    finally:
+        PARAM_ROUTES.clear()
+        PARAM_CALLS.clear()
+
+
 if __name__ == "__main__":
     import json
     man_patches = json.loads((ROOT / "build/dual_drum/manifest.json").read_text())["report"]["arm_patches"]
@@ -3840,6 +4074,7 @@ if __name__ == "__main__":
     test_v511_warps_and_lxr_polyphony_fixes(labels)
     test_v512_fixes_and_drum_telemetry(labels)
     test_v514_audit_regressions(labels)
+    test_clear_store_routing_regression(labels)
     print(f"\n{'[+] ALL UNICORN EXEC & NATIVE DSP56300 AUDIO TESTS PASSED' if FAIL == 0 else f'[-] {FAIL} FAILURES'} "
           f"({PASS} ok)\n")
     sys.exit(1 if FAIL else 0)
