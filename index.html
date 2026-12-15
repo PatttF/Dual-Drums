@@ -633,9 +633,36 @@
       display: flex;
     }
 
-    .meter-seg-stock { width: 66.5%; background: #475569; }
-    .meter-seg-warps { width: 18.5%; background: var(--cyan); }
-    .meter-seg-lxr { width: 12.8%; background: var(--amber); }
+    .meter-seg-stock { width: 61.8%; background: #475569; }
+    .meter-seg-pfx { width: 4.8%; background: #a855f7; }
+    .meter-seg-warps { width: 18.9%; background: var(--cyan); }
+    .meter-seg-lxr { width: 12.7%; background: var(--amber); }
+
+    .fx-pad-strip {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(84px, 1fr));
+      gap: 0.5rem;
+      margin-bottom: 1.15rem;
+      overflow-x: auto;
+    }
+    .fx-pad {
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 0.65rem 0.5rem;
+      text-align: center;
+      font-size: 0.78rem;
+      line-height: 1.3;
+    }
+    .fx-pad strong { display: block; color: var(--text); font-size: 0.82rem; margin-top: 0.2rem; }
+    .fx-pad span { font-family: var(--mono); font-size: 0.7rem; color: var(--muted); }
+    .fx-pad.cyan   { border-color: rgba(34, 211, 238, 0.45); background: rgba(34, 211, 238, 0.10); }
+    .fx-pad.blue   { border-color: rgba(59, 130, 246, 0.45); background: rgba(59, 130, 246, 0.12); }
+    .fx-pad.purple { border-color: rgba(168, 85, 247, 0.45); background: rgba(168, 85, 247, 0.12); }
+    .fx-pad.red    { border-color: rgba(239, 68, 68, 0.45);  background: rgba(239, 68, 68, 0.12); }
+    .fx-pad.orange { border-color: rgba(249, 115, 22, 0.45); background: rgba(249, 115, 22, 0.12); }
+    .fx-pad.green  { border-color: rgba(52, 211, 153, 0.45); background: rgba(52, 211, 153, 0.12); }
+    .fx-pad.yellow { border-color: rgba(250, 204, 21, 0.45); background: rgba(250, 204, 21, 0.11); }
 
     .meter-legend {
       display: flex;
@@ -763,6 +790,7 @@
       <nav class="nav-links" aria-label="Primary">
         <a href="#tools">Web Tools</a>
         <a href="#engines">Engines</a>
+        <a href="#perffx">Performance FX</a>
         <a href="#quickstart">Quick Start</a>
         <a href="#controls">Controls</a>
         <a href="#specs">Specs &amp; Source</a>
@@ -775,13 +803,13 @@
     <!-- HERO -->
     <section class="hero">
       <div class="pill-row">
-        <span class="pill cyan">v5.2.7 · BUILDING</span>
+        <span class="pill cyan">v5.2.124 · W6500</span>
         <span class="pill">Novation Circuit Tracks 1.2.1 (build 4486)</span>
         <span class="pill green">Zero Stock Firmware Bytes</span>
       </div>
-      <h1><span class="gradient-text">Dual Native DSP Engines</span> for Circuit Tracks.</h1>
+      <h1><span class="gradient-text">Dual Native DSP Engines</span> + Master FX.</h1>
       <p class="hero-lead">
-        Run <strong>Mutable Instruments Warps (Parasites)</strong> and <strong>Erica Synths LXR-02</strong> side-by-side inside Core 0 DSP56300 P-RAM—while preserving stock <strong>PCM Drums 1–4</strong>, <strong>MIDI Tracks 1–2</strong>, sequences, Master FX, and native pack compatibility.
+        Run <strong>Mutable Instruments Warps (Parasites)</strong>, <strong>Erica Synths LXR-02</strong>, and <strong>7 One-Pad Master Performance FX</strong> directly inside Core 0 DSP56300 P-RAM—while preserving stock <strong>PCM Drums 1–4</strong>, <strong>MIDI Tracks 1–2</strong>, sequences, stock Master Reverb/Delay, and factory packs.
       </p>
 
       <div class="hero-actions">
@@ -800,8 +828,12 @@
           <div class="stat-value">LXR-02 (16-Pad / 6-Voice)</div>
         </div>
         <div class="stat">
+          <div class="stat-label">FX Page Row 4</div>
+          <div class="stat-value">7 One-Pad Master FX</div>
+        </div>
+        <div class="stat">
           <div class="stat-label">DSP56300 P-RAM</div>
-          <div class="stat-value">16,022 / 16,384 w</div>
+          <div class="stat-value">16,087 / 16,384 w</div>
         </div>
         <div class="stat">
           <div class="stat-label">Legal Audit</div>
@@ -873,7 +905,7 @@
         <article class="engine-card">
           <div class="engine-tag">Synth 1 · 4-Voice Synth &amp; Live Audio FX</div>
           <h3>Mutable Instruments Warps (Parasites)</h3>
-          <p class="engine-summary">Poly, mono, legato, or unison synthesizer and real-time audio processor with 64 factory presets and 32 native-pack user slots.</p>
+          <p class="engine-summary">Poly, mono, legato, or unison synthesizer and real-time audio processor with 64 factory presets and 96 native user-pack slots (Pages 1–5; Clear + Pad deletes user slots while factory packs stay untouched).</p>
           <div class="algo-chips">
             <span class="algo-chip">Cross-Fold</span>
             <span class="algo-chip">Ring Mod</span>
@@ -893,7 +925,7 @@
         <article class="engine-card lxr">
           <div class="engine-tag">Synth 2 · 16-Pad Pooled Drum Machine</div>
           <h3>Erica Synths LXR-02</h3>
-          <p class="engine-summary">16 independent drum pads dynamically pooled across 6 universal DSP56300 voices, with 85 factory kits and 11 native-pack user slots.</p>
+          <p class="engine-summary">16 independent drum pads dynamically pooled across 6 universal DSP56300 voices, matched to Warps loudness (−2.5 dB), with 85 factory kits and 11 native user-pack slots (factory packs stay untouched).</p>
           <div class="algo-chips">
             <span class="algo-chip">6 Pooled Voices</span>
             <span class="algo-chip">0.66 ms Anti-Click</span>
@@ -910,6 +942,43 @@
       </div>
     </section>
 
+    <!-- MASTER PERFORMANCE FX -->
+    <section id="perffx">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">FX Page · Row 4 Pads 25–31</div>
+          <h2>7 One-Pad Master Performance FX</h2>
+          <p class="section-sub">The 7 previously empty bottom-right pads on the <strong>FX</strong> page now drive a native Core 0 DSP56300 master effects chain across the full stereo mix right before the stock Master Limiter (Metronome unaffected), tempo-synced to <code>X:$0016</code> BPM inside a <code>341.3 ms</code> SDRAM ring buffer (<code>X:$78000..$7FFFF</code>).</p>
+        </div>
+      </div>
+
+      <div class="fx-pad-strip" aria-label="FX Page Row 4 Performance Pads">
+        <div class="fx-pad"><span>Col 1 (#24)</span><strong>Delay → Rev</strong><span>Stock Send</span></div>
+        <div class="fx-pad cyan"><span>Col 2 (#25)</span><strong>Beat Rep 1/8</strong><span>+26 = 1/32</span></div>
+        <div class="fx-pad blue"><span>Col 3 (#26)</span><strong>Beat Rep 1/16</strong><span>+25 = 1/32</span></div>
+        <div class="fx-pad purple"><span>Col 4 (#27)</span><strong>Slip Rev 1/16</strong><span>Backwards</span></div>
+        <div class="fx-pad red"><span>Col 5 (#28)</span><strong>Tape Stop</strong><span>400 ms Brake</span></div>
+        <div class="fx-pad orange"><span>Col 6 (#29)</span><strong>HP12 Sweep</strong><span>Resonant</span></div>
+        <div class="fx-pad green"><span>Col 7 (#30)</span><strong>Gate 1/16</strong><span>50% Slicer</span></div>
+        <div class="fx-pad yellow"><span>Col 8 (#31)</span><strong>Lo-Fi Crush</strong><span>8 kHz / 7-bit</span></div>
+      </div>
+
+      <div class="highlights-grid">
+        <div class="mini-card">
+          <h4>Tempo-Synced Time FX (25–28)</h4>
+          <p><strong>Beat Repeat 1/8</strong> (Cyan), <strong>1/16</strong> (Blue — hold both <code>25 + 26</code> for <strong>1/32 Hyper-Roll</strong>), <strong>Slip Reverse 1/16</strong> (Purple), and a <code>400 ms</code> <strong>Vinyl Tape Stop</strong> (Red) with click-free pre-roll splices.</p>
+        </div>
+        <div class="mini-card">
+          <h4>Series Filter, Gate &amp; Lo-Fi (29–31)</h4>
+          <p>Stack <strong>Resonant HP12 Sweep</strong> (Orange, <code>41 Hz → 2.8 kHz</code>), <strong>Chopper Gate 1/16</strong> (Green), and <strong>Lo-Fi Crusher</strong> (Yellow, <code>~8 kHz</code> 6x decimation + 7-bit + cubic warmth) in series after any Time FX.</p>
+        </div>
+        <div class="mini-card">
+          <h4>Momentary, Shift-Latch &amp; LED Key</h4>
+          <p>Hold for momentary drops (<strong>Bright White</strong>), press <strong>Shift + Pad</strong> to latch across views (pulsing full color; plain tap unlatches), and leaving FX View auto-releases held momentary pads cleanly.</p>
+        </div>
+      </div>
+    </section>
+
     <!-- QUICK START -->
     <section id="quickstart">
       <div class="section-head">
@@ -923,12 +992,12 @@
         <div class="step-card">
           <div class="step-num">01</div>
           <h3>Download Stock Firmware</h3>
-          <p>Grab official <code>1.2.1 (build 4486)</code> (<code>432,961 B</code>) from <a href="https://components.novationmusic.com/" target="_blank" rel="noopener">Novation Components</a>.</p>
+          <p>Grab official <a href="https://components.novationmusic.com/api/v2/firmwares/168/file" target="_blank" rel="noopener"><code>circuittracks-firmware-4486.syx</code></a> (<code>432,961 B</code>) from Novation Components.</p>
         </div>
         <div class="step-card">
           <div class="step-num">02</div>
           <h3>Patch Locally</h3>
-          <p>Open the <a href="ct_uploader.html">Firmware Patcher &amp; Flasher</a> in Chrome or Edge, load your stock file, and select <strong>v5.2.7</strong> (or <strong>STOCK</strong> to revert).</p>
+          <p>Open the <a href="ct_uploader.html">Firmware Patcher &amp; Flasher</a> in Chrome or Edge, load your stock file, and select <strong>v5.2.124</strong> (or <strong>STOCK</strong> to revert).</p>
         </div>
         <div class="step-card">
           <div class="step-num">03</div>
@@ -981,7 +1050,7 @@
                   <span class="page-badge">+2</span> LFO/Pan/Delay/Rev &nbsp;
                   <span class="page-badge">-1</span> Ext Audio Matrix
                 </td>
-                <td>User pack active → Preset View → <strong>Shift + Save</strong> → Tap Pad (<code>64..95</code>)</td>
+                <td>User pack active → Preset View → <strong>Shift + Save</strong> → Tap Pad (<code>64..159</code>) · <strong>Clear + Tap</strong> deletes user slot (factory packs stay safe)</td>
               </tr>
               <tr>
                 <td><strong>Synth 2 · LXR-02</strong></td>
@@ -993,7 +1062,22 @@
                   <span class="page-badge">-1</span> LFO/X-Mod/Drive &nbsp;
                   <span class="page-badge">-2</span> Mix/Morph
                 </td>
-                <td>User pack active → Preset View → <strong>Shift + Save</strong> → Tap Pad (<code>85..95</code>)</td>
+                <td>User pack active → Preset View → <strong>Shift + Save</strong> → Tap Pad (<code>85..95</code>) · <strong>Clear + Tap</strong> deletes user kit (factory packs stay safe)</td>
+              </tr>
+              <tr>
+                <td><strong>FX Page · Perf FX</strong></td>
+                <td>FX View (Row 4, Pads <code>25..31</code>)</td>
+                <td>
+                  <span class="page-badge">25</span> Rep 1/8 &nbsp;
+                  <span class="page-badge">26</span> Rep 1/16 &nbsp;
+                  <span class="page-badge">25+26</span> 1/32 &nbsp;
+                  <span class="page-badge">27</span> Rev &nbsp;
+                  <span class="page-badge">28</span> Tape Stop &nbsp;
+                  <span class="page-badge">29</span> HP12 Sweep &nbsp;
+                  <span class="page-badge">30</span> Gate &nbsp;
+                  <span class="page-badge">31</span> Crush
+                </td>
+                <td>Hold for momentary · <strong>Shift + Pad</strong> to latch (stacks in series; tap latched pad to unlatch)</td>
               </tr>
             </tbody>
           </table>
@@ -1012,8 +1096,8 @@
 
       <div class="highlights-grid">
         <div class="mini-card">
-          <h4>Native Pack Preset Storage</h4>
-          <p>Stores Warps and LXR user records inside the unused 172-byte padding of stock synth patches. Components hooks keep them intact on pack rewrites.</p>
+          <h4>Safe User-Pack Preset Storage</h4>
+          <p>Updated user preset saving (<code>Shift + Save → Pad</code>) and <code>Clear + Pad</code> delete work cleanly inside user packs and never touch factory packs so they stay safe.</p>
         </div>
         <div class="mini-card">
           <h4>Stock Project Persistence (WL51)</h4>
@@ -1024,14 +1108,18 @@
           <p>Selectable Thru modes (<code>Thru / Out 2 / Merge / Filter</code>), Ch 16 CC 27 crash fix, zero live SPI PCM DMA cracks, and Cortex-M7 I-Cache at reset.</p>
         </div>
         <div class="mini-card">
-          <h4>LED &amp; Mixer Mute Integration</h4>
-          <p>Tracks stock Mixer mute into Warps DSP &amp; Live FX Open gate, preserves stock encoder pulse animations, and maps live octave brightness on Note View pads.</p>
+          <h4>LED Ladder &amp; Mixer Mute Sync</h4>
+          <p>Tracks Mixer mute into Warps DSP &amp; Live FX Open gate, keeps stock encoder pulse animations, and drives tagged S1 octave ladders and FX pad LEDs.</p>
         </div>
       </div>
 
       <details>
-        <summary>View Engineering Changelog (v5.1.5 – v5.2.7)</summary>
+        <summary>View Engineering Changelog (v5.1.5 – v5.2.124)</summary>
         <ul class="changelog-list">
+          <li><strong>v5.2.124 — FX Page One-Pad Master Performance FX:</strong> Adds 7 native DSP56300 master effects on FX Row 4 Pads 25–31 (Beat Repeat <code>1/8 · 1/16 · 1/32</code>, Slip Reverse <code>1/16</code>, Tape Stop, Resonant HP12 Sweep, Chopper Gate <code>1/16</code>, Lo-Fi Crusher) in reclaimed dead P-RAM (<code>P:$22A3..$25B3</code>) + 341 ms SDRAM ring buffer, with Shift-latching and series stacking.</li>
+          <li><strong>v5.2.123 — Octave ladder converter hook &amp; Clear-store routing fix:</strong> Intercepts stock LED converter loop for tagged octave brightness and ensures <code>Clear + Tap</code> deletes only when Clear is actually held.</li>
+          <li><strong>v5.2.109–v5.2.122 — Native user-pack save &amp; slot delete fixes:</strong> Fixes saving into user packs added via Components (factory packs untouched), adds <code>Clear + Tap</code> user slot delete with red flash, and fixes Synth 1 Note View octave ladder branches.</li>
+          <li><strong>v5.2.39–v5.2.43 — Expanded user slots &amp; loudness match:</strong> Expands Warps to 96 user slots (160 total, Pages 1–5), matches LXR-02 loudness to Warps (−2.5 dB), and reads stock sub-view register in Preset View.</li>
           <li><strong>v5.2.7 — LED color diagnostic:</strong> Synth 1 and Synth 2 Page +1 encoder rings temporarily use Cyan to isolate the red-only color failure; Synth 1 Note View octave overlay reads the global UI manager.</li>
           <li><strong>v5.2.6 — Encoder &amp; octave LED brightness markers:</strong> Custom ring and Synth 1 octave-pad brightness share tagged encoding; stock animation codes pass through unchanged.</li>
           <li><strong>v5.2.5 — Encoder ring LED pulse preservation:</strong> Preserves Mixer and stock-view LED pulse behavior alongside custom ring brightness.</li>
@@ -1050,25 +1138,27 @@
       <div class="section-head">
         <div>
           <div class="eyebrow">Verification &amp; Source</div>
-          <h2>Build Metadata (<code>v5.2.7</code>) &amp; Source Audit</h2>
+          <h2>Build Metadata (<code>v5.2.124</code> / <code>W6500</code>) &amp; Source Audit</h2>
         </div>
       </div>
 
       <div class="meter-card">
         <div class="meter-head">
           <strong>Core 0 DSP56300 P-RAM Utilization</strong>
-          <code>16,022 / 16,384 words (97.8% · 16,024 relocated)</code>
+          <code>16,087 / 16,384 words (98.2% · +785 w in reclaimed P:$22A3..$25B3)</code>
         </div>
         <div class="meter-bar" role="img" aria-label="DSP56300 P-RAM usage bar">
-          <div class="meter-seg-stock" title="Stock DSP56300 Core"></div>
-          <div class="meter-seg-warps" title="Warps: 3,038 words"></div>
+          <div class="meter-seg-stock" title="Stock DSP56300 Core (~10,122 w)"></div>
+          <div class="meter-seg-pfx" title="Master Performance FX: 785 words"></div>
+          <div class="meter-seg-warps" title="Warps: 3,103 words"></div>
           <div class="meter-seg-lxr" title="LXR-02: 2,077 words"></div>
         </div>
         <div class="meter-legend">
-          <span><span class="dot" style="background:#475569"></span>Stock Core (~10,907 w)</span>
-          <span><span class="dot" style="background:var(--cyan)"></span>Warps (3,038 w)</span>
+          <span><span class="dot" style="background:#475569"></span>Stock Core (10,122 w)</span>
+          <span><span class="dot" style="background:#a855f7"></span>Perf FX (785 w)</span>
+          <span><span class="dot" style="background:var(--cyan)"></span>Warps (3,103 w)</span>
           <span><span class="dot" style="background:var(--amber)"></span>LXR-02 (2,077 w)</span>
-          <span><span class="dot" style="background:rgba(148,163,184,0.3)"></span>Free (362 w)</span>
+          <span><span class="dot" style="background:rgba(148,163,184,0.3)"></span>Free (297 w)</span>
         </div>
       </div>
 
@@ -1088,30 +1178,30 @@
               <tr>
                 <th>Patched Binary (Local)</th>
                 <td>
-                  <code>438,596 B</code> (<code>0x6b144</code>, end <code>0x0807B144</code>) · CRC32 <code>0x32b580a3</code><br />
+                  <code>440,256 B</code> (<code>0x6b7c0</code>, end <code>0x0807B7C0</code>) · CRC32 <code>0x710b7d38</code><br />
                   <span class="hash-inline" style="margin-top:0.3rem;">
-                    <code>51891df4e0acbce49c9a0426c6584e7c164368181b59a39432ae458f7c62e8c4</code>
-                    <button class="hash-copy" data-copy="51891df4e0acbce49c9a0426c6584e7c164368181b59a39432ae458f7c62e8c4">Copy</button>
+                    <code>476ff5beb0467984970fab0d117891163cc202a7eb8ed16a75353d6ea2b09d9f</code>
+                    <button class="hash-copy" data-copy="476ff5beb0467984970fab0d117891163cc202a7eb8ed16a75353d6ea2b09d9f">Copy</button>
                   </span>
                 </td>
               </tr>
               <tr>
                 <th>Patched SysEx (Local)</th>
                 <td>
-                  <code>603,153 B</code><br />
+                  <code>605,397 B</code><br />
                   <span class="hash-inline" style="margin-top:0.3rem;">
-                    <code>8b12aa0235d87e9a685813a92ef76be05f56cedcb30407dada9302ed8023e953</code>
-                    <button class="hash-copy" data-copy="8b12aa0235d87e9a685813a92ef76be05f56cedcb30407dada9302ed8023e953">Copy</button>
+                    <code>3f867424f717df7dfeac0a97fe5ad058cf5180cde03879ec88ea590a3d07e777</code>
+                    <button class="hash-copy" data-copy="3f867424f717df7dfeac0a97fe5ad058cf5180cde03879ec88ea590a3d07e777">Copy</button>
                   </span>
                 </td>
               </tr>
               <tr>
                 <th>STM32 Flash Layout</th>
-                <td>ARM Hooks <code>3,954 B</code> (<code>0x0805D000</code>) · C Engine <code>69,168 B</code> (<code>0x0805E000</code>) · M7 Reset/ICache <code>82 B</code> · Ext Hooks <code>1,784 B</code> (<code>0x0807AA4C..0x0807B144</code>)</td>
+                <td>ARM Hooks <code>4,090 B</code> (<code>0x0805D000</code>) · C Engine <code>70,128 B</code> (<code>0x0805E000</code>) · M7 Reset/ICache <code>82 B</code> · Ext Hooks <code>2,286 B</code> (<code>0x0807AED0..0x0807B7C0</code>)</td>
               </tr>
               <tr>
                 <th>Patcher Delta Audit</th>
-                <td><code>copy=348,395 B</code> · <code>fill=712 B</code> · <code>add=89,489 B</code> · <code>leaks8=0</code> · <code>unchanged_stock=0</code> · <code>unchanged_dsp=0</code></td>
+                <td><code>copy=346,321 B</code> · <code>fill=570 B</code> · <code>add=93,365 B</code> · <code>leaks8=0</code> · <code>unchanged_stock=0</code> · <code>unchanged_dsp=0</code></td>
               </tr>
             </tbody>
           </table>
@@ -1137,7 +1227,7 @@ python3 tools/make_patch_uploader.py --audit ct_uploader.html \
   --expect-syx build/dual_drum/circuittracks-4486-dual-drum.syx
 
 # 4. Optional emulation suite (requires capstone, unicorn, ext/bin/dsptool)
-python3 tools/emu_warps_dsp.py && python3 tools/emu_lxr_dsp.py
+python3 tools/emu_perf_fx_dsp.py && python3 tools/emu_warps_dsp.py && python3 tools/emu_lxr_dsp.py
 python3 tools/emu_dual_drum.py && python3 tools/emu_dual_exec.py</code></pre>
         </div>
       </details>
@@ -1159,7 +1249,7 @@ python3 tools/emu_dual_drum.py && python3 tools/emu_dual_exec.py</code></pre>
           <h4>Upstream Documentation</h4>
           <ul>
             <li><a href="https://components.novationmusic.com/" target="_blank" rel="noopener">Novation Components (Stock 4486 Firmware)</a></li>
-            <li><a href="https://mutable-instruments.net/modules/warps/manual/" target="_blank" rel="noopener">Mutable Instruments Warps Manual</a></li>
+            <li><a href="https://pichenettes.github.io/mutable-instruments-documentation/modules/warps/manual/" target="_blank" rel="noopener">Mutable Instruments Warps Manual</a></li>
             <li><a href="https://mqtthiqs.github.io/parasites/warps.html" target="_blank" rel="noopener">Warps Parasites Documentation</a></li>
             <li><a href="https://www.ericasynths.lv/shop/standalone-instruments-1/lxr-02-drum-synthesizer/" target="_blank" rel="noopener">Erica Synths LXR-02 Product &amp; Manual</a></li>
           </ul>
