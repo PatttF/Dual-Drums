@@ -90,6 +90,7 @@ static uint8_t mixer_mute_synced;
 #define PFX_RAM_LATCH    0x20046033u
 #define PFX_RAM_TIME     0x20046034u
 static uint32_t pfx_shadow;
+#define STOCK_S1_MODE (*((volatile const uint8_t *)0x20046035u) != 0u)
 
 static uint32_t compute_pfx_ctrl(uint8_t held, uint8_t latch, uint8_t last_time)
 {
@@ -128,6 +129,8 @@ static void sync_warps_mixer_mute(void)
         warps_dirty = 1u;
     }
 }
+#else
+#define STOCK_S1_MODE (0)
 #endif
 
 #ifndef HOST_TEST
@@ -280,6 +283,7 @@ __attribute__((used))
 void de_note_event(uint32_t track, uint32_t note, uint32_t vel)
 {
     ensure_bss_init();
+    if (STOCK_S1_MODE && track == 0u) return;
     if (track == 0u) {
         if (vel > 0u) warps_note_on((uint8_t)note, (uint8_t)vel);
         else warps_note_off((uint8_t)note);
@@ -294,6 +298,7 @@ __attribute__((used))
 uint8_t de_knob(uint32_t track, int32_t page, uint32_t voice, uint32_t knob, int32_t delta, uint32_t shift)
 {
     ensure_bss_init();
+    if (STOCK_S1_MODE && track == 0u) return 0u;
     if (track == 0u) {
         if (delta != 0) warps_dirty = 1u;
         return warps_knob((int8_t)page, (uint8_t)knob, delta, (uint8_t)shift);
@@ -309,6 +314,7 @@ __attribute__((used))
 void de_load_preset(uint32_t track, uint32_t preset_idx)
 {
     ensure_bss_init();
+    if (STOCK_S1_MODE && track == 0u) return;
     if (track == 0u) {
         warps_load_preset(preset_idx);
         warps_dirty = 1u;
@@ -330,6 +336,7 @@ uint32_t de_midi_cc(uint32_t track, uint32_t cc, uint32_t val, uint32_t aux)
 {
     uint32_t r = 0u;
     ensure_bss_init();
+    if (STOCK_S1_MODE && track == 0u) return 0u;
     if (track == 0u) {
         r = warps_midi_cc((uint8_t)cc, (uint8_t)val, (int8_t)(aux & 0xFFu));
         if (r != 0u) warps_dirty = 1u;
@@ -381,6 +388,11 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
             uint32_t k = dsp_boot_idx - BOOT_LUT_SVF_END;
             if (k == 0u) {
                 lxr_mark_all_dirty();
+                if (STOCK_S1_MODE) {
+                    lxr_fill_dsp_state(&dsp_cur[WARPS_STATE_WORDS]);
+                    dsp_boot_idx = BOOT_LUT_SVF_END + WARPS_STATE_WORDS;
+                    continue;
+                }
                 warps_fill_dsp_state(&dsp_cur[0]);
                 lxr_fill_dsp_state(&dsp_cur[WARPS_STATE_WORDS]);
             }
@@ -390,14 +402,20 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
             out_pairs[2u * n + 1u] = dsp_shadow[k];
             n++;
         } else {
-            /* Arm W_MAGIC (0x3360 = 0x55AA55) and LXR_MAGIC (0x3500 = 0xAA55AA) together */
-            if (n + 2u > max_pairs) break;
-            out_pairs[2u * n]      = 0x3360u;
-            out_pairs[2u * n + 1u] = 0x55AA55u;
-            n++;
-            out_pairs[2u * n]      = 0x3500u;
-            out_pairs[2u * n + 1u] = 0xAA55AAu;
-            n++;
+            if (STOCK_S1_MODE) {
+                out_pairs[2u * n]      = 0x3500u;
+                out_pairs[2u * n + 1u] = 0xAA55AAu;
+                n++;
+            } else {
+                /* Arm W_MAGIC (0x3360 = 0x55AA55) and LXR_MAGIC (0x3500 = 0xAA55AA) together */
+                if (n + 2u > max_pairs) break;
+                out_pairs[2u * n]      = 0x3360u;
+                out_pairs[2u * n + 1u] = 0x55AA55u;
+                n++;
+                out_pairs[2u * n]      = 0x3500u;
+                out_pairs[2u * n + 1u] = 0xAA55AAu;
+                n++;
+            }
             dsp_boot_idx = BOOT_DONE;
             warps_dirty = 0u;
             lxr_dirty = 0u;
@@ -424,7 +442,7 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
 #endif
 
     #ifndef HOST_TEST
-    sync_warps_mixer_mute();
+    if (!STOCK_S1_MODE) sync_warps_mixer_mute();
     {
         uint8_t held  = *((volatile const uint8_t *)(uintptr_t)PFX_RAM_HELD);
         uint8_t latch = *((volatile const uint8_t *)(uintptr_t)PFX_RAM_LATCH);
@@ -439,7 +457,7 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
     }
     #endif
 
-    do_w = (warps_dirty || (tick_changed && warps_has_active_lfo())) ? 1u : 0u;
+    do_w = (!STOCK_S1_MODE && (warps_dirty || (tick_changed && warps_has_active_lfo()))) ? 1u : 0u;
     do_l = (lxr_dirty || (tick_changed && lxr_has_active_mod())) ? 1u : 0u;
     if (!do_w && !do_l && !pending_tx)
         return n;
@@ -522,7 +540,7 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
     }
 
     /* Pass A2: Warps atomic voice flush (off=1..5 before off=0 WV_TRIG) */
-    for (vidx = 0u; vidx < 4u && n < max_pairs; vidx++) {
+    for (vidx = 0u; !STOCK_S1_MODE && vidx < 4u && n < max_pairs; vidx++) {
         uint32_t base = 34u + 6u * vidx;
         uint32_t trig = dsp_cur[base] & 0xFFFFFFu;
         if (trig != dsp_shadow[base]) {
@@ -550,7 +568,7 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
     }
 
     /* Pass A3: Remaining high-priority non-trig voice params (skip slots with deferred LV_TRIG) */
-    for (vidx = 0u; vidx < 4u && n < max_pairs; vidx++) {
+    for (vidx = 0u; !STOCK_S1_MODE && vidx < 4u && n < max_pairs; vidx++) {
         uint32_t base = 34u + 6u * vidx;
         uint32_t off;
         for (off = 1u; off < 6u && n < max_pairs; off++) {
@@ -596,6 +614,7 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
         uint32_t idx = dsp_rr_cursor + i;
         uint32_t v;
         if (idx >= TOTAL_STATE_WORDS) idx -= TOTAL_STATE_WORDS;
+        if (STOCK_S1_MODE && idx < WARPS_STATE_WORDS) continue;
         v = dsp_cur[idx] & 0xFFFFFFu;
         if (v == dsp_shadow[idx]) continue;
         if (idx >= WARPS_STATE_WORDS + 1u) {
@@ -737,22 +756,26 @@ __attribute__((used))
 void de_project_load(const uint8_t *tail1000)
 {
     ensure_bss_init();
-    warps_reset_perf_state();
+    if (!STOCK_S1_MODE) warps_reset_perf_state();
     if (tail1000 && tail1000[0] == 'W' && tail1000[1] == 'L' && tail1000[2] == '5' && tail1000[3] == '1') {
         uint32_t total_len = (uint32_t)tail1000[4] | ((uint32_t)tail1000[5] << 8);
         uint16_t want_crc  = (uint16_t)tail1000[6] | ((uint16_t)tail1000[7] << 8);
         if (total_len >= 56u && total_len <= 992u && crc16_ccitt(tail1000 + 8u, total_len) == want_crc) {
-            warps_set_state(tail1000 + 8u);
+            if (!STOCK_S1_MODE) {
+                warps_set_state(tail1000 + 8u);
+                warps_dirty = 1u;
+            }
             lxr_deserialize_project(tail1000 + 60u, total_len - 52u);
-            warps_dirty = 1u;
             lxr_dirty = 1u;
             telem_force = 1u;
             return;
         }
     }
-    warps_load_preset(0u);
+    if (!STOCK_S1_MODE) {
+        warps_load_preset(0u);
+        warps_dirty = 1u;
+    }
     lxr_load_kit(0u);
-    warps_dirty = 1u;
     lxr_dirty = 1u;
     telem_force = 1u;
 }
@@ -908,7 +931,7 @@ static void pack_scan_current(void)
     for (bank = 0u; bank <= PACK_LXR_BANK_FIRST + PACK_LXR_BANKS - 1u; bank++) {
         uint32_t row;
         if (!pack_read_bank(pack_id, (uint8_t)bank, &size) || size == 0u) continue;
-        if (bank < PACK_WARPS_BANKS) {
+        if (!STOCK_S1_MODE && bank < PACK_WARPS_BANKS) {
             for (row = 0u; row < 8u; row++) {
                 uint32_t slot = PACK_WARPS_FIRST + bank * 8u + row;
                 const uint8_t *record = pack_bank + row * PACK_PATCH_STRIDE + PACK_PAD_OFFSET;
@@ -1388,12 +1411,14 @@ uint32_t de_sd_preset_op(uint32_t op, uint32_t track, uint32_t slot)
         return sd_present || (pack_scanned_id != 0u && pack_scanned_id < 32u);
     }
     if (op == 3u) {
+        if (STOCK_S1_MODE && track == 0u) return 0u;
         if (track > 1u || slot >= 160u) return 0u;  /* v5.2.43: expanded from 96 to 160 */
         pack_ensure_scanned();
         const uint32_t *m = (track == 0u) ? sd_mask_w : sd_mask_l;
         const uint32_t *pm = (track == 0u) ? pack_mask_w : pack_mask_l;
         return pack_slot_present(m, slot) || pack_slot_present(pm, slot);
     }
+    if (STOCK_S1_MODE && track == 0u) return 1u;
     if (track > 1u || slot >= 160u) return 1u;      /* v5.2.43: expanded from 96 to 160 */
     pack_ensure_scanned();
     if (op == 1u) {
@@ -1561,17 +1586,18 @@ uint32_t de_telemetry_poll(uint8_t *out_syx, uint32_t force)
         web_trk_ovr = 0xFFu;
     prev_hw_trk = hw_trk;
 
-    if (web_trk_ovr == 0u || web_trk_ovr == 1u || (web_trk_ovr >= 4u && web_trk_ovr <= 7u)) {
+    if ((!STOCK_S1_MODE && web_trk_ovr == 0u) || web_trk_ovr == 1u || (web_trk_ovr >= 4u && web_trk_ovr <= 7u)) {
         qtrk = web_trk_ovr;
-    } else if (hw_trk == 0u || hw_trk == 1u || (hw_trk >= 4u && hw_trk <= 7u)) {
+    } else if ((!STOCK_S1_MODE && hw_trk == 0u) || hw_trk == 1u || (hw_trk >= 4u && hw_trk <= 7u)) {
         qtrk = hw_trk;
         last_synth_trk = hw_trk;
     } else {
-        qtrk = (last_synth_trk == 1u || (last_synth_trk >= 4u && last_synth_trk <= 7u)) ? last_synth_trk : 0u;
+        qtrk = (last_synth_trk == 1u || (last_synth_trk >= 4u && last_synth_trk <= 7u)) ? last_synth_trk : (STOCK_S1_MODE ? 1u : 0u);
     }
 
+    if (STOCK_S1_MODE) { ext_src = 0u; ext_mode = 0u; }
     flags = (sd_present ? 1u : 0u)
-          | ((s1_pre < 160u && (((sd_mask_w[s1_pre >> 5] | pack_mask_w[s1_pre >> 5]) >> (s1_pre & 31u)) & 1u)) ? 2u : 0u)
+          | ((!STOCK_S1_MODE && s1_pre < 160u && (((sd_mask_w[s1_pre >> 5] | pack_mask_w[s1_pre >> 5]) >> (s1_pre & 31u)) & 1u)) ? 2u : 0u)
           | ((s2_pre < 160u && (((sd_mask_l[s2_pre >> 5] | pack_mask_l[s2_pre >> 5]) >> (s2_pre & 31u)) & 1u)) ? 4u : 0u)
           | ((uint8_t)((qtrk & 7u) << 3))
           | ((web_trk_ovr != 0xFFu) ? 64u : 0u);
@@ -1646,7 +1672,7 @@ uint32_t de_telemetry_rx(const uint8_t *buf, uint32_t len)
     }
     if (cmd == 0x02u && len >= 12u) {
         uint8_t trk = buf[5], pg2 = buf[6], vc = buf[7], kb = buf[8], val = buf[9], sh = buf[10];
-        if (trk == 0u && kb < 8u && pg2 >= 1u && pg2 <= 4u) {
+        if (!STOCK_S1_MODE && trk == 0u && kb < 8u && pg2 >= 1u && pg2 <= 4u) {
             warps_set_knob_raw((int8_t)((int32_t)pg2 - 2), kb, val, sh & 1u);
             warps_dirty = 1u;
             telem_force = 1u;
@@ -1661,7 +1687,7 @@ uint32_t de_telemetry_rx(const uint8_t *buf, uint32_t len)
         uint8_t trk = buf[5], pg2 = buf[6], vc = buf[7];
 #ifndef HOST_TEST
         volatile uint8_t *rs = (volatile uint8_t *)0x20046000u;
-        if (trk == 0u && pg2 >= 1u && pg2 <= 4u) rs[0x04u] = (uint8_t)((int32_t)pg2 - 2);
+        if (!STOCK_S1_MODE && trk == 0u && pg2 >= 1u && pg2 <= 4u) rs[0x04u] = (uint8_t)((int32_t)pg2 - 2);
         else if (trk == 1u && pg2 <= 4u) {
             rs[0x07u] = (uint8_t)((int32_t)pg2 - 2);
             rs[0x08u] = vc & 15u;
@@ -1674,7 +1700,7 @@ uint32_t de_telemetry_rx(const uint8_t *buf, uint32_t len)
     }
     if (cmd == 0x04u && len >= 7u) {
         uint8_t ovr = buf[5];
-        if (ovr == 0u || ovr == 1u || (ovr >= 4u && ovr <= 7u)) {
+        if ((!STOCK_S1_MODE && ovr == 0u) || ovr == 1u || (ovr >= 4u && ovr <= 7u)) {
             web_trk_ovr = ovr;
             telem_force = 1u;
         } else if (ovr == 0x7Fu) {
