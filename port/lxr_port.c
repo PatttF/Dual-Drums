@@ -212,6 +212,10 @@ void lxr_mark_all_dirty(void)
     lxr_slot_dirty = 0x3Fu;
 }
 
+/* Shift+pad drum mute bitmask (drums 0..15). ARM maintains it in RAM_STATE
+ * 0x20046036; de_sync_dsp mirrors it here and marks all slots dirty on change. */
+uint16_t lxr_mute_mask;
+
 #define MOD_ATK_MAX 120u
 #define MOD_DEC_MAX 120u
 
@@ -1262,6 +1266,10 @@ void lxr_note_event(uint8_t note, uint8_t vel)
         return;
     }
 
+    /* Shift+pad drum mute: muted drums never start a new voice (existing
+     * rings are silenced by the LV_VOL gate in lxr_fill_dsp_state). */
+    if (lxr_mute_mask & (uint16_t)(1u << pad)) return;
+
     if (vel > 127u) vel = 127u;
 
     /* Choke any OTHER sounding slot with matching non-zero choke group */
@@ -1844,6 +1852,7 @@ void lxr_fill_dsp_state(uint32_t *dst)
         vd[26] = (uint32_t)clamp32((int32_t)(d_rate << 7), 0x010000, 0x7FFFFF);     /* LV_DECIM (+27) */
         vd[27] = v->bits ? (0xFFFFFFu & ~((1u << (v->bits + 4u)) - 1u)) : 0xFFFFFFu;/* LV_BITS (+28) */
         vd[28] = (uint32_t)(((int32_t)v->tilt - 64) * 0x018000) & 0xFFFFFFu;        /* LV_TILT (+29) */
+        if (lxr_mute_mask & (uint16_t)(1u << pad)) g_vol = 0u;                      /* Shift+pad drum mute */
         vd[29] = (uint32_t)clamp32((int32_t)(g_vol << 8), 0, 0x7FFFFF);             /* LV_VOL (+30) */
         vd[30] = (uint32_t)clamp32((int32_t)v->pan_l << 9, 0, 0x7FFFFF);            /* LV_PAN_L (+31) */
         vd[31] = (uint32_t)clamp32((int32_t)v->pan_r << 9, 0, 0x7FFFFF);            /* LV_PAN_R (+32) */

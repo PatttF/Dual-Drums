@@ -75,8 +75,44 @@ static uint32_t dsp_rr_cursor;
 static uint32_t sync_last_ms;
 static uint8_t  warps_dirty;
 static uint8_t  lxr_dirty;
+static uint16_t lxr_mute_shadow;
 static uint8_t  pending_tx;
 static uint8_t  sync_has_tick;
+
+/* Per-drum sample start/end (hardware K3/K5 & web SysEx cmd 0x05).
+ * Streams normalized Q23 [start, end] pairs into dedicated Core 0 X-RAM
+ * mailbox X:$3730..$3737 (read by drum_se_hook at P:$20D7), leaving stock
+ * X:$00A3 sample indices and X:$1D8D pack sample tables 100% untouched. */
+#define DRUM_SE_DSP_BASE 0x3730u
+static uint32_t drum_se_raw[4][2]; /* Q23 mailbox values: [drum][0=start, 1=end] */
+static uint8_t  drum_se_ui[4][2];  /* UI 0..127 echo, streamed back in telemetry */
+static uint8_t  drum_se_set;       /* bit i: drum i should be flushed to Core 0 */
+static uint8_t  drum_se_dirty;     /* raw changed since last flush to Core 0 */
+
+static uint32_t drum_se_to_q23(uint32_t slot, uint32_t ui)
+{
+    uint32_t u = ui & 0x7Fu;
+    if (slot == 0u)
+        return u << 16; /* 0 -> 0, 64 -> 0x400000, 127 -> 0x7F0000 */
+    return (u >= 127u) ? 0x7FFFFFu : ((u + 1u) << 16); /* 127 -> full 0x7FFFFF */
+}
+
+/* Probe (web SysEx cmd 0x06/0x08): direct X-space read/write against Core 0,
+ * used to calibrate drum mailbox semantics on hardware. All zero-init (.bss).
+ * cmd 0x06 stages a raw write; de_sync_dsp emits it as the first pair of the
+ * tick. cmd 0x08 stages a read; de_sync_dsp executes it at the top of the tick
+ * (same svc context as the watchdog's own DSP_READ_X) and de_telemetry_poll
+ * publishes the low/mid result bytes via pkt[24]/pkt[32]. */
+#define DSP_READ_X_ADDR 0x08029344u /* stock dsp_read_x(core, addr16) -> word24 << 8 (verified in stock disasm: callers lsrs #8) */
+static uint32_t probe_write_addr;
+static uint32_t probe_write_val;
+static uint8_t  probe_write_pending;
+static uint32_t probe_read_addr;
+static uint8_t  probe_read_pending;
+static uint32_t probe_result;       /* last readback word (low/mid bytes published) */
+static uint8_t  probe_result_valid;
+static uint8_t  telem_force;        /* defined with the telemetry state below */
+
 #ifndef HOST_TEST
 /* Circuit Tracks Mixer view's track-0 mute byte (Synth 1). */
 #define MIX_VIEW_ADDR 0x200447D4u
@@ -90,6 +126,12 @@ static uint8_t mixer_mute_synced;
 #define PFX_RAM_LATCH    0x20046033u
 #define PFX_RAM_TIME     0x20046034u
 static uint32_t pfx_shadow;
+static uint8_t  dub_throw_active;
+static uint8_t  dub_throw_idx;
+static const uint16_t STOCK_DLY_SEND_X[8] = {
+    0x00E7u, 0x00E8u, 0x00ACu, 0x00B6u, 0x00C0u, 0x00CAu, 0x00E9u, 0x00EAu
+};
+static uint8_t stock_param_get(uint32_t grp, uint32_t idx);
 #define STOCK_S1_MODE (*((volatile const uint8_t *)0x20046035u) != 0u)
 
 static uint32_t compute_pfx_ctrl(uint8_t held, uint8_t latch, uint8_t last_time)
@@ -237,6 +279,7 @@ static int lxr_slot_params_clean(uint32_t base)
 }
 
 void lxr_mark_all_dirty(void);
+extern uint16_t lxr_mute_mask;
 static uint16_t dsp_addr_lut[TOTAL_STATE_WORDS];
 #define BSS_SENTINEL 0x57353135u
 static uint8_t web_trk_ovr;
@@ -261,8 +304,24 @@ void de_init(void)
     lxr_dirty = 1u;
     pending_tx = 0u;
     sync_has_tick = 0u;
+    memset(drum_se_raw, 0, sizeof(drum_se_raw));
+    memset(drum_se_ui, 0, sizeof(drum_se_ui));
+    /* "No trim" defaults: start = 0, end = full (127 UI / raw). The end slot
+     * must default here so the telemetry echo matches the page's boot state
+     * and an untouched end slot streams its full value once a drum becomes
+     * user-set (otherwise touching Start alone would stream End = 0). */
+    for (i = 0u; i < 4u; i++) {
+        drum_se_ui[i][0]  = 0u;
+        drum_se_ui[i][1]  = 127u;
+        drum_se_raw[i][0] = 0u;
+        drum_se_raw[i][1] = 0x7FFFFFu;
+    }
+    drum_se_set = 0u;
+    drum_se_dirty = 0u;
 #ifndef HOST_TEST
     pfx_shadow = 0xFFFFFFFFu;
+    dub_throw_active = 0u;
+    dub_throw_idx = 8u;
 #endif
     warps_init();
     lxr_init();
@@ -294,6 +353,10 @@ void de_note_event(uint32_t track, uint32_t note, uint32_t vel)
     }
 }
 
+static uint8_t stock_param_get(uint32_t grp, uint32_t idx);
+static void    stock_param_set(uint32_t grp, uint32_t idx, uint32_t val);
+static uint8_t stock_drum_get(uint32_t idx);
+
 __attribute__((used))
 uint8_t de_knob(uint32_t track, int32_t page, uint32_t voice, uint32_t knob, int32_t delta, uint32_t shift)
 {
@@ -306,6 +369,36 @@ uint8_t de_knob(uint32_t track, int32_t page, uint32_t voice, uint32_t knob, int
     if (track == 1u) {
         if (delta != 0) lxr_dirty = 1u;
         return lxr_knob((int8_t)page, (uint8_t)voice, (uint8_t)knob, delta, (uint8_t)shift);
+    }
+    if (track >= 4u && track <= 7u) {
+        uint32_t d = track - 4u;
+        int32_t step = delta * (shift ? 1 : 2);
+        if (knob == 0u) {
+            int32_t v = (int32_t)stock_drum_get(7u * d + 1u);
+            if (delta != 0) {
+                v += step;
+                if (v < 0) v = 0;
+                if (v > 127) v = 127;
+                stock_param_set(0x10u, 7u * d + 1u, (uint32_t)v);
+                telem_force = 1u;
+            }
+            return (uint8_t)v;
+        }
+        if (knob == 2u || knob == 4u) {
+            uint32_t slot = (knob == 2u) ? 0u : 1u;
+            int32_t v = (int32_t)drum_se_ui[d][slot];
+            if (delta != 0) {
+                v += step;
+                if (v < 0) v = 0;
+                if (v > 127) v = 127;
+                drum_se_ui[d][slot]  = (uint8_t)v;
+                drum_se_raw[d][slot] = drum_se_to_q23(slot, (uint32_t)v);
+                drum_se_set |= (uint8_t)(1u << d);
+                drum_se_dirty = 1u;
+                telem_force = 1u;
+            }
+            return drum_se_ui[d][slot];
+        }
     }
     return 0;
 }
@@ -359,12 +452,40 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
     ensure_bss_init();
 
 #ifndef HOST_TEST
+    /* Probe readback (web SysEx cmd 0x08): runs at the top of the tick —
+     * same svc context as the watchdog's own DSP_READ_X calls — so the
+     * result reflects Core 0 state before this tick's pairs are streamed.
+     * de_telemetry_poll publishes the low/mid result bytes via pkt[24]/[32]
+     * and telem_force guarantees the packet actually goes out. */
+    if (probe_read_pending) {
+        probe_read_pending = 0u;
+        {
+            uint32_t (*read_x)(uint32_t, uint32_t) =
+                (uint32_t (*)(uint32_t, uint32_t))(uintptr_t)DSP_READ_X_ADDR;
+            /* dsp_read_x returns the 24-bit Core 0 word MSB-aligned (bits [31:8],
+             * low byte unused) — same layout the write path expects (the hook
+             * pre-shifts val<<8 for DSP_WRITE_X). Verified against stock callers:
+             * 0x08021814 and 0x080290FA both do lsrs #8 on the result, and the
+             * busy-poll loops compare against 0x80000000 (bit 31 only reachable
+             * in the MSB-aligned layout). >> 8 recovers the bare word. */
+            probe_result = (read_x(0u, probe_read_addr) >> 8) & 0xFFFFFFu;
+        }
+        probe_result_valid = 1u;
+        telem_force = 1u;
+    }
+#endif
+
+#ifndef HOST_TEST
     /* If c_bulk_leave reset O_RING_INIT (0x20046011) to 0 after a sample-pack upload or
      * DSP Mode-1 -> Mode-0 reload, re-stream LUTs, mailbox state, and magic words from 0. */
     if (*((volatile const uint8_t *)0x20046011u) == 0u && dsp_boot_idx == BOOT_DONE) {
         dsp_boot_idx = 0u;
         pfx_shadow = 0xFFFFFFFFu;
+        dub_throw_active = 0u;
+        dub_throw_idx = 8u;
         lxr_mark_all_dirty();
+        /* Core 0 reload cleared X:$3730..$3737: re-stream every user-set drum. */
+        drum_se_dirty = drum_se_set ? 1u : 0u;
     }
 #endif
 
@@ -426,6 +547,15 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
     if (dsp_boot_idx < BOOT_DONE || n >= max_pairs)
         return n;
 
+    /* Probe write (web SysEx cmd 0x06): highest priority — emit the staged
+     * raw X-space write before every other pair this tick. */
+    if (probe_write_pending) {
+        probe_write_pending = 0u;
+        out_pairs[2u * n]      = probe_write_addr & 0xFFFFFFu;
+        out_pairs[2u * n + 1u] = probe_write_val & 0xFFFFFFu;
+        n++;
+    }
+
 #ifndef HOST_TEST
     {
         uint32_t cur_ms = *((volatile const uint32_t *)0x2000081Cu);
@@ -448,6 +578,22 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
         uint8_t latch = *((volatile const uint8_t *)(uintptr_t)PFX_RAM_LATCH);
         uint8_t ptime = *((volatile const uint8_t *)(uintptr_t)PFX_RAM_TIME);
         uint32_t ctrl = compute_pfx_ctrl(held, latch, ptime);
+        if (STOCK_S1_MODE) {
+            uint8_t throw_on = ((ctrl & 0x40u) != 0u) ? 1u : 0u;
+            ctrl &= ~0x4040u;
+            if (throw_on != dub_throw_active) {
+                dub_throw_active = throw_on;
+                dub_throw_idx = 0u;
+            }
+            while (dub_throw_idx < 8u && n < max_pairs) {
+                uint32_t i_tx = dub_throw_idx++;
+                uint32_t base_v = stock_param_get(0x20u, 0x0Bu + i_tx);
+                uint32_t send_v = dub_throw_active ? (base_v > 108u ? base_v : 108u) : base_v;
+                out_pairs[2u * n]      = (uint32_t)STOCK_DLY_SEND_X[i_tx];
+                out_pairs[2u * n + 1u] = (send_v & 127u) << 14;
+                n++;
+            }
+        }
         if (ctrl != pfx_shadow && n < max_pairs) {
             pfx_shadow = ctrl;
             out_pairs[2u * n]      = PFX_DSP_CTRL_X;
@@ -455,7 +601,38 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
             n++;
         }
     }
+    {
+        /* Shift+pad drum mute mask (RAM_STATE 0x20046036): push LV_VOL gate
+         * on change so muted drums go silent (and unmuted ones resume). */
+        uint16_t mm = (uint16_t)*((volatile const uint16_t *)0x20046036u);
+        if (mm != lxr_mute_shadow) {
+            lxr_mute_shadow = mm;
+            lxr_mute_mask   = mm;
+            lxr_dirty       = 1u;
+            lxr_mark_all_dirty();
+        }
+    }
     #endif
+
+    /* Per-drum sample start/end (hardware K3/K5 & web SysEx cmd 0x05):
+     * stream normalized Q23 [start, end] pairs to X:$3730..$3737, read by
+     * drum_se_hook at P:$20D7. Stock X:$00A3 and X:$1D8D stay untouched. */
+    if (drum_se_dirty) {
+        drum_se_dirty = 0u;
+        for (i = 0u; i < 4u; i++) {
+            if (!(drum_se_set & (1u << i))) continue;
+            if (n + 2u > max_pairs) {
+                drum_se_dirty = 1u; /* out of room: retry next sync tick */
+                break;
+            }
+            out_pairs[2u * n]      = DRUM_SE_DSP_BASE + 2u * i;      /* start_q23 */
+            out_pairs[2u * n + 1u] = drum_se_raw[i][0] & 0xFFFFFFu;
+            n++;
+            out_pairs[2u * n]      = DRUM_SE_DSP_BASE + 2u * i + 1u; /* end_q23 */
+            out_pairs[2u * n + 1u] = drum_se_raw[i][1] & 0xFFFFFFu;
+            n++;
+        }
+    }
 
     do_w = (!STOCK_S1_MODE && (warps_dirty || (tick_changed && warps_has_active_lfo()))) ? 1u : 0u;
     do_l = (lxr_dirty || (tick_changed && lxr_has_active_mod())) ? 1u : 0u;
@@ -664,8 +841,19 @@ void de_project_save(uint8_t *tail1000)
     if (!tail1000) return;
 
     warps_get_state(tail1000 + 8u);
-    lxr_len = lxr_serialize_project(tail1000 + 60u, 1000u - 60u);
+    lxr_len = lxr_serialize_project(tail1000 + 60u, 1000u - 60u - 10u);
     total_len = 52u + lxr_len;
+    if (60u + lxr_len + 10u <= 1000u) {
+        uint32_t d;
+        uint8_t *ds = tail1000 + 60u + lxr_len;
+        ds[0] = 'D';
+        ds[1] = 'S';
+        for (d = 0u; d < 4u; d++) {
+            ds[2u + 2u * d] = drum_se_ui[d][0] & 0x7Fu;
+            ds[3u + 2u * d] = drum_se_ui[d][1] & 0x7Fu;
+        }
+        total_len += 10u;
+    }
     crc = crc16_ccitt(tail1000 + 8u, total_len);
     tail1000[0] = 'W';
     tail1000[1] = 'L';
@@ -677,7 +865,6 @@ void de_project_save(uint8_t *tail1000)
     tail1000[7] = (uint8_t)((crc >> 8) & 0xFFu);
 }
 
-static uint8_t telem_force;
 static uint8_t last_synth_trk;
 static uint32_t sd_mask_w[3];
 static uint32_t sd_mask_l[3];
@@ -755,17 +942,41 @@ static uint32_t pack_host_dispatch(uint32_t op, pack_item_t *item,
 __attribute__((used))
 void de_project_load(const uint8_t *tail1000)
 {
+    uint32_t d;
     ensure_bss_init();
+    for (d = 0u; d < 4u; d++) {
+        drum_se_ui[d][0]  = 0u;
+        drum_se_ui[d][1]  = 127u;
+        drum_se_raw[d][0] = 0u;
+        drum_se_raw[d][1] = 0x7FFFFFu;
+    }
+    drum_se_set = 0x0Fu;
+    drum_se_dirty = 1u;
     if (!STOCK_S1_MODE) warps_reset_perf_state();
     if (tail1000 && tail1000[0] == 'W' && tail1000[1] == 'L' && tail1000[2] == '5' && tail1000[3] == '1') {
         uint32_t total_len = (uint32_t)tail1000[4] | ((uint32_t)tail1000[5] << 8);
         uint16_t want_crc  = (uint16_t)tail1000[6] | ((uint16_t)tail1000[7] << 8);
         if (total_len >= 56u && total_len <= 992u && crc16_ccitt(tail1000 + 8u, total_len) == want_crc) {
+            uint32_t lxr_len = total_len - 52u;
+            if (lxr_len >= 10u) {
+                const uint8_t *ds = tail1000 + 8u + total_len - 10u;
+                if (ds[0] == 'D' && ds[1] == 'S') {
+                    for (d = 0u; d < 4u; d++) {
+                        uint8_t s0 = ds[2u + 2u * d] & 0x7Fu;
+                        uint8_t s1 = ds[3u + 2u * d] & 0x7Fu;
+                        drum_se_ui[d][0]  = s0;
+                        drum_se_ui[d][1]  = s1;
+                        drum_se_raw[d][0] = drum_se_to_q23(0u, s0);
+                        drum_se_raw[d][1] = drum_se_to_q23(1u, s1);
+                    }
+                    lxr_len -= 10u;
+                }
+            }
             if (!STOCK_S1_MODE) {
                 warps_set_state(tail1000 + 8u);
                 warps_dirty = 1u;
             }
-            lxr_deserialize_project(tail1000 + 60u, total_len - 52u);
+            lxr_deserialize_project(tail1000 + 60u, lxr_len);
             lxr_dirty = 1u;
             telem_force = 1u;
             return;
@@ -1512,18 +1723,36 @@ static uint8_t  last_telem[34];
 static uint8_t  telem_has_sent;
 static uint32_t telem_last_ms;
 
-static uint8_t stock_drum_get(uint32_t idx)
+static uint8_t stock_param_get(uint32_t grp, uint32_t idx)
 {
 #ifndef HOST_TEST
     volatile const uint32_t *cb = (volatile const uint32_t *)0x200069B0u;
     if (cb[0] != 0u && cb[1] != 0u) {
         typedef uint32_t (*fn_getter_t)(uint32_t grp, uint32_t p);
-        return (uint8_t)(((fn_getter_t)0x08036193u)(0x10u, idx) & 127u);
+        return (uint8_t)(((fn_getter_t)0x08036193u)(grp, idx) & 127u);
     }
 #else
-    (void)idx;
+    (void)grp; (void)idx;
 #endif
     return 0u;
+}
+
+static void stock_param_set(uint32_t grp, uint32_t idx, uint32_t val)
+{
+#ifndef HOST_TEST
+    volatile const uint32_t *cb = (volatile const uint32_t *)0x200069B0u;
+    if (cb[0] != 0u && cb[1] != 0u) {
+        typedef uint32_t (*fn_setter_t)(uint32_t obj, uint32_t grp, uint32_t p, uint32_t v);
+        (void)((fn_setter_t)0x08029A1Du)(cb[1], grp, idx, val & 127u);
+    }
+#else
+    (void)grp; (void)idx; (void)val;
+#endif
+}
+
+static uint8_t stock_drum_get(uint32_t idx)
+{
+    return stock_param_get(0x10u, idx);
 }
 
 __attribute__((used))
@@ -1627,8 +1856,8 @@ uint32_t de_telemetry_poll(uint8_t *out_syx, uint32_t force)
             pkt[17u + i] = stock_drum_get(7u * d + i);
             pkt[25u + i] = stock_drum_get(7u * dp + i);
         }
-        pkt[24] = 0u;
-        pkt[32] = 0u;
+        pkt[24] = drum_se_ui[d][0]; /* sample start UI echo (drum d) */
+        pkt[32] = drum_se_ui[d][1]; /* sample end UI echo (drum d) */
     } else {
         for (i = 0u; i < 8u; i++) {
             if (qtrk == 0u) {
@@ -1642,6 +1871,17 @@ uint32_t de_telemetry_poll(uint8_t *out_syx, uint32_t force)
         }
     }
     pkt[33] = 0xF7u;
+
+    /* Probe readback (cmd 0x08): publish the low/mid result bytes over the
+     * SE-echo slots. In drum view pkt[24]/pkt[32] are the SE echo bytes; in
+     * other views they are knob-raw byte 7 — the transient overwrite is
+     * acceptable for the probe build (the page parses readback only right
+     * after sending cmd 0x08). */
+    if (probe_result_valid) {
+        probe_result_valid = 0u;
+        pkt[24] = (uint8_t)(probe_result & 0xFFu);
+        pkt[32] = (uint8_t)((probe_result >> 8) & 0xFFu);
+    }
 
     for (i = 0u; i < 34u; i++) {
         if (pkt[i] != last_telem[i]) { changed = 1u; break; }
@@ -1709,5 +1949,58 @@ uint32_t de_telemetry_rx(const uint8_t *buf, uint32_t len)
         }
         return 1u;
     }
+    if (cmd == 0x05u && len >= 9u) {
+        /* Per-drum sample start/end: [drum 0..3, slot 0=start/1=end, ui 0..127].
+         * Shadow + dirty; de_sync_dsp streams normalized Q23 values to X:$3730..$3737. */
+        uint32_t drum = buf[5] & 3u, slot = buf[6] & 1u, ui = buf[7] & 0x7Fu;
+        drum_se_raw[drum][slot] = drum_se_to_q23(slot, ui);
+        drum_se_ui[drum][slot]  = (uint8_t)ui;
+        drum_se_set |= (uint8_t)(1u << drum);
+        drum_se_dirty = 1u;
+        telem_force = 1u;
+        return 1u;
+    }
+    if (cmd == 0x06u && len >= 11u) {
+        /* Probe: raw Core 0 write [addr_hi, addr_lo, v2, v1, v0].
+         * Staged for de_sync_dsp, which emits it as the first pair of the
+         * tick (before any SE/warps/lxr traffic). */
+        probe_write_addr    = ((uint32_t)buf[5] << 8) | (uint32_t)buf[6];
+        probe_write_val     = ((uint32_t)buf[7] << 16) | ((uint32_t)buf[8] << 8) | (uint32_t)buf[9];
+        probe_write_pending = 1u;
+        return 1u;
+    }
+    if (cmd == 0x08u && len >= 8u) {
+        /* Probe: Core 0 read [addr_hi, addr_lo]. de_sync_dsp executes the
+         * readback at the top of the next tick; de_telemetry_poll publishes
+         * the low/mid bytes via pkt[24]/pkt[32]. */
+        probe_read_addr    = ((uint32_t)buf[5] << 8) | (uint32_t)buf[6];
+        probe_read_pending = 1u;
+        return 1u;
+    }
     return 1u;
 }
+
+#ifdef HOST_TEST
+/* Host-test-only accessor into the probe staging state (no ARM surface):
+ * 0=write_pending, 1=read_pending, 2=write_addr, 3=write_val, 4=read_addr */
+uint32_t de_probe_dbg(uint32_t idx)
+{
+    switch (idx) {
+    case 0u: return (uint32_t)probe_write_pending;
+    case 1u: return (uint32_t)probe_read_pending;
+    case 2u: return probe_write_addr;
+    case 3u: return probe_write_val;
+    case 4u: return probe_read_addr;
+    default: return 0xFFFFFFFFu;
+    }
+}
+
+/* Host-test-only: stage a fake readback result so de_telemetry_poll's
+ * publication path can be asserted without hardware. */
+void de_probe_set_result(uint32_t val)
+{
+    probe_result = val;
+    probe_result_valid = 1u;
+    telem_force = 1u;
+}
+#endif

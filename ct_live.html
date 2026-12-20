@@ -182,6 +182,28 @@
   }
   .ports.show { display:flex; }
   .ports select { flex:1; min-width:160px; font-size:12px; padding:5px 8px; }
+
+  .probe { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin-bottom:8px; display:flex; flex-direction:column; gap:8px; }
+  .probe-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .probe-head strong { font-size:14px; letter-spacing:.04em; color:var(--purple); }
+  .probe-hint { font-size:11.5px; color:var(--dim); flex:1; min-width:220px; line-height:1.4; }
+  .probe-toggle { padding:5px 11px; font-size:12px; font-weight:700; }
+  .probe-body { display:none; flex-direction:column; gap:8px; }
+  .probe-body.show { display:flex; }
+  .probe-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .probe-row label { font-size:12px; color:var(--dim); font-weight:700; }
+  .probe-row input {
+    width:84px; padding:6px 8px; font-size:13px; font-family:ui-monospace,Menlo,Consolas,monospace;
+    background:#0d1118; color:var(--ink); border:1px solid var(--line); border-radius:8px;
+    text-transform:uppercase; letter-spacing:.06em;
+  }
+  .probe-row input:focus { outline:none; border-color:var(--purple); }
+  .probe-presets button { font-size:11.5px; font-weight:700; padding:5px 9px; }
+  .probe-log {
+    background:#0d1118; border:1px solid var(--line); border-radius:8px;
+    font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11.5px; line-height:1.55;
+    color:var(--dim); padding:7px 9px; max-height:140px; overflow-y:auto; white-space:pre-wrap;
+  }
   footer {
     margin-top:14px; text-align:center; font-size:11.5px; color:var(--dim);
   }
@@ -193,7 +215,7 @@
   <header class="topbar">
     <div class="brand">
       <span id="connDot" class="dot"></span>
-      <h1>CT Live Monitor <span style="color:var(--cyan)">v5.2.34</span></h1>
+      <h1>CT Live Monitor <span style="color:var(--cyan)">v5.2.38</span></h1>
       <span id="connTxt" style="font-size:12px;color:var(--dim)">Disconnected</span>
     </div>
     <div class="conn-row">
@@ -228,6 +250,7 @@
         <span id="slotBadge" class="badge">#00</span>
         <span id="presetName" class="preset-name">XFOLDINIT</span>
         <span id="sdBadge" class="badge">ROM</span>
+        <span id="seLink" class="badge" style="display:none" title="">SE</span>
       </div>
     </div>
 
@@ -249,8 +272,33 @@
     </div>
   </section>
 
+  <section class="probe" aria-label="Core 0 DSP probe">
+    <div class="probe-head">
+      <strong>DSP PROBE</strong>
+      <span class="probe-hint">Direct Core 0 X-RAM read / write (firmware v5.2.132+). Select a <b>Drum track view</b> on the hardware first — the readback rides the drum-view telemetry packet.</span>
+      <button id="btnProbeToggle" type="button" class="probe-toggle">Open</button>
+    </div>
+    <div id="probeBody" class="probe-body">
+      <div class="probe-row">
+        <label for="probeAddr">Addr (hex)</label>
+        <input id="probeAddr" type="text" maxlength="4" placeholder="3700" spellcheck="false" autocomplete="off">
+        <label for="probeVal">Value (hex)</label>
+        <input id="probeVal" type="text" maxlength="6" placeholder="0101" spellcheck="false" autocomplete="off">
+        <button id="btnProbeWrite" type="button" class="primary">Write</button>
+        <button id="btnProbeRead" type="button">Read</button>
+      </div>
+      <div class="probe-row probe-presets" id="probePresets">
+        <button data-a="3700" data-v="0101" type="button" title="PFX_CTRL write — positive control: expect an audible Rep stutter on the drum">PFX $3700 = 0101</button>
+        <button data-a="1D8D" type="button" title="Drum 1 sample mailbox (w0=start, w1=end)">Mailbox D1 $1D8D</button>
+        <button data-a="A3" type="button" title="Drum 1 param word0 (mailbox index)">Param D1 $A3</button>
+        <button data-a="9F" type="button" title="Drum 1 hit-state trigger">Trigger D1 $9F</button>
+      </div>
+      <div id="probeLog" class="probe-log"></div>
+    </div>
+  </section>
+
   <footer>
-    Novation Circuit Tracks v5.2.34 USB-MIDI Live Telemetry ·
+    Novation Circuit Tracks v5.2.38 USB-MIDI Live Telemetry ·
     <a href="manual.html">Mod Manual</a> ·
     <a href="ct_uploader.html">Firmware Patcher</a> ·
     <a href="https://components.novationmusic.com/api/v2/firmwares/168/file" target="_blank" rel="noopener noreferrer">Novation 4486 .syx</a> ·
@@ -298,7 +346,8 @@ const DRUM_CCS = [
   [44, 45, 46, 47, 48, 49, 79],
   [50, 53, 55, 57, 61, 76, 80]
 ];
-const DRUM_KNOB_TO_OFF = [0, 2, 1, 3, 6, 4, -1, 5]; // K2->Pitch(2), K4->Decay(3), K6->Dist(4), K8->EQ(5); K1->Sample(0), K3->Level(1), K5->Pan(6), K7->Unused
+// Drum knob map (see drumKnobMeta): top row K2/K4/K6/K8 = HW macros via CC;
+// bottom row K1 = Pad Volume (Level CC), K3/K5 = Sample Start/End (mod SysEx 0x05), K7 unused.
 
 const L_WAVES = ["Sine","Triangle","Saw","Rect","Noise","PWM"];
 const L_FILTS = ["LP 12","HP 12","BP 12","Unity BP","Notch","Peak","LP 24","Off"];
@@ -451,30 +500,35 @@ function lxrKnobMeta(page, pad, k, trk) {
 
 function drumKnobMeta(d, k) {
   const col = DRUM_COLS[d] || "#f39126";
-  const off = DRUM_KNOB_TO_OFF[k];
-  if (off < 0) {
-    return { label: "Unused", shiftHint: "Not Mapped", steps: 0, fmt: () => "—", color: "#485466", inactive: true, hwRow: false, cc: -1, off: -1 };
-  }
-  const defs = {
-    2: { label: "Pitch",      s: 0,  fmt: fmtBi64,                                    hwRow: true,  hint: "HW K2" },
-    3: { label: "Decay",      s: 0,  fmt: v => v,                                     hwRow: true,  hint: "HW K4" },
-    4: { label: "Distortion", s: 0,  fmt: v => v,                                     hwRow: true,  hint: "HW K6" },
-    5: { label: "EQ",         s: 0,  fmt: v => v === 64 ? "Flat" : fmtBi64(v),        hwRow: true,  hint: "HW K8" },
-    0: { label: "Sample",     s: 63, fmt: v => "#" + String((v & 63) + 1).padStart(2,"0"), hwRow: false, hint: "MIDI CC" },
-    1: { label: "Level",      s: 0,  fmt: fmtPct,                                     hwRow: false, hint: "MIDI CC" },
-    6: { label: "Pan",        s: 0,  fmt: fmtPan,                                     hwRow: false, hint: "MIDI CC" }
+  const fmtRaw = v => v;
+  // Top row (K2/K4/K6/K8) = hardware macros over MIDI CC.
+  // Bottom row (K1/K3/K5/K7) = mod controls: Pad Volume (Level CC),
+  // Sample Start/End (mod firmware SysEx 0x05), Unused.
+  const specs = {
+    1: { kind: "cc", off: 2, label: "Pitch",        s: 0,   fmt: fmtBi64,                                hwRow: true,  hint: "HW K2" },
+    3: { kind: "cc", off: 3, label: "Decay",        s: 0,   fmt: fmtRaw,                                  hwRow: true,  hint: "HW K4" },
+    5: { kind: "cc", off: 4, label: "Distortion",   s: 0,   fmt: fmtRaw,                                  hwRow: true,  hint: "HW K6" },
+    7: { kind: "cc", off: 5, label: "EQ",           s: 0,   fmt: v => v === 64 ? "Flat" : fmtBi64(v),     hwRow: true,  hint: "HW K8" },
+    0: { kind: "cc", off: 1, label: "Pad Volume",   s: 0,   fmt: fmtPct,                                  hwRow: false, hint: "HW K1" },
+    2: { kind: "se", slot: 0, label: "Sample Start", s: 0,   fmt: fmtRaw,                                 hwRow: false, hint: "HW K3" },
+    4: { kind: "se", slot: 1, label: "Sample End",   s: 0,   fmt: fmtRaw,                                 hwRow: false, hint: "HW K5" }
   };
-  const m = defs[off];
+  const m = specs[k];
+  if (!m) {
+    return { label: "Unused", shiftHint: "Not Mapped", steps: 0, fmt: () => "—", color: "#485466", inactive: true, hwRow: false, kind: null, cc: -1, off: -1, slot: -1 };
+  }
   return {
     label: m.label,
-    shiftHint: `${m.hint} · CC ${DRUM_CCS[d][off]}`,
+    shiftHint: m.kind === "cc" ? `${m.hint} · CC ${DRUM_CCS[d][m.off]}` : `${m.hint} · SysEx 0x05`,
     steps: m.s,
     fmt: m.fmt,
     color: col,
     inactive: false,
     hwRow: m.hwRow,
-    cc: DRUM_CCS[d][off],
-    off,
+    kind: m.kind,
+    cc: m.kind === "cc" ? DRUM_CCS[d][m.off] : -1,
+    off: m.kind === "cc" ? m.off : -1,
+    slot: m.kind === "se" ? m.slot : -1,
   };
 }
 
@@ -489,8 +543,22 @@ const st = {
     new Uint8Array([0, 100, 64, 64, 0, 64, 64]),
     new Uint8Array([0, 100, 64, 64, 0, 64, 64])
   ],
+  // Mod firmware sample start/end per drum: [0=start, 1=end], UI 0..127
+  drumSE: [new Uint8Array([0, 127]), new Uint8Array([0, 127]), new Uint8Array([0, 127]), new Uint8Array([0, 127])],
   connected: false, txStamp: new Float64Array(8),
   drumTxStamp: [new Float64Array(7), new Float64Array(7), new Float64Array(7), new Float64Array(7)],
+  drumTxStampSE: [new Float64Array(2), new Float64Array(2), new Float64Array(2), new Float64Array(2)],
+  // cmd 0x05 send tracker per [drum][slot]: {val, ts, acked}. Drives the SE
+  // link badge — acked only when a telemetry packet echoes our value back
+  // (firmware v5.2.130+ forces telemetry on every cmd 0x05; older firmware
+  // never writes pkt[24]/pkt[32], so no match ever arrives).
+  seProbe: [
+    [null, null], [null, null], [null, null], [null, null]
+  ],
+  // DSP probe (cmd 0x06/0x08): probePending is set when a Read goes out; the
+  // next drum-view telemetry packet carries the 16-bit result in pkt[24]/[32]
+  // and is consumed there (SE mirror suppressed for that packet).
+  probePending: false, probeAddr: "", probeWait: null, probeWriteAt: 0,
 };
 
 let midi = null, inPort = null, outPort = null, kaTimer = null;
@@ -581,7 +649,7 @@ function attachKnobDrag(card, k) {
     card.setPointerCapture(pid);
     startY = e.clientY;
     if (trk >= 4) {
-      startVal = st.drumRaw[trk - 4][meta.off];
+      startVal = meta.kind === "se" ? st.drumSE[trk - 4][meta.slot] : st.drumRaw[trk - 4][meta.off];
     } else {
       startVal = (trk === 0 && sh) ? st.shRaw[k] : st.raw[k];
     }
@@ -600,12 +668,18 @@ function attachKnobDrag(card, k) {
     const now = performance.now();
     if (trk >= 4) {
       const d = trk - 4;
-      st.drumRaw[d][meta.off] = nv;
-      st.drumTxStamp[d][meta.off] = now;
+      if (meta.kind === "se") {
+        st.drumSE[d][meta.slot] = nv;
+        st.drumTxStampSE[d][meta.slot] = now;
+      } else {
+        st.drumRaw[d][meta.off] = nv;
+        st.drumTxStamp[d][meta.off] = now;
+      }
       renderKnob(k);
       if (now - lastSent > 20) {
         lastSent = now;
-        sendCC(st.drumCh, meta.cc, nv);
+        if (meta.kind === "se") sendDrumSE(d, meta.slot, nv);
+        else sendCC(st.drumCh, meta.cc, nv);
       }
       return;
     }
@@ -626,7 +700,8 @@ function attachKnobDrag(card, k) {
     const meta = knobMetaFor(trk, k, sh);
     if (trk >= 4 && !meta.inactive) {
       const d = trk - 4;
-      sendCC(st.drumCh, meta.cc, st.drumRaw[d][meta.off]);
+      if (meta.kind === "se") sendDrumSE(d, meta.slot, st.drumSE[d][meta.slot]);
+      else sendCC(st.drumCh, meta.cc, st.drumRaw[d][meta.off]);
     } else if (trk <= 1) {
       const val = (trk === 0 && sh) ? st.shRaw[k] : st.raw[k];
       sendKnob(trk, pg, st.s2Vc, k, val, sh);
@@ -646,7 +721,7 @@ function renderKnob(k) {
   const trk = currentViewTrack();
   const sh = (st.hwShift || st.webShift) ? 1 : 0;
   const meta = knobMetaFor(trk, k, sh);
-  const val = meta.inactive ? 0 : (trk >= 4 ? st.drumRaw[trk - 4][meta.off] : ((trk === 0 && sh) ? st.shRaw[k] : st.raw[k]));
+  const val = meta.inactive ? 0 : (trk >= 4 ? (meta.kind === "se" ? st.drumSE[trk - 4][meta.slot] : st.drumRaw[trk - 4][meta.off]) : ((trk === 0 && sh) ? st.shRaw[k] : st.raw[k]));
   const maxV = meta.steps > 0 ? meta.steps : 127;
   const frac = maxV > 0 ? Math.max(0, Math.min(1, val / maxV)) : 0;
   const deg = -135 + frac * 270;
@@ -662,7 +737,7 @@ function renderKnob(k) {
   el("kraw" + k).textContent = meta.inactive ? "unused on HW" : (meta.steps > 0 ? `step ${val}/${maxV}` : `val ${val}`);
 
   const led = el("kled" + k);
-  if (meta.inactive || (trk >= 4 && !meta.hwRow)) {
+  if (meta.inactive) {
     led.style.background = "#181f2b";
     led.style.boxShadow = "none";
     led.style.opacity = "0.55";
@@ -703,6 +778,7 @@ function renderKnob(k) {
 }
 
 function render() {
+  updateSeLink(); // keep the SE link badge live across view switches/timeouts
   const trk = currentViewTrack();
   const sBtn = el("btnShift");
   const shActive = st.hwShift || st.webShift;
@@ -748,12 +824,13 @@ function render() {
     hitBtn.style.borderColor = DRUM_COLS[d];
     el("slotBadge").textContent = `CH ${st.drumCh + 1}`;
     el("presetName").textContent = `DRUM ${d + 1} (Sample #${(st.drumRaw[d][0] & 63) + 1})`;
-    el("sdBadge").textContent = "STOCK PCM";
-    el("sdBadge").className = "badge";
+    const seCustom = st.drumSE[d][0] !== 0 || st.drumSE[d][1] !== 127;
+    el("sdBadge").textContent = seCustom ? "STOCK PCM · SE CUSTOM" : "STOCK PCM";
+    el("sdBadge").className = seCustom ? "badge badge-cyan" : "badge";
     extPill.style.display = "inline-block";
     extPill.textContent = `Top Row (2·4·6·8) = HW Knobs · Ch ${st.drumCh + 1} CC`;
-    el("chassisLegend").textContent = `Drum ${d + 1}: Top Row = Pitch · Decay · Dist · EQ  |  Bottom Row = Sample · Level · Pan · Unused`;
-    pr.innerHTML = `<span class="badge" style="color:${DRUM_COLS[d]};border-color:${DRUM_COLS[d]}">Stock PCM Drum · 4 HW Macros (K2/K4/K6/K8) + 3 Ch ${st.drumCh + 1} CC Controls (K1/K3/K5)</span>`;
+    el("chassisLegend").textContent = `Drum ${d + 1}: Top Row = Pitch · Decay · Dist · EQ  |  Bottom Row = Pad Volume · Sample Start · Sample End · Unused`;
+    pr.innerHTML = `<span class="badge" style="color:${DRUM_COLS[d]};border-color:${DRUM_COLS[d]}">Stock PCM Drum · K1 Pad Vol · K3/K5 Sample Start/End (Hardware + Live) · K2/K4/K6/K8 HW Macros</span>`;
   } else {
     hitBtn.style.display = "none";
     el("chassisLegend").textContent = "Top Row: K2 · K4 · K6 · K8   |   Bottom Row: K1 · K3 · K5 · K7";
@@ -845,6 +922,111 @@ function sendSelect(trk, pg, vc) {
 function sendTrackSelect(trk) {
   sendSysEx([0xF0, 0x7D, 0x57, 0x4C, 0x04, trk & 127, 0xF7]);
 }
+function sendDrumSE(d, slot, val) {
+  sendSysEx([0xF0, 0x7D, 0x57, 0x4C, 0x05, d & 3, slot & 1, val & 127, 0xF7]);
+  st.seProbe[d][slot] = { val: val & 127, ts: performance.now(), acked: false };
+  updateSeLink();
+  setTimeout(updateSeLink, 1750); // deadline check: no echo by then = stale firmware
+}
+
+// SE link badge: green = firmware echoed our cmd 0x05 (v5.2.130+, page→device
+// chain proven); red = no echo within 1.7s (firmware older than v5.2.130, or
+// SysEx not reaching it); amber = waiting for the echo.
+function updateSeLink() {
+  const badge = el("seLink");
+  if (!badge) return;
+  const now = performance.now();
+  let any = false, pending = false;
+  const bad = [];
+  for (let d = 0; d < 4; d++) for (let s = 0; s < 2; s++) {
+    const p = st.seProbe[d][s];
+    if (!p || now - p.ts > 60000) continue; // stale probes expire silently
+    any = true;
+    if (p.acked) continue;
+    if (now - p.ts > 1700) bad.push(`D${d + 1} ${s === 0 ? "Start" : "End"}=${p.val}`);
+    else pending = true;
+  }
+  if (!any) { badge.style.display = "none"; return; }
+  badge.style.display = "inline-block";
+  if (bad.length) {
+    badge.textContent = "SE ✗ NO ECHO";
+    badge.style.color = "#ff6b6b"; badge.style.borderColor = "#ff6b6b";
+    badge.title = "Firmware did not echo cmd 0x05 for: " + bad.join(", ") +
+      ".\n\nIf the device runs firmware older than v5.2.130, reflash build/dual_drum/circuittracks-4486-dual-drum.syx via ct_uploader.html — Sample Start/End needs that firmware." +
+      "\n\nIf it already runs v5.2.130+, the command reached the firmware but the Core 0 mailbox writes need hardware calibration (probe session).";
+  } else if (pending) {
+    badge.textContent = "SE …";
+    badge.style.color = "#ffd166"; badge.style.borderColor = "#ffd166";
+    badge.title = "Waiting for firmware echo of the Sample Start/End command…";
+  } else {
+    badge.textContent = "SE ✓";
+    badge.style.color = "#3ddc97"; badge.style.borderColor = "#3ddc97";
+    badge.title = "Firmware echoed cmd 0x05 — device is on v5.2.130+ and received the Sample Start/End values. If the drum sound doesn't change, the mailbox write needs hardware calibration.";
+  }
+}
+
+// ── DSP probe (cmd 0x06 raw write / cmd 0x08 read) ─────────────────────────
+// Direct Core 0 X-RAM access for calibrating the Sample Start/End constants.
+// A write is staged and emitted as the first pair of the next sync tick; a
+// read executes at the top of the following tick and its result rides the
+// next telemetry packet's pkt[24]/pkt[32] (consumed in onMidiMsg's drum
+// branch). Because of that one-tick lag, a Read pressed in the same tick as
+// a Write would sample pre-write state — the handlers enforce a ≥120ms gap.
+function parseProbeHex(s, maxDigits) {
+  s = String(s || "").trim().replace(/^0[xX]/, "");
+  if (!s || !/^[0-9a-fA-F]+$/i.test(s) || s.length > maxDigits) return null;
+  return parseInt(s, 16);
+}
+function probeLog(line, hot) {
+  const log = el("probeLog");
+  const t = new Date();
+  const ts = String(t.getHours()).padStart(2, "0") + ":" +
+             String(t.getMinutes()).padStart(2, "0") + ":" +
+             String(t.getSeconds()).padStart(2, "0");
+  const div = document.createElement("div");
+  div.textContent = ts + "  " + line;
+  if (hot) div.style.color = "var(--cyan)";
+  log.appendChild(div);
+  while (log.childNodes.length > 80) log.removeChild(log.firstChild);
+  log.scrollTop = log.scrollHeight;
+}
+function probeWrite() {
+  if (!outPort) { probeLog("✗ not connected"); return; }
+  const a = parseProbeHex(el("probeAddr").value, 4);
+  const v = parseProbeHex(el("probeVal").value, 6);
+  if (a === null) { probeLog("✗ write: bad address (hex, up to FFFF)"); return; }
+  if (v === null) { probeLog("✗ write: bad value (hex, up to FFFFFF)"); return; }
+  if (a >= 0x8000) {
+    probeLog("⚠ $" + a.toString(16).toUpperCase() + " has bit 15 set — the pair write path targets Core 0 Y-RAM there; X-space probe expects $0000–$7FFF");
+  }
+  sendSysEx([0xF0, 0x7D, 0x57, 0x4C, 0x06, (a >> 8) & 0xFF, a & 0xFF,
+             (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF, 0xF7]);
+  st.probeWriteAt = performance.now();
+  probeLog("W $" + a.toString(16).toUpperCase().padStart(4, "0") +
+           " ← 0x" + v.toString(16).toUpperCase().padStart(6, "0"));
+}
+function probeRead() {
+  if (!outPort) { probeLog("✗ not connected"); return; }
+  const a = parseProbeHex(el("probeAddr").value, 4);
+  if (a === null) { probeLog("✗ read: bad address (hex, up to FFFF)"); return; }
+  if (st.probeWait) { clearTimeout(st.probeWait); st.probeWait = null; }
+  st.probePending = false;
+  const go = () => {
+    sendSysEx([0xF0, 0x7D, 0x57, 0x4C, 0x08, (a >> 8) & 0xFF, a & 0xFF, 0xF7]);
+    st.probePending = true;
+    st.probeAddr = "$" + a.toString(16).toUpperCase().padStart(4, "0");
+    probeLog("R " + st.probeAddr + " …");
+    st.probeWait = setTimeout(() => {
+      st.probeWait = null;
+      if (!st.probePending) return;
+      st.probePending = false;
+      probeLog("R " + st.probeAddr + " — no packet in 2 s. Select a Drum track view (Drum 1–4) on the hardware; if the SE badge shows ✗ the device may be on older firmware.");
+    }, 2000);
+  };
+  const gap = 120 - (performance.now() - st.probeWriteAt);
+  if (gap > 0) setTimeout(go, gap);
+  else go();
+}
 
 function onMidiMsg(ev) {
   const d = ev.data;
@@ -885,6 +1067,32 @@ function onMidiMsg(ev) {
       if (now - st.drumTxStamp[di][j] > 180) st.drumRaw[di][j] = d[17 + j] & 127;
       if (now - st.drumTxStamp[dp][j] > 180) st.drumRaw[dp][j] = d[25 + j] & 127;
     }
+    // DSP probe readback: while a cmd 0x08 read is in flight, this packet's
+    // pkt[24]/pkt[32] carry the 16-bit Core 0 result instead of SE echo —
+    // consume it here and skip the SE mirroring for this packet so the
+    // Sample Start/End knobs don't flicker to probe bytes.
+    let probeConsumed = false;
+    if (st.probePending) {
+      st.probePending = false;
+      probeConsumed = true;
+      if (st.probeWait) { clearTimeout(st.probeWait); st.probeWait = null; }
+      const res = ((d[32] & 255) << 8) | (d[24] & 127);
+      probeLog("R " + st.probeAddr + " → 0x" + res.toString(16).toUpperCase().padStart(4, "0"), true);
+    } else if (now - st.drumTxStampSE[di][0] > 180) {
+      st.drumSE[di][0] = d[24] & 127;
+    }
+    if (!probeConsumed && now - st.drumTxStampSE[di][1] > 180) {
+      st.drumSE[di][1] = d[32] & 127;
+    }
+    // SE link ack: any post-send packet carrying our value proves the
+    // firmware ran the cmd 0x05 handler (only v5.2.130+ echoes these bytes).
+    if (!probeConsumed) {
+      for (let s = 0; s < 2; s++) {
+        const p = st.seProbe[di][s];
+        if (p && !p.acked && (d[24 + 8 * s] & 127) === p.val) p.acked = true;
+      }
+    }
+    updateSeLink();
   } else {
     for (let k = 0; k < 8; k++) {
       if (now - st.txStamp[k] > 180) {
@@ -972,6 +1180,20 @@ el("outSel").addEventListener("change", () => {
   st.connected = !!(inPort && outPort);
   if (st.connected) sendSyncReq();
 });
+
+el("btnProbeToggle").addEventListener("click", () => {
+  const body = el("probeBody");
+  const open = body.classList.toggle("show");
+  el("btnProbeToggle").textContent = open ? "Close" : "Open";
+});
+el("btnProbeWrite").addEventListener("click", probeWrite);
+el("btnProbeRead").addEventListener("click", probeRead);
+for (const b of el("probePresets").querySelectorAll("button")) {
+  b.addEventListener("click", () => {
+    el("probeAddr").value = b.dataset.a;
+    if (b.dataset.v) el("probeVal").value = b.dataset.v;
+  });
+}
 
 buildPads();
 buildKnobGrid();
