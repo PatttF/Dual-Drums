@@ -45,6 +45,7 @@ MARK_OFF = 0x1E8
 DEFAULT_STOCK = PROJECT_ROOT / "stock/circuittracks-firmware-4486-STOCK.bin"
 STOCK_SYX = PROJECT_ROOT / "stock/circuittracks-firmware-4486.syx"
 DEFAULT_BIN = PROJECT_ROOT / "build/dual_drum/circuittracks-4486-dual-drum.bin"
+DEFAULT_STOCK_S1_BIN = PROJECT_ROOT / "build/dual_drum/circuittracks-4486-stock-s1-lxr.bin"
 ALT_BIN = DEFAULT_BIN
 DEFAULT_MANIFEST = PROJECT_ROOT / "build/dual_drum/manifest.json"
 ALT_MANIFEST = DEFAULT_MANIFEST
@@ -388,7 +389,7 @@ def _extract_version_prefix(manifest: dict[str, Any] | None) -> str:
         m = re.search(r"\bv(\d+\.\d+(?:\.\d+)?)\b", name)
         if m:
             return f"v{m.group(1)}"
-    return "v5.2.124"
+    return "v5.2.149"
 
 
 def build_patch_entry(
@@ -423,6 +424,7 @@ def collect_patches(
     primary_bin_data: bytes | None = None,
     manifest: dict[str, Any] | None = None,
     include_legacy: bool = False,
+    stock_s1_bin_data: bytes | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     """Builds and audits all patch entries to embed into ct_uploader.html."""
     if primary_bin_data is None:
@@ -430,6 +432,9 @@ def collect_patches(
         if not bin_path.exists():
             raise FileNotFoundError(f"Primary target binary not found: {DEFAULT_BIN} or {ALT_BIN}")
         primary_bin_data = bin_path.read_bytes()
+
+    if stock_s1_bin_data is None and DEFAULT_STOCK_S1_BIN.exists():
+        stock_s1_bin_data = DEFAULT_STOCK_S1_BIN.read_bytes()
 
     if manifest is None:
         man_path = DEFAULT_MANIFEST if DEFAULT_MANIFEST.exists() else (ALT_MANIFEST if ALT_MANIFEST.exists() else None)
@@ -443,11 +448,23 @@ def collect_patches(
         (
             marker,
             primary_bin_data,
-            f"{ver} [{marker}] — Warps Parasites + 16-Pad LXR-02 (Recommended)",
-            "Synth 1: Warps Parasites + ZDF Filter (64 factory + 32 native pack slots, Mixer Mute) · Synth 2: 16-Pad LXR-02 Drum Machine (85 factory + 11 native pack slots, 1:1 grid, ratchets, stock empty-step LED color) · Components-safe custom patch tails · Fixed stock project save with WL51 synth state · 4-Mode MIDI Thru · USB live telemetry (ct_live.html)",
+            f"{ver} [{marker}] — Warps Parasites + 16-Pad LXR-02 + Perf FX (Recommended)",
+            "Synth 1: Warps Parasites + ZDF Filter (64 factory + 32 native pack slots, Mixer Mute) · Synth 2: 16-Pad LXR-02 Drum Machine (85 factory + 11 native pack slots, 1:1 grid, ratchets) · FX Page: 7 One-Pad Master Performance FX (Pads 25–31) · Components-safe custom patch tails · Fixed stock project save with WL51 synth state · 4-Mode MIDI Thru · USB live telemetry (ct_live.html)",
             "circuittracks-4486-WARPS-LXR-NATIVE.syx",
         )
     ]
+
+    if stock_s1_bin_data is not None:
+        s1_marker = _read_marker(stock_s1_bin_data, "S0000")
+        specs.append(
+            (
+                s1_marker,
+                stock_s1_bin_data,
+                f"{ver} [{s1_marker}] — Stock Synth 1 + 16-Pad LXR-02 + Perf FX",
+                "Synth 1: 100% Stock Novation Nova Poly (stock knobs, note view, factory/user packs, presets, MIDI CC & mixer) · Synth 2: 16-Pad LXR-02 Drum Machine (85 factory + 11 native pack slots, 1:1 grid, ratchets) · FX Page: 7 One-Pad Master Performance FX (Pads 25–31) · WL51 project save · 4-Mode MIDI Thru · Ch16 CC27 fix · USB live telemetry",
+                "circuittracks-4486-STOCK-S1-LXR.syx",
+            )
+        )
 
     if include_legacy:
         legacy_defs = [
@@ -508,6 +525,7 @@ def generate_uploader(
     manifest: dict[str, Any] | None = None,
     include_legacy: bool = False,
     out_paths: list[Path] | None = None,
+    stock_s1_bin_data: bytes | None = None,
 ) -> tuple[str, dict[str, dict[str, Any]]]:
     """Generates, audits, and writes the client-side patcher HTML to target paths."""
     patches, audits = collect_patches(
@@ -515,6 +533,7 @@ def generate_uploader(
         primary_bin_data=primary_bin_data,
         manifest=manifest,
         include_legacy=include_legacy,
+        stock_s1_bin_data=stock_s1_bin_data,
     )
     html = render_uploader_html(patches)
     targets = out_paths if out_paths is not None else [p for p in SYNC_OUT_PATHS if p.parent.exists()]
@@ -1160,7 +1179,7 @@ function onState(ev) {
     }
     if (idPending && (p === idPending.out || p === idPending.inp)) idDone("device disconnected", "bad");
     closePort(p);
-    if (/circuit tracks/i.test(p.name || "")) {
+    if (/circuit\s*(tracks|trk)/i.test(p.name || "")) {
       dropMidi("Circuit Tracks disconnected or rebooted: when ready, click \"Allow MIDI Access\"");
       return;
     }
@@ -1170,7 +1189,7 @@ function onState(ev) {
 }
 
 function score(name) {
-  if (!/circuit tracks/i.test(name)) return -1;
+  if (!/circuit\s*(tracks|trk)/i.test(name)) return -1;
   if (/midi ?[23]|midiin2|midiout2|midiin3|midiout3|din|daw/i.test(name)) return 0;
   return 2;
 }

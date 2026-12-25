@@ -60,11 +60,15 @@ LXR_MAGIC_VAL = 0xAA55AA
 # ---------------------------------------------------------------------------
 LXR_MAGIC = 0x3500
 LXR_VOLUME = 0x3501     # Q23 [0..0x7FFFFF]
-LXR_M0_SV = 0x3502
-LXR_M1_SV = 0x3503
-LXR_M2_SV = 0x3504
-LXR_M4_SV = 0x3505
-LXR_M5_SV = 0x3506
+LXR_M0_SV = 0x3670
+LXR_M1_SV = 0x3671
+LXR_M2_SV = 0x3672
+LXR_M3_SV = 0x3673
+LXR_M4_SV = 0x3674
+LXR_M5_SV = 0x3675
+LXR_M6_SV = 0x3676
+LXR_R6_SV = 0x3677
+L_SH_C = 0x3678
 L_VPTR = 0x3507
 L_VIDX = 0x3508
 L_A1 = 0x3509
@@ -94,8 +98,6 @@ L_DEC_STEP = 0x351F
 LXR_VOICES_BASE = 0x3520
 LV_STRIDE = 56
 LXR_VOICES_END = LXR_VOICES_BASE + NVOICE * LV_STRIDE  # 0x3670 (well below 0x3C00)
-LXR_M3_SV = 0x3670
-L_SH_C = 0x3671
 
 # Per-voice mailbox fields (+0..+36, skipping +1 LV_SEEN) and DSP internal state (+37..+55)
 LV_TRIG = 0
@@ -170,6 +172,10 @@ def _build(a: D.Asm):
     D.use_shortx()
     D.use_shortbr()
     D.use_shortmsb()
+    D.use_shortalu()
+
+    _SHORTX_REGS = frozenset(("x0", "x1", "y0", "y1", "a0", "b0", "a1", "b1", "a", "b"))
+    r6_live = [False]
 
     def e(*lines: str):
         for s in lines:
@@ -185,15 +191,21 @@ def _build(a: D.Asm):
                         assert len(ws) == 1 and (ws[0] & 0xFF0000) == 0x200000, (
                             f"Unsafe DSP56300 mpy/mac register pair assembled to {hex(ws[0])}: {s!r}"
                         )
-                a.emit(ws)
+                a.emit(D.mark([(s, ws)]))
 
     L = a.label
 
     def ld(addr: int, reg: str = "a"):
-        e(f"move x:>${addr:x},{reg}")
+        if r6_live[0] and LXR_MAGIC <= addr <= LXR_MAGIC + 63 and reg in _SHORTX_REGS:
+            e(f"move x:(r6+{addr - LXR_MAGIC}),{reg}")
+        else:
+            e(f"move x:>${addr:x},{reg}")
 
     def st(reg: str, addr: int):
-        e(f"move {reg},x:>${addr:x}")
+        if r6_live[0] and LXR_MAGIC <= addr <= LXR_MAGIC + 63 and reg in _SHORTX_REGS:
+            e(f"move {reg},x:(r6+{addr - LXR_MAGIC})")
+        else:
+            e(f"move {reg},x:>${addr:x}")
 
     def jsr_to(lbl: str):
         a.emit(D.jsr, lbl)
@@ -222,13 +234,12 @@ def _build(a: D.Asm):
     # -----------------------------------------------------------------------
     L("lxr_entry")
     e("move m0,a"); st("a", LXR_M0_SV)
-    e("move m1,a"); st("a", LXR_M1_SV)
-    e("move m2,a"); st("a", LXR_M2_SV)
-    e("move m3,a"); st("a", LXR_M3_SV)
-    e("move m4,a"); st("a", LXR_M4_SV)
-    e("move m5,a"); st("a", LXR_M5_SV)
-    e("move #>$ffffff,a")
-    e("move a1,m0", "move a1,m1", "move a1,m2", "move a1,m3", "move a1,m4", "move a1,m5")
+    e("move #>$ffffff,a", "move a1,m0", f"move #>${LXR_M1_SV:x},r0", "nop")
+    e("move m1,x:(r0)+", "move m2,x:(r0)+", "move m3,x:(r0)+", "move m4,x:(r0)+",
+      "move m5,x:(r0)+", "move m6,x:(r0)+", "move r6,x:(r0)+")
+    e("move a1,m1", "move a1,m2", "move a1,m3", "move a1,m4", "move a1,m5", "move a1,m6")
+    e(f"move #>${LXR_MAGIC:x},r6")
+    r6_live[0] = True
 
     # Zero ONLY Synth 2 Y:$0880..$08BF (64 words; never touch Synth 1 Y:$0840..$087F)
     e(f"move #>${Y_S2_OUT:x},r0", "clr a")
@@ -531,9 +542,9 @@ def _build(a: D.Asm):
     # Master smooth 8:1 polyphonic soft-knee + volume -> Y:$0880..$08BF
     # -----------------------------------------------------------------------
     ld(L_DEC_STEP, "a"); e("tst a"); a.emit(J("eq"), "lxr_exit")
-    e(f"move #>${Y_MIX_BUF:x},r0", f"move #>${Y_LXR_OUT:x},r1", "nop")
+    e(f"move #>${Y_MIX_BUF:x},r0", f"move #>${Y_LXR_OUT:x},r1"); ld(LXR_VOLUME, "y1")
     a.emit(do_imm(64), "lxr_out_end")
-    e("move y:(r0)+,x0"); ld(LXR_VOLUME, "y0"); e("mpy y0,x0,a")
+    e("move y:(r0)+,x0", "mpy x0,y1,a")
     e("tfr a,b", "abs a", "move #>$100000,x0", "cmp x0,a"); a.emit(J("le"), "lxr_out_lin")
     e("sub x0,a", "asr #3,a,a", "add x0,a", "tst b"); a.emit(J("ge"), "lxr_out_go")
     e("neg a"); a.emit(J("al"), "lxr_out_go")
@@ -545,13 +556,13 @@ def _build(a: D.Asm):
     L("lxr_out_end"); e("move a,y:(r1)+")
 
     L("lxr_exit")
+    r6_live[0] = False
+    e(f"move #>${LXR_M1_SV:x},r0", "nop")
+    e("move x:(r0)+,m1", "move x:(r0)+,m2", "move x:(r0)+,m3", "move x:(r0)+,m4",
+      "move x:(r0)+,m5", "move x:(r0)+,m6", "move x:(r0)+,r6")
     ld(LXR_M0_SV, "a"); e("move a1,m0")
-    ld(LXR_M1_SV, "a"); e("move a1,m1")
-    ld(LXR_M2_SV, "a"); e("move a1,m2")
-    ld(LXR_M3_SV, "a"); e("move a1,m3")
-    ld(LXR_M4_SV, "a"); e("move a1,m4")
-    ld(LXR_M5_SV, "a"); e("move a1,m5")
     a.emit(D.RTS)
+    r6_live[0] = True
 
     # =======================================================================
     # Subroutines
@@ -697,51 +708,22 @@ def _build(a: D.Asm):
     a.emit(do_imm(BLK), "lxr_ob_end")
     e("move y:(r5)+,x0"); ld(L_OSC_FMQ, "y0"); e("mpy y0,x0,b", "tst b")
     a.emit(J("le"), "lxr_ob_nofm_blk")                          # unipolar FM (exact dsp.c: if (m > 0))
-    e("asl #4,b,b")
-    ld(L_OSC_WAVE, "a"); e("tst a"); a.emit(J("eq"), "lxr_ob_fmadd")
-    e("asl #2,b,b")                                             # non-sine waves need 4x phase excursion per dsp.c
-    L("lxr_ob_fmadd")
+    e("asl #6,b,b")                                             # only SAW/REC/PWM reach here (4x phase excursion)
     e("clr a"); ld(L_TMP0, "a1"); e("add b,a"); a.emit(J("al"), "lxr_ob_idx")
     L("lxr_ob_nofm_blk")
     e("clr a"); ld(L_TMP0, "a1")                                # a1 = cur phase (clean a2:a0)
     L("lxr_ob_idx")
-    # Effective phase in a1; dispatch waveform
+    # Effective phase in a1; dispatch remaining waves (SAW=2, REC=3, PWM=5)
     ld(L_OSC_WAVE, "b")
-    e("tst b"); a.emit(J("ne"), "lxr_ow_n0")
-    # 0 SINE
-    jsr_to("lxr_sine_a1")
-    a.emit(J("al"), "lxr_ow_gain")
-
-    L("lxr_ow_n0")
-    e("cmp #>1,b"); a.emit(J("ne"), "lxr_ow_n1")
-    # 1 TRI
-    e("add #>$400000,a", "move a1,x0", "bchg #23,x0", "move x0,a", "abs a", "sub #>$400000,a", "asl a", "asr #3,a,a")
-    a.emit(J("al"), "lxr_ow_gain")
-
-    L("lxr_ow_n1")
     e("cmp #>2,b"); a.emit(J("ne"), "lxr_ow_n2")
     # 2 SAW
     e("move a1,x0", "bchg #23,x0", "move x0,a", "asr #3,a,a")
     a.emit(J("al"), "lxr_ow_gain")
 
     L("lxr_ow_n2")
-    e("cmp #>3,b"); a.emit(J("ne"), "lxr_ow_n3")
+    e("cmp #>3,b"); a.emit(J("ne"), "lxr_ow_pwm")
     # 3 REC (50% square)
     e("move #>$100000,b", "move #>$f00000,x1", "move a1,x0", "bchg #23,x0", "move x0,a", "tst a", "tlt x1,b", "tfr b,a")
-    a.emit(J("al"), "lxr_ow_gain")
-
-    L("lxr_ow_n3")
-    e("cmp #>4,b"); a.emit(J("ne"), "lxr_ow_pwm")
-    # 4 CLOCKED NOISE (clock LCG when phase wraps)
-    e("clr a"); ld(L_TMP0, "a1"); e("clr b"); ld(L_OSC_INC, "b1"); e("add b,a")
-    e("move a2,b", "tst b"); a.emit(J("eq"), "lxr_nz_hold")
-    e(f"move x:(r4+3),x0", f"move #>${LCG_K:x},y0", f"move #>${LCG_C:x},x1")
-    e("mpy y0,x0,a", "asr a", "move a0,b", "add x1,b", "move b1,x:(r4+3)")
-    a.emit(J("al"), "lxr_nz_emit")
-    L("lxr_nz_hold")
-    e("move x:(r4+3),b1")
-    L("lxr_nz_emit")
-    e("move b1,a", "asr #3,a,a")
     a.emit(J("al"), "lxr_ow_gain")
 
     # 5 PWM: zero-mean saw(ph) - saw(ph + pw) clamped to +/-1.0 Q20 (exact dsp.c)

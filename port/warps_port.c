@@ -54,7 +54,22 @@ void warps_note_off(uint8_t note);
 
 static inline uint32_t mask24(int32_t v) { return (uint32_t)v & 0xFFFFFFu; }
 
-static uint32_t note_to_inc(int32_t semi_q16, uint32_t fine_u8)
+static inline uint32_t warps_u24(const uint8_t *p, uint32_t i)
+{
+    p += i * 3u;
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
+}
+
+static inline int32_t warps_sine_i32(uint32_t i)
+{
+    i &= 255u;
+    if (i < 64u)  return (int32_t)WARPS_SINE_Q[i];
+    if (i < 128u) return (int32_t)WARPS_SINE_Q[128u - i];
+    if (i < 192u) return -(int32_t)WARPS_SINE_Q[i - 128u];
+    return -(int32_t)WARPS_SINE_Q[256u - i];
+}
+
+static uint32_t note_to_inc(int32_t semi_q16)
 {
     if (semi_q16 < 0) semi_q16 = 0;
     if (semi_q16 > (127 << 16)) semi_q16 = (127 << 16);
@@ -65,8 +80,6 @@ static uint32_t note_to_inc(int32_t semi_q16, uint32_t fine_u8)
     uint64_t base = WARPS_INC_C9[semi];
     uint64_t next = (semi == 11u) ? ((uint64_t)WARPS_INC_C9[0] << 1) : (uint64_t)WARPS_INC_C9[semi + 1u];
     uint64_t inc = base + (((next - base) * frac) >> 16);
-    uint32_t fmul = WARPS_FINE_Q16[fine_u8 & 255u];
-    inc = (inc * fmul) >> 16;
     if (oct <= 9u) {
         inc >>= (8u + (9u - oct));
     } else {
@@ -84,7 +97,7 @@ static void voice_trigger(uint32_t vi, uint8_t note, uint8_t vel, uint8_t retrig
     int32_t semi_q16 = ((int32_t)note << 16) + ((int32_t)pitch_bend * (int32_t)pb_range * 8) + detune_q16;
     uint32_t fine_idx = ((uint32_t)wp.fine << 1);
     int32_t det_fine = ((int32_t)fine_idx - 128) * 512;
-    v->inc = note_to_inc(semi_q16 + det_fine, 0u);
+    v->inc = note_to_inc(semi_q16 + det_fine);
     uint32_t vs = wp.vel_sens;
     uint32_t flat = 127u - vs;
     uint32_t veff = (flat + ((vs * (uint32_t)vel) / 127u));
@@ -115,7 +128,7 @@ static void retune_active_voices(void)
             int32_t spread = ((int32_t)wp.fb_width + 8) * 64;
             detune = UNISON_SPREAD[i] * spread;
         }
-        voices[i].inc = note_to_inc(((int32_t)voices[i].note << 16) + pb_q16 + detune + det_fine, 0u);
+        voices[i].inc = note_to_inc(((int32_t)voices[i].note << 16) + pb_q16 + detune + det_fine);
     }
 }
 
@@ -183,12 +196,15 @@ void warps_get_state(uint8_t *out52)
 {
     uint32_t i;
     out52[0] = cur_preset;
-    for (i = 0u; i < (uint32_t)sizeof(wp); i++)
-        out52[1u + i] = ((const uint8_t *)&wp)[i];
-    out52[1u + sizeof(wp)] = osc1_drv;
-    out52[2u + sizeof(wp)] = pb_range;
-    for (i = 3u + (uint32_t)sizeof(wp); i < 52u; i++)
+    for (i = 1u; i < 13u; i++)
         out52[i] = 0u;
+    for (i = 0u; i < (uint32_t)sizeof(wp); i++)
+        out52[13u + i] = ((const uint8_t *)&wp)[i];
+    out52[47] = 0u;
+    out52[48] = 0u;
+    out52[49] = osc1_drv;
+    out52[50] = pb_range;
+    out52[51] = 0u;
 }
 
 void warps_set_state(const uint8_t *in52)
@@ -196,9 +212,7 @@ void warps_set_state(const uint8_t *in52)
     uint32_t i;
     cur_preset = (in52[0] < 96u) ? in52[0] : 0u;
     for (i = 0u; i < (uint32_t)sizeof(wp); i++)
-        ((uint8_t *)&wp)[i] = in52[1u + i];
-    for (i = 12u; i < (uint32_t)sizeof(wp); i++)
-        ((uint8_t *)&wp)[i] &= 127u;
+        ((uint8_t *)&wp)[i] = in52[13u + i] & 127u;
     wp.ftype &= 3u;
     wp.lfo_wave &= 3u;
     wp.vmode &= 3u;
@@ -206,9 +220,9 @@ void warps_set_state(const uint8_t *in52)
     wp.ext_role &= 1u;
     wp.ext_gate &= 1u;
     if ((uint8_t)(wp.ratio >> 3) > 15u) wp.ratio = (uint8_t)(15u << 3);
-    osc1_drv = in52[1u + sizeof(wp)] & 127u;
+    osc1_drv = in52[49] & 127u;
     {
-        uint8_t pbr = in52[2u + sizeof(wp)] & 127u;
+        uint8_t pbr = in52[50] & 127u;
         pb_range = (pbr < 1u) ? 2u : (pbr > 24u ? 24u : pbr);
     }
     reset_voice_stack_on_mode(wp.vmode);
@@ -240,9 +254,13 @@ uint8_t warps_get_preset_idx(void) { return cur_preset; }
 uint8_t warps_get_ext_src(void)    { return (wp.ext_src < WARPS_NSRC) ? wp.ext_src : 0u; }
 uint8_t warps_get_ext_mode(void)   { return (uint8_t)((wp.ext_role & 1u) | ((wp.ext_gate & 1u) << 1)); }
 
-uint32_t warps_lut_sine_q23(uint32_t i) { return (uint32_t)(WARPS_SINE_Q23[i & 255u] & 0xFFFFFF); }
-uint32_t warps_lut_tanh_q23(uint32_t i) { return i < 257u ? WARPS_TANH_Q23[i] : WARPS_TANH_Q23[256]; }
-uint32_t warps_lut_svf_g_q19(uint32_t i) { return i < 137u ? WARPS_SVF_G_Q19[i] : WARPS_SVF_G_Q19[136]; }
+uint32_t warps_lut_sine_q23(uint32_t i) { return (uint32_t)(warps_sine_i32(i) & 0xFFFFFF); }
+uint32_t warps_lut_tanh_q23(uint32_t i) { return warps_u24(WARPS_TANH_24, i < 257u ? i : 256u); }
+uint32_t warps_lut_svf_g_q19(uint32_t i)
+{
+    if (i >= 137u) i = 136u;
+    return i < WARPS_SVF_G_LO_LEN ? (uint32_t)WARPS_SVF_G_LO[i] : WARPS_SVF_G_HI[i - WARPS_SVF_G_LO_LEN];
+}
 
 void warps_init(void)
 {
@@ -271,7 +289,7 @@ void warps_init(void)
         voices[i].held_pedal = 0u;
         voices[i].trig = 0u;
         voices[i].age = 0u;
-        voices[i].inc = note_to_inc(60 << 16, 0u);
+        voices[i].inc = note_to_inc(60 << 16);
         voices[i].vel_q23 = 0u;
         voices[i].key_semi = (60u << 15);
     }
@@ -815,7 +833,7 @@ static int32_t step_lfo_q23(void)
         return lfo_sh;
     }
     uint32_t idx = (lfo_phase >> 24) & 255u;
-    if (wv == 0u) return WARPS_SINE_Q23[idx];
+    if (wv == 0u) return warps_sine_i32(idx);
     if (wv == 1u) {
         int32_t saw = (int32_t)(lfo_phase >> 8) - 0x800000;
         int32_t ab = saw < 0 ? -saw : saw;
@@ -829,28 +847,15 @@ uint32_t warps_has_active_lfo(void)
     return (wp.lfo_rate != 0u && (wp.lfo_tmb != 64u || wp.lfo_cut != 64u || wp.lfo_ptch != 64u)) ? 1u : 0u;
 }
 
-void warps_fill_dsp_state(uint32_t *dst58)
+static void warps_apply_lfo_words(uint32_t *dst58, int32_t lfo)
 {
-    uint32_t i;
-    int32_t lfo = step_lfo_q23();
-    uint32_t algo = (uint32_t)(wp.algo >> 4) & 7u;
-
     int32_t tmb_mod = ((int32_t)wp.lfo_tmb - 64) * 2;
     int32_t tmb_lfo = (int32_t)(((int64_t)lfo * tmb_mod) >> 7);
     int32_t timb = (int32_t)(((uint32_t)wp.timbre * 0x7FFFFFu) / 127u)
                  + (((int32_t)mod_wheel * 0x400000) / 127) + tmb_lfo;
     if (timb < 0) timb = 0;
     if (timb > 0x7FFFFF) timb = 0x7FFFFF;
-
-    dst58[0] = algo;
     dst58[1] = (uint32_t)timb;
-    dst58[2] = (wp.shape1 * 0x7FFFFFu) / 127u;
-    dst58[3] = 0x0C0000u + ((osc1_drv * 0x240000u) / 127u);
-
-    dst58[4] = (wp.osc2_mix * 0x7FFFFFu) / 127u;
-    uint32_t ridx = (uint32_t)(wp.ratio >> 3);
-    if (ridx > 15u) ridx = 15u;
-    dst58[5] = WARPS_RATIOS_Q19[ridx];
 
     int32_t cut_lfo_mod = ((int32_t)wp.lfo_cut - 64) * 2;
     int32_t cut_lfo_semi = (int32_t)(((int64_t)lfo * cut_lfo_mod * (36 << 15)) >> 30);
@@ -858,6 +863,35 @@ void warps_fill_dsp_state(uint32_t *dst58)
     if (cut_semi < 0) cut_semi = 0;
     if (cut_semi > (int32_t)(135u << 15)) cut_semi = (int32_t)(135u << 15);
     dst58[6] = (uint32_t)cut_semi;
+
+    int32_t pmod_amt = ((int32_t)wp.lfo_ptch - 64);
+    int32_t dx_q19 = (int32_t)(((int64_t)lfo * pmod_amt * 0x010000) >> 29);
+    int32_t dx2_q19 = (int32_t)(((int64_t)dx_q19 * dx_q19) >> 20);
+    int32_t ptch_q19 = 0x080000 + dx_q19 + dx2_q19;
+    if (ptch_q19 < 0x040000) ptch_q19 = 0x040000;
+    if (ptch_q19 > 0x0FFFFF) ptch_q19 = 0x0FFFFF;
+    dst58[29] = (uint32_t)ptch_q19;
+}
+
+void warps_update_lfo_state(uint32_t *dst58)
+{
+    warps_apply_lfo_words(dst58, step_lfo_q23());
+}
+
+void warps_fill_dsp_state(uint32_t *dst58)
+{
+    uint32_t i;
+    int32_t lfo = step_lfo_q23();
+    uint32_t algo = (uint32_t)(wp.algo >> 4) & 7u;
+
+    dst58[0] = algo;
+    dst58[2] = (wp.shape1 * 0x7FFFFFu) / 127u;
+    dst58[3] = 0x0C0000u + ((osc1_drv * 0x240000u) / 127u);
+
+    dst58[4] = (wp.osc2_mix * 0x7FFFFFu) / 127u;
+    uint32_t ridx = (uint32_t)(wp.ratio >> 3);
+    if (ridx > 15u) ridx = 15u;
+    dst58[5] = WARPS_RATIOS_Q19[ridx];
     dst58[7] = (wp.reso * 0x7FFFFFu) / 127u;
 
     int32_t emod = ((int32_t)wp.env_mod - 64);
@@ -869,12 +903,12 @@ void warps_fill_dsp_state(uint32_t *dst58)
     dst58[8] = mask24(env_tmb);
     dst58[9] = mask24(env_cut);
 
-    dst58[10] = WARPS_ATK_Q23[wp.atk & 127u];
-    dst58[11] = WARPS_DEC_Q23[wp.decay & 127u];
+    dst58[10] = warps_u24(WARPS_ATK_24, wp.atk & 127u);
+    dst58[11] = warps_u24(WARPS_DEC_24, wp.decay & 127u);
     dst58[12] = (wp.sus * 0x7FFFFFu) / 127u;
     uint32_t rel_idx = (wp.decay < 12u) ? 12u : (uint32_t)wp.decay;
-    dst58[13] = WARPS_DEC_Q23[rel_idx & 127u];
-    dst58[14] = WARPS_DEC_Q23[wp.mdec & 127u];
+    dst58[13] = warps_u24(WARPS_DEC_24, rel_idx & 127u);
+    dst58[14] = warps_u24(WARPS_DEC_24, wp.mdec & 127u);
 
     dst58[15] = wp.ftype & 3u;
     dst58[16] = (wp.keytrk * 0x7FFFFFu) / 127u;
@@ -892,8 +926,8 @@ void warps_fill_dsp_state(uint32_t *dst58)
     dst58[22] = (wp.vol * 0x7FFFFFu) / 127u;
     {
         uint32_t pan = wp.pan & 127u;
-        dst58[23] = (pan == 64u) ? 0x5A8279u : WARPS_PAN_Q23[pan];
-        dst58[24] = (pan == 64u) ? 0x5A8279u : WARPS_PAN_Q23[127u - pan];
+        dst58[23] = (pan == 64u) ? 0x5A8279u : warps_u24(WARPS_PAN_24, pan);
+        dst58[24] = (pan == 64u) ? 0x5A8279u : warps_u24(WARPS_PAN_24, 127u - pan);
     }
 
     dst58[25] = (wp.ext_src < WARPS_NSRC) ? wp.ext_src : 0u;
@@ -901,13 +935,7 @@ void warps_fill_dsp_state(uint32_t *dst58)
     dst58[27] = wp.ext_gate & 1u;
     dst58[28] = 0x040000u + ((wp.ext_gain * 0x3C0000u) / 127u);
 
-    int32_t pmod_amt = ((int32_t)wp.lfo_ptch - 64);
-    int32_t dx_q19 = (int32_t)(((int64_t)lfo * pmod_amt * 0x010000) >> 29);
-    int32_t dx2_q19 = (int32_t)(((int64_t)dx_q19 * dx_q19) >> 20);
-    int32_t ptch_q19 = 0x080000 + dx_q19 + dx2_q19;
-    if (ptch_q19 < 0x040000) ptch_q19 = 0x040000;
-    if (ptch_q19 > 0x0FFFFF) ptch_q19 = 0x0FFFFF;
-    dst58[29] = (uint32_t)ptch_q19;
+    warps_apply_lfo_words(dst58, lfo);
     dst58[30] = mixer_muted ? 1u : 0u;
 
     dst58[31] = 0u;

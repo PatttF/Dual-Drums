@@ -971,18 +971,22 @@ def test_led_and_ui_sync():
     check(all(rhalf(mu, FRAME + 2 * i) == 0 for i in range(16, 32)),
           "Pads 16..31 untouched (no pad meter overwriting notes/drums)")
 
-    # Page +1 color probe: use the known-working Page 0 cyan instead of red on both synths.
+    # Page +1 color: Green (distinct from Page 0 Cyan).
     plant_state(mu, eng_init=True, ACT_TRACK=0, S1_PAGE=1)
     mu.mem_write(FRAME, bytes(69 * 2))
     run(mu, labels["c_led_task"], SENTINEL, {
         UC_ARM_REG_R0: 0, UC_ARM_REG_R1: FRAME, UC_ARM_REG_LR: SENTINEL | 1})
     check(
-        all((rhalf(mu, FRAME + 2 * i) & 0xFF) == dual_drum.COL_CYAN
+        all((rhalf(mu, FRAME + 2 * i) & 0xFF) == dual_drum.COL_GREEN_HI
             and (rhalf(mu, FRAME + 2 * i) >> 8) >= 0x80 for i in range(60, 68)),
-        "Synth 1 Page +1 diagnostic rings emit tagged cyan",
+        "Synth 1 Page +1 macro rings emit tagged green",
     )
 
     # Shift=1 LED preview: holding Shift shows Shift-layer values (e.g. Page 0 K1 Shape1=10 vs Shift Osc1Drive=17)
+    plant_state(mu, eng_init=True, ACT_TRACK=0, S1_PAGE=0)
+    mu.mem_write(FRAME, bytes(69 * 2))
+    run(mu, labels["c_led_task"], SENTINEL, {
+        UC_ARM_REG_R0: 0, UC_ARM_REG_R1: FRAME, UC_ARM_REG_LR: SENTINEL | 1})
     mu_sh = make_mu(hw_shift=1)
     run(mu_sh, dual_drum.DE_INIT, SENTINEL, {UC_ARM_REG_LR: SENTINEL | 1})
     plant_state(mu_sh, eng_init=True, ACT_TRACK=0, S1_PAGE=0)
@@ -1534,6 +1538,101 @@ def test_s2_16pad_and_note_sequencer():
             and pc_u == dual_drum.PADUP_CONT and sp_u == S - 16,
             f"{mod_desc} held passes pad press & release cleanly through to stock PAD_CONT/PADUP_CONT",
         )
+
+    # Shift + bottom pad (16..31) toggles drum mute; mute press/release fully swallowed; muted drum LED = red
+    mu.mem_write(S2_MOD_VAL, bytes(8))
+    mu.mem_write(SHIFT_BYTE, bytes([0]))
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S2_MUTE, bytes(4))
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S2_MSWAL, bytes(4))
+    de_calls.clear()
+    spy["rec_on"].clear()
+    spy["rec_off"].clear()
+
+    # Without Shift, c_pad_ext pad 17 is a plain drum-1 select + audition (mute mask untouched)
+    sp, pc = run(mu, labels["c_pad_ext"], SENTINEL, {
+        UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: 17, UC_ARM_REG_R2: 110, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    run(mu, labels["c_padup_ext"], SENTINEL, {
+        UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: 17, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(
+        pc == SENTINEL and sp == S
+        and rhalf(mu, dual_drum.RAM_STATE + dual_drum.O_S2_MUTE) == 0
+        and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S2_VOICE) == 1
+        and de_calls == [(1, 37, 110), (1, 37, 0)],
+        "Without Shift, c_pad_ext pad 17 selects drum 1 & auditions DE_NOTE(1, 37) with mute mask untouched",
+    )
+
+    # Shift held: pad 18 toggles drum-2 mute and swallows the press (no audition/rec, SWAL untouched)
+    mu.mem_write(SHIFT_BYTE, bytes([1]))
+    de_calls.clear()
+    sp, pc = run(mu, labels["c_pad_ext"], SENTINEL, {
+        UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: 18, UC_ARM_REG_R2: 110, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(
+        pc == SENTINEL and sp == S
+        and rhalf(mu, dual_drum.RAM_STATE + dual_drum.O_S2_MUTE) == 0x0004
+        and rhalf(mu, dual_drum.RAM_STATE + dual_drum.O_S2_MSWAL) == 0x0004
+        and rword(mu, dual_drum.RAM_STATE + dual_drum.O_S2_SWAL) == 0
+        and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S2_VOICE) == 1
+        and de_calls == [] and spy["rec_on"] == [],
+        "Shift+pad 18 toggles drum-2 mute (O_S2_MUTE=0x0004), arms O_S2_MSWAL=0x0004, no audition/rec, SWAL untouched",
+    )
+
+    # Mute press release: fully swallowed (no DE_NOTE-off, no REC_OFF, mute-swallow cleared)
+    sp, pc = run(mu, labels["c_padup_ext"], SENTINEL, {
+        UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: 18, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(
+        pc == SENTINEL and sp == S
+        and rhalf(mu, dual_drum.RAM_STATE + dual_drum.O_S2_MSWAL) == 0
+        and de_calls == [] and spy["rec_off"] == [],
+        "Mute press release fully swallowed: O_S2_MSWAL cleared, no DE_NOTE-off / REC_OFF",
+    )
+
+    # Shift+pad 18 again: mute toggles back off (still swallowed on release)
+    run(mu, labels["c_pad_ext"], SENTINEL, {
+        UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: 18, UC_ARM_REG_R2: 110, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    run(mu, labels["c_padup_ext"], SENTINEL, {
+        UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: 18, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(
+        rhalf(mu, dual_drum.RAM_STATE + dual_drum.O_S2_MUTE) == 0
+        and rhalf(mu, dual_drum.RAM_STATE + dual_drum.O_S2_MSWAL) == 0,
+        "Second Shift+pad 18 press toggles drum-2 mute back off (O_S2_MUTE=0)",
+    )
+
+    # Muted drum LED: mute drum 3 (pad 19), select drum 0 -> pad 19 red, pad 16 white, others dim green
+    mu.mem_write(SHIFT_BYTE, bytes([1]))
+    run(mu, labels["c_pad_ext"], SENTINEL, {
+        UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: 19, UC_ARM_REG_R2: 110, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    run(mu, labels["c_padup_ext"], SENTINEL, {
+        UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: 19, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    mu.mem_write(SHIFT_BYTE, bytes([0]))
+    run(mu, labels["c_pad"], SENTINEL, {
+        UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: 16, UC_ARM_REG_R2: 100, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    run(mu, labels["c_padup"], SENTINEL, {
+        UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: 16, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(
+        rhalf(mu, dual_drum.RAM_STATE + dual_drum.O_S2_MUTE) == 0x0008,
+        "Shift+pad 19 mutes drum 3 (O_S2_MUTE=0x0008) while drum 0 stays selected",
+    )
+    mu.mem_write(FRAME, bytes(69 * 2))
+    run(mu, labels["c_led_wrap"], SENTINEL, {
+        UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: FRAME, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    leds = [rhalf(mu, FRAME + 2 * i) for i in range(32)]
+    check(
+        leds[19] == dual_drum.COL_RED
+        and leds[16] == dual_drum.COL_WHITE
+        and leds[17] == dual_drum.COL_GREEN_DIM and leds[18] == dual_drum.COL_GREEN_DIM,
+        "Note View LED: muted drum 3 pad 19 = COL_RED, selected pad 16 white, unmuted pads dim green",
+    )
 
 
 def test_s1_noteview_octave_pads():
@@ -4107,7 +4206,7 @@ def test_fx_page_performance_fx(labels: dict[str, int]):
         run(mu, vt_press, SENTINEL, {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_R1: 28, UC_ARM_REG_R2: 127, UC_ARM_REG_LR: SENTINEL | 1})
         # Shift+Pad 29 (Filter Sweep, idx 4 -> mask 0x10)
         run(mu, vt_press, SENTINEL, {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_R1: 29, UC_ARM_REG_R2: 127, UC_ARM_REG_LR: SENTINEL | 1})
-        # Shift+Pad 31 (Crusher, idx 6 -> mask 0x40)
+        # Shift+Pad 31 (Dub Echo Throw, idx 6 -> mask 0x40)
         run(mu, vt_press, SENTINEL, {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_R1: 31, UC_ARM_REG_R2: 127, UC_ARM_REG_LR: SENTINEL | 1})
         # Now Shift+Pad 27 (Slip Rev, idx 2 -> mask 0x04) clears Tape Stop (0x08) while keeping 29+31!
         run(mu, vt_press, SENTINEL, {UC_ARM_REG_R0: FX_VIEW_FAKE, UC_ARM_REG_R1: 27, UC_ARM_REG_R2: 127, UC_ARM_REG_LR: SENTINEL | 1})
@@ -4172,13 +4271,17 @@ def test_fx_page_performance_fx(labels: dict[str, int]):
     sine_blk = EP.stereo_block_sine(100.0, 0, amp=0.6)
     res_d, _ = dsp_run(
         rts_p, PFX.PFX_BASE,
-        mem=[("x", PFX.PFX_CTRL, EP.make_state(ctrl=captured_ctrl, flt_pos=0x400000)),
-             ("x", PFX.PFX_MIX_BUF, sine_blk)] + EP.svf_lut_mem(),
-        dumps=[("x", PFX.PFX_MIX_BUF, 64)],
+        mem=EP.state_mem(EP.make_state(ctrl=captured_ctrl, flt_pos=0x400000, dub_wr=PFX.PFX_DUB_BASE))
+            + [("x", PFX.PFX_BPM_X, [0x14D555]),
+               ("x", PFX.PFX_MIX_BUF, sine_blk),
+               ("x", PFX.PFX_DUB_BASE, [0] * 16384)] + EP.svf_lut_mem(),
+        dumps=[("x", PFX.PFX_MIX_BUF, 64), ("x", PFX.PFX_DUB_BASE, 16), ("x", PFX.PFX_DUB_WR, 2)],
     )
-    crushed_filtered = [TW.s24(w) for w in res_d[("x", PFX.PFX_MIX_BUF)]]
-    check(crushed_filtered != [TW.s24(w) for w in sine_blk] and len(set(crushed_filtered[0:12:2])) == 1,
-          "End-to-end Unicorn PFX_CTRL -> dsptool produces audibly filtered & crushed stereo mix")
+    dub_filtered = [TW.s24(w) for w in res_d[("x", PFX.PFX_MIX_BUF)]]
+    check(dub_filtered != [TW.s24(w) for w in sine_blk]
+          and any(w != 0 for w in res_d[("x", PFX.PFX_DUB_BASE)])
+          and res_d[("x", PFX.PFX_DUB_WR)][0] == PFX.PFX_DUB_BASE + 16,
+          "End-to-end Unicorn PFX_CTRL -> dsptool produces HP12-filtered mix & feeds Dub Echo Throw buffer")
 
     # 7. Project New resets all Performance FX state (held, latch, time)
     run(mu, labels["c_proj_new"], 0x08029A00, {UC_ARM_REG_LR: SENTINEL | 1})
@@ -4188,6 +4291,320 @@ def test_fx_page_performance_fx(labels: dict[str, int]):
           and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PFX_TIME) == 0
           and dsp_x[PFX.PFX_CTRL] == 0,
           "c_proj_new clears all PFX held/latch/time and syncs PFX_CTRL=0 to DSP")
+
+
+def test_motion_sequencing_automation(labels: dict[str, int]):
+    print("26. Motion Sequencing Automation (Rec+Play, Multi-Page/Voice/Shift, Clear+Knob, WL51 'AM'):")
+    mu = make_mu()
+    dsp_x: dict[int, int] = {}
+    dsp_log: list[tuple[int, int]] = []
+    attach_dsp_spy(mu, dsp_x, dsp_log)
+    flush_svc_to_dsp(mu, labels, dsp_log, max_ticks=250)
+
+    # Stub PARAM_GET(store, idx) -> store + idx so PLAY_STORE[0..2] read distinct bytes
+    mu.mem_write(dual_drum.PARAM_GET, bytes([0x40, 0x18, 0x70, 0x47]))  # adds r0, r0, r1; bx lr
+    # Ensure SHIFT_STORE fallback uses O_BTN_STATE bit 7 cleanly
+    plant_state(mu, eng_init=True, ring_init=2, ACT_TRACK=0, S1_PAGE=0, S2_PAGE=0, S2_VOICE=0)
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_VOICE, bytes([0]))
+    mu.mem_write(dual_drum.CTRL_MGR + 0x6C, (0).to_bytes(4, "little"))
+
+    # Wire real stock 2-channel SynthMacroView structs at CONT_OBJ + 0x148 (S1) and + 0x14C (S2)
+    # using real stock channel wrappers (vtable 0x0805C0FC -> 0x0805BFDD) targeting CORE_OBJ
+    # (vtable AUTO_ROUTER_VT 0x0805C120).
+    V_S1, V_S2 = 0x20045000, 0x20045100
+    G_S1, G_S2 = 0x20045200, 0x20045204
+    C_S1, C_S2 = 0x20045208, 0x2004520C
+    CH0_WRAP, CH1_WRAP = 0x20045210, 0x2004521C
+    CLR_OBJ_S1, CLR_OBJ_S2 = 0x20045228, 0x2004522C
+    CORE_OBJ = 0x20045230
+    TX6_OBJ, TX6_VT = 0x20045248, 0x2004524C
+    MIDI_OUT_OBJ, MIDI_VT = 0x20045250, 0x20045254
+    NOVA_OBJ, NOVA_VT = 0x20045258, 0x2004525C
+    LIVE_REC_OBJ, LIVE_REC_VT = 0x20045260, 0x20045264
+    TX6_STUB, MIDI_STUB, NOVA_STUB, REC_STUB = 0x0807FC00, 0x0807FC20, 0x0807FC40, 0x0807FC60
+    WRAP_VT = 0x0805C0FC  # real stock vtable[0] == 0x0805BFDD
+    for stub, vt, obj in (
+        (TX6_STUB, TX6_VT, TX6_OBJ),
+        (MIDI_STUB, MIDI_VT, MIDI_OUT_OBJ),
+        (NOVA_STUB, NOVA_VT, NOVA_OBJ),
+        (REC_STUB, LIVE_REC_VT, LIVE_REC_OBJ),
+    ):
+        mu.mem_write(stub, bytes([0x70, 0x47]))
+        mu.mem_write(vt, (stub | 1).to_bytes(4, "little"))
+        mu.mem_write(obj, vt.to_bytes(4, "little"))
+    mu.mem_write(CORE_OBJ, bytes(0x18))
+    mu.mem_write(CORE_OBJ + 0x00, dual_drum.AUTO_ROUTER_VT.to_bytes(4, "little"))
+    mu.mem_write(CORE_OBJ + 0x04, TX6_OBJ.to_bytes(4, "little"))
+    mu.mem_write(CORE_OBJ + 0x08, MIDI_OUT_OBJ.to_bytes(4, "little"))
+    mu.mem_write(CORE_OBJ + 0x0C, NOVA_OBJ.to_bytes(4, "little"))
+    mu.mem_write(CORE_OBJ + 0x10, LIVE_REC_OBJ.to_bytes(4, "little"))
+    for wrap, ch in ((CH0_WRAP, 0), (CH1_WRAP, 1)):
+        mu.mem_write(wrap + 0, WRAP_VT.to_bytes(4, "little"))
+        mu.mem_write(wrap + 4, CORE_OBJ.to_bytes(4, "little"))
+        mu.mem_write(wrap + 8, bytes([ch, 0, 0, 0]))
+    mu.mem_write(dual_drum.PLAY_STORE, bytes([0, 0, 0]))
+
+    for v_addr, g_addr, c_addr, clr_addr, base_id in (
+        (V_S1, G_S1, C_S1, CLR_OBJ_S1, 0),
+        (V_S2, G_S2, C_S2, CLR_OBJ_S2, 10),
+    ):
+        mu.mem_write(v_addr, bytes(0x50))
+        mu.mem_write(v_addr + 0x10, CH0_WRAP.to_bytes(4, "little"))
+        mu.mem_write(v_addr + 0x14, CH1_WRAP.to_bytes(4, "little"))
+        mu.mem_write(v_addr + 0x20, c_addr.to_bytes(4, "little"))
+        mu.mem_write(v_addr + 0x28, g_addr.to_bytes(4, "little"))
+        mu.mem_write(v_addr + 0x2C, dual_drum.PLAY_STORE.to_bytes(4, "little"))
+        mu.mem_write(v_addr + 0x30, clr_addr.to_bytes(4, "little"))
+        mu.mem_write(v_addr + 0x34, bytes([base_id]))
+        mu.mem_write(g_addr, bytes([0]))
+        mu.mem_write(c_addr, bytes([0]))
+    mu.mem_write(dual_drum.CONT_OBJ + 0x148, V_S1.to_bytes(4, "little"))
+    mu.mem_write(dual_drum.CONT_OBJ + 0x14C, V_S2.to_bytes(4, "little"))
+
+    rec_calls: list[tuple[int, int]] = []
+    clr_calls: list[tuple[int, int, int, int]] = []
+    tx6_calls: list[tuple[int, int]] = []
+    midi_calls: list[tuple[int, int]] = []
+    nova_calls: list[tuple[int, int]] = []
+    stk_router_calls: list[tuple[int, int, int, int]] = []
+
+    def _on_rec(uc: Uc, addr: int, size: int, ud):
+        rec_calls.append((uc.reg_read(UC_ARM_REG_R1), uc.reg_read(UC_ARM_REG_R2)))
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def _on_clr(uc: Uc, addr: int, size: int, ud):
+        clr_calls.append((
+            uc.reg_read(UC_ARM_REG_R0), uc.reg_read(UC_ARM_REG_R1),
+            uc.reg_read(UC_ARM_REG_R2), uc.reg_read(UC_ARM_REG_R3),
+        ))
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def _on_tx6(uc: Uc, addr: int, size: int, ud):
+        tx6_calls.append((uc.reg_read(UC_ARM_REG_R1), uc.reg_read(UC_ARM_REG_R2)))
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def _on_midi(uc: Uc, addr: int, size: int, ud):
+        midi_calls.append((uc.reg_read(UC_ARM_REG_R1), uc.reg_read(UC_ARM_REG_R2)))
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def _on_nova(uc: Uc, addr: int, size: int, ud):
+        nova_calls.append((uc.reg_read(UC_ARM_REG_R1), uc.reg_read(UC_ARM_REG_R2)))
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    def _on_stk_router(uc: Uc, addr: int, size: int, ud):
+        stk_router_calls.append((
+            uc.reg_read(UC_ARM_REG_R0), uc.reg_read(UC_ARM_REG_R1),
+            uc.reg_read(UC_ARM_REG_R2), uc.reg_read(UC_ARM_REG_R3),
+        ))
+        uc.reg_write(UC_ARM_REG_R0, 1)
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    hk_r = mu.hook_add(UC_HOOK_CODE, _on_rec, begin=REC_STUB, end=REC_STUB)
+    hk_c = mu.hook_add(UC_HOOK_CODE, _on_clr, begin=dual_drum.AUTO_CLEAR_FN, end=dual_drum.AUTO_CLEAR_FN)
+    hk_t = mu.hook_add(UC_HOOK_CODE, _on_tx6, begin=TX6_STUB, end=TX6_STUB)
+    hk_m = mu.hook_add(UC_HOOK_CODE, _on_midi, begin=MIDI_STUB, end=MIDI_STUB)
+    hk_n = mu.hook_add(UC_HOOK_CODE, _on_nova, begin=NOVA_STUB, end=NOVA_STUB)
+    hk_s = mu.hook_add(UC_HOOK_CODE, _on_stk_router, begin=dual_drum.AUTO_ROUTER_STOCK, end=dual_drum.AUTO_ROUTER_STOCK)
+
+    def turn_knob(knob_id: int, delta: int):
+        run(mu, dual_drum.KNOB_ENTRY, SENTINEL, {
+            UC_ARM_REG_R0: 0, UC_ARM_REG_R1: knob_id, UC_ARM_REG_R2: delta & 0xFFFFFFFF,
+            UC_ARM_REG_LR: SENTINEL | 1,
+        })
+
+    def get_raw(track: int, page: int, voice: int, knob: int, shift: int = 0) -> int:
+        sp = S - 8
+        mu.mem_write(sp, (0).to_bytes(4, "little") + (shift).to_bytes(4, "little"))
+        run(mu, dual_drum.DE_KNOB, SENTINEL, {
+            UC_ARM_REG_SP: sp, UC_ARM_REG_R0: track, UC_ARM_REG_R1: page & 0xFFFFFFFF,
+            UC_ARM_REG_R2: voice, UC_ARM_REG_R3: knob, UC_ARM_REG_LR: SENTINEL | 1,
+        })
+        return mu.reg_read(UC_ARM_REG_R0) & 0x7F
+
+    vt_router = int.from_bytes(mu.mem_read(dual_drum.AUTO_ROUTER_VT, 4), "little") & ~1
+
+    def play_auto(param_id: int, val7: int, ch: int = 2):
+        run(mu, vt_router, SENTINEL, {
+            UC_ARM_REG_R0: CORE_OBJ, UC_ARM_REG_R1: param_id, UC_ARM_REG_R2: val7,
+            UC_ARM_REG_R3: ch, UC_ARM_REG_LR: SENTINEL | 1,
+        })
+
+    try:
+        # 26a. Rec OFF, Play OFF, no step held: knob updates Warps live without calling recorder/router/Nova
+        c0_before = get_raw(0, 0, 0, 4)
+        turn_knob(4, 3)
+        c0_after = get_raw(0, 0, 0, 4)
+        check(c0_after != c0_before and not rec_calls and not stk_router_calls and not nova_calls,
+              f"Rec OFF/Play OFF updates Warps K5 ({c0_before}->{c0_after}) without calling recorder/router/Nova")
+
+        # 26b. S1 Rec+Play (PLAY_STORE=[1,1,0], G_S1=0 — NO step held!):
+        # traverses REAL [v+0x10] -> 0x0805BFDC -> c_auto_router(ch=0) -> TX6 + LIVE_REC + MIDI_OUT, skipping Nova & ch=1
+        mu.mem_write(dual_drum.PLAY_STORE, bytes([1, 1, 0]))
+        mu.mem_write(G_S1, bytes([0]))
+        rec_calls.clear(); tx6_calls.clear(); midi_calls.clear(); nova_calls.clear(); stk_router_calls.clear()
+        turn_knob(4, 2)
+        c0_rec = get_raw(0, 0, 0, 4)
+        check(rec_calls == [(4, c0_rec)] and midi_calls == [(4, c0_rec)] and tx6_calls == [(4, c0_rec)]
+              and not nova_calls and not stk_router_calls,
+              f"S1 Rec+Play (no step held) K5 records via ch0 wrapper ({rec_calls}, tx6={tx6_calls}, midi={midi_calls}, nova={nova_calls}, stk={stk_router_calls})")
+        p1_k5_before = get_raw(0, 1, 0, 4)
+        mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_PAGE, bytes([1]))  # Page +1
+        midi_calls.clear(); stk_router_calls.clear(); nova_calls.clear(); dsp_log.clear()
+        play_auto(4, 99, ch=2)
+        step_svc_tick(mu, labels)
+        check(get_raw(0, 0, 0, 4) == 99 and get_raw(0, 1, 0, 4) == p1_k5_before
+              and midi_calls == [(4, 99)] and not stk_router_calls and not nova_calls and len(dsp_log) > 0,
+              "S1 playback routes to recorded Page 0 K5=99 (Page +1 untouched, MIDI out ok, Nova skipped, DSP dirty)")
+
+        # 26b2. Paused / Precount (PLAY_STORE=[1,1,1], G_S1=0): must NOT record or rebind auto_map
+        mu.mem_write(dual_drum.PLAY_STORE, bytes([1, 1, 1]))
+        rec_calls.clear(); stk_router_calls.clear(); nova_calls.clear()
+        p1_k5_before = get_raw(0, 1, 0, 4)
+        turn_knob(4, 6)  # Page +1 K5 is discrete ftype (step divider 6)
+        p1_k5_after = get_raw(0, 1, 0, 4)
+        play_auto(4, 81, ch=2)
+        check(not rec_calls and not stk_router_calls and not nova_calls
+              and p1_k5_after != p1_k5_before and get_raw(0, 0, 0, 4) == 81 and get_raw(0, 1, 0, 4) == p1_k5_after,
+              "S1 Paused/Precount (PLAY_STORE=[1,1,1]) does not record or rebind auto_map")
+
+        # 26b3. Step-Hold while STOPPED (PLAY_STORE=[0,0,0], G_S1=1): calls BOTH ch0 & ch1
+        mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_PAGE, bytes([0]))
+        mu.mem_write(dual_drum.PLAY_STORE, bytes([0, 0, 0]))
+        mu.mem_write(G_S1, bytes([1]))
+        rec_calls.clear(); stk_router_calls.clear(); nova_calls.clear()
+        turn_knob(4, 1)
+        check(len(rec_calls) == 1 and len(stk_router_calls) == 1 and stk_router_calls[0][3] == 1 and not nova_calls,
+              f"S1 Step-Hold while STOPPED calls both ch0 and ch1 (rec={rec_calls}, stk={stk_router_calls}, nova={nova_calls})")
+
+        # 26b4. Step-Hold while PLAYING (PLAY_STORE=[1,1,0], G_S1=1): skips ch0, calls ONLY ch1
+        mu.mem_write(dual_drum.PLAY_STORE, bytes([1, 1, 0]))
+        rec_calls.clear(); stk_router_calls.clear(); nova_calls.clear()
+        turn_knob(4, 1)
+        check(not rec_calls and len(stk_router_calls) == 1 and stk_router_calls[0][3] == 1 and not nova_calls,
+              f"S1 Step-Hold while PLAYING skips ch0 and calls only ch1 (rec={rec_calls}, stk={stk_router_calls}, nova={nova_calls})")
+
+        # Restore live Rec+Play state (no step held) for 26c..26i
+        mu.mem_write(G_S1, bytes([0]))
+        mu.mem_write(dual_drum.PLAY_STORE, bytes([1, 1, 0]))
+
+        # 26c. S1 re-bind lane 4 to Page +2 K5 (LFO Cutoff)
+        p0_k5_keep = get_raw(0, 0, 0, 4)
+        mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_PAGE, bytes([2]))
+        rec_calls.clear()
+        turn_knob(4, 4)
+        p2_k5_rec = get_raw(0, 2, 0, 4)
+        play_auto(4, 77, ch=2)
+        check(rec_calls == [(4, p2_k5_rec)] and get_raw(0, 2, 0, 4) == 77 and get_raw(0, 0, 0, 4) == p0_k5_keep,
+              f"S1 lane 4 re-binds cleanly to Page +2 K5 (lfo_cut=77, Page 0 cutoff stays {p0_k5_keep})")
+
+        # 26d. S1 discrete enum (Page 0 K2 algo): records raw 0..7 (not LED brightness)
+        def get_auto_raw(track: int, page: int, voice: int, knob: int, shift: int = 0) -> int:
+            run(mu, dual_drum.DE_AUTO_EVENT, SENTINEL, {
+                UC_ARM_REG_R0: 0, UC_ARM_REG_R1: track,
+                UC_ARM_REG_R2: knob | (voice << 8) | (shift << 16),
+                UC_ARM_REG_R3: page & 0xFFFFFFFF,
+                UC_ARM_REG_LR: SENTINEL | 1,
+            })
+            return mu.reg_read(UC_ARM_REG_R0) & 0x7F
+
+        mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_PAGE, bytes([0]))
+        rec_calls.clear()
+        turn_knob(1, 6)  # step discrete divider 0 -> 1
+        algo_raw = get_auto_raw(0, 0, 0, 1)
+        algo_led = get_raw(0, 0, 0, 1)
+        play_auto(1, 5, ch=2)
+        algo_after = get_auto_raw(0, 0, 0, 1)
+        check(algo_raw == 1 and algo_led > algo_raw and rec_calls == [(1, algo_raw)] and algo_after == 5,
+              f"S1 discrete algo records raw ({algo_raw}, led={algo_led}) and replays exact algo={algo_after}")
+
+        # 26e. S2 voice-bound (Rec+Play, G_S2=0): record Snare (voice 1) K3 Decay, switch focus to Kick (voice 0), replay
+        mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_ACT_TRACK, bytes([1]))
+        mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S2_PAGE, bytes([0]))
+        mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S2_VOICE, bytes([1]))
+        mu.mem_write(G_S2, bytes([0]))
+        kick_dec_before = get_raw(1, 0, 0, 2)
+        rec_calls.clear(); nova_calls.clear()
+        turn_knob(2, 3)
+        snare_dec_rec = get_raw(1, 0, 1, 2)
+        mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S2_VOICE, bytes([0]))  # switch focus to Kick
+        play_auto(12, 88, ch=2)
+        check(rec_calls == [(12, snare_dec_rec)] and not nova_calls
+              and get_raw(1, 0, 1, 2) == 88 and get_raw(1, 0, 0, 2) == kick_dec_before,
+              "S2 voice-bound K3 records Snare (param 12) via Rec+Play and replays Snare=88 (Kick untouched, 0 Nova)")
+
+        # 26f. S2 Shift-bound: Shift+K5 (all-voices Cutoff) replays across both Kick & Snare
+        mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_BTN_STATE, bytes([0x80]))  # Shift fallback ON
+        rec_calls.clear()
+        turn_knob(4, 2)
+        mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_BTN_STATE, bytes([0x00]))
+        play_auto(14, 61, ch=2)
+        check(get_raw(1, 0, 0, 4) == 61 and get_raw(1, 0, 1, 4) == 61,
+              "S2 Shift-bound K5 replays Cutoff=61 across both Kick and Snare")
+
+        # 26g. Clear + Knob (40 ticks): clears stock lane & resets auto_map without mutating synth param
+        mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_ACT_TRACK, bytes([0]))
+        mu.mem_write(C_S1, bytes([1]))
+        before_clr = get_raw(0, 2, 0, 4)
+        clr_calls.clear()
+        turn_knob(4, 20)
+        mid_ok = (len(clr_calls) == 0 and rbyte(mu, V_S1 + 0x44) == 20)
+        turn_knob(4, -20)  # negative delta adds abs(20) -> 40!
+        check(mid_ok and clr_calls == [(CLR_OBJ_S1, 4, 0, 0)] and get_raw(0, 2, 0, 4) == before_clr,
+              "Clear+Knob accumulates abs(delta) to 40, invokes AUTO_CLEAR_FN, and leaves param untouched")
+        mu.mem_write(C_S1, bytes([0]))
+        play_auto(4, 33, ch=2)
+        check(get_raw(0, 0, 0, 4) == 33 and get_raw(0, 2, 0, 4) == before_clr,
+              "Clear+Knob resets lane 4 binding back to Page 0")
+
+        # 26h. Unintercepted channels (1,3,4) & param>=20 route to stock router; param=4 ch=0 hits c_auto_router
+        stk_router_calls.clear(); rec_calls.clear(); nova_calls.clear()
+        for ch in (1, 3, 4):
+            play_auto(4, 50, ch=ch)
+        play_auto(20, 50, ch=0)
+        play_auto(20, 50, ch=2)
+        stk_ok = len(stk_router_calls) == 5
+        play_auto(4, 50, ch=0)
+        check(stk_ok and rec_calls == [(4, 50)] and not nova_calls,
+              f"Unintercepted channels/param>=20 hit stock (5); param=4 ch=0 hits c_auto_router (stk={len(stk_router_calls)}, rec={rec_calls}, nova={nova_calls})")
+
+        # 26i. WL51 save/load round-trip preserves auto_map ('AM') + Drum Start/End ('DS')
+        mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_ACT_TRACK, bytes([0]))
+        mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_PAGE, bytes([2]))
+        turn_knob(4, 1)  # re-bind S1 lane 4 -> Page +2
+        TAIL = 0x20045400
+        mu.mem_write(TAIL, bytes(1000))
+        run(mu, dual_drum.DE_PROJ_SAVE, SENTINEL, {UC_ARM_REG_R0: TAIL, UC_ARM_REG_LR: SENTINEL | 1})
+        t_len = int.from_bytes(mu.mem_read(TAIL + 4, 2), "little")
+        saved_tail = bytes(mu.mem_read(TAIL, 1000))
+        has_am = saved_tail[8 + t_len - 18:8 + t_len - 16] == b"AM"
+        has_ds = saved_tail[8 + t_len - 28:8 + t_len - 26] == b"DS"
+        # Reset lane bindings via empty project load, then reload saved WL51
+        run(mu, dual_drum.DE_PROJ_LOAD, SENTINEL, {UC_ARM_REG_R0: 0, UC_ARM_REG_LR: SENTINEL | 1})
+        run(mu, dual_drum.DE_PROJ_LOAD, SENTINEL, {UC_ARM_REG_R0: TAIL, UC_ARM_REG_LR: SENTINEL | 1})
+        play_auto(4, 42, ch=2)
+        play_auto(12, 55, ch=2)
+        check(has_am and has_ds and get_raw(0, 2, 0, 4) == 42 and get_raw(1, 0, 1, 2) == 55,
+              "WL51 save/load preserves 'AM' auto_map bindings (S1 Page+2 & S2 Snare) alongside 'DS' Drum SE")
+
+        # 26j. Legacy WL51 tail without 'AM' loads cleanly with default auto_map (Page 0)
+        import struct as _st
+        def _crc16(buf: bytes) -> int:
+            c = 0xFFFF
+            for b in buf:
+                c ^= b << 8
+                for _ in range(8):
+                    c = ((c << 1) ^ 0x1021) & 0xFFFF if (c & 0x8000) else (c << 1) & 0xFFFF
+            return c
+        leg_body = saved_tail[8:8 + t_len - 18]  # strip 'AM', keep 'DS'
+        leg_crc = _crc16(leg_body)
+        leg_tail = b"WL51" + _st.pack("<HH", len(leg_body), leg_crc) + leg_body
+        mu.mem_write(TAIL, leg_tail.ljust(1000, b"\x00"))
+        run(mu, dual_drum.DE_PROJ_LOAD, SENTINEL, {UC_ARM_REG_R0: TAIL, UC_ARM_REG_LR: SENTINEL | 1})
+        play_auto(4, 29, ch=2)
+        check(get_raw(0, 0, 0, 4) == 29, "Legacy WL51 tail without 'AM' loads cleanly with default Page 0 auto_map")
+    finally:
+        for hk in (hk_r, hk_c, hk_t, hk_m, hk_n, hk_s):
+            mu.hook_del(hk)
 
 
 if __name__ == "__main__":
@@ -4220,6 +4637,7 @@ if __name__ == "__main__":
     test_v514_audit_regressions(labels)
     test_clear_store_routing_regression(labels)
     test_fx_page_performance_fx(labels)
+    test_motion_sequencing_automation(labels)
     print(f"\n{'[+] ALL UNICORN EXEC & NATIVE DSP56300 AUDIO TESTS PASSED' if FAIL == 0 else f'[-] {FAIL} FAILURES'} "
           f"({PASS} ok)\n")
     sys.exit(1 if FAIL else 0)

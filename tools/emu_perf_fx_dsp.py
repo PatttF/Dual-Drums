@@ -14,8 +14,8 @@ Executes the relocated Core 0 P-RAM image extracted from the built firmware on
   6. Resonant Cytomic ZDF HP12 Filter Sweep (LUT_SVF_G @ Y:$3930): strong sub/bass
      attenuation (> 18 dB @ 80 Hz vs 4 kHz), zero clipping, and release reset.
   7. Chopper Gate 1/16 (50% duty @ 120 BPM) with smooth slew edges.
-  8. Lo-Fi Crusher (6x decimation + 7-bit quantization + cubic soft warmth).
-  9. Series stacking (Beat Repeat 1/16 + Filter Sweep + Lo-Fi Crusher).
+  8. Dub Echo Throw (dotted-1/8 @ 24 kHz in X:$74000..$77FFF, warm LP/HP feedback, tail drain).
+  9. Series stacking (Beat Repeat 1/16 + Filter Sweep + Dub Echo Throw).
  10. Full chain into unmodified stock `func_0021c4` writing DAC output `X:(r7)+`.
 """
 from __future__ import annotations
@@ -97,6 +97,12 @@ def make_state(
     gate_pos: int = 0,
     gate_half: int = 3000,
     gate_env: int = MAX_S24,
+    dub_wr: int = P.PFX_DUB_BASE,
+    dub_lp: int = 0,
+    dub_dc: int = 0,
+    dub_prev: int = 0,
+    dub_tail: int = 0,
+    dub_send: int = 0,
 ) -> list[int]:
     return [
         ctrl, P.PFX_INIT_MAGIC, wr_ptr, time_prev,
@@ -104,8 +110,12 @@ def make_state(
         tape_int, tape_frac, tape_spd, 0, 0,
         flt_pos, 0, 0, 0, 0, 0, 0, 0, 0,
         gate_prev, gate_pos, gate_half, gate_env,
-        0, 0, 0,
+        dub_wr, dub_lp, dub_dc, dub_prev, dub_tail, dub_send,
     ]
+
+
+def state_mem(st: list[int]) -> list[tuple[str, int, list[int]]]:
+    return [("x", P.PFX_CTRL, st), ("x", P.PFX_ONE, [MAX_S24])]
 
 
 def make_rts_pwords(raw_pwords: list[int]) -> list[int]:
@@ -115,11 +125,14 @@ def make_rts_pwords(raw_pwords: list[int]) -> list[int]:
 
 
 def test_word_budget_and_hazards():
+    from dspasm_cache import dis_listing
     ws, lbls = P.code(P.PFX_BASE)
     haz = P.check_do_hazards(ws, P.PFX_BASE)
+    mpysu = [ln for ln in dis_listing(ws, P.PFX_BASE) if "mpysu" in ln]
     assert len(ws) <= P.PFX_MAX_WORDS, f"Word budget exceeded: {len(ws)} > {P.PFX_MAX_WORDS}"
     assert not haz, f"DO-loop hazards found: {haz}"
-    print(f"[ok] Budget & Hazards: {len(ws)}/{P.PFX_MAX_WORDS} words, 0 DO-loop hazards")
+    assert not mpysu, f"mpysu opcodes found: {mpysu[:5]}"
+    print(f"[ok] Budget & Hazards: {len(ws)}/{P.PFX_MAX_WORDS} words, 0 DO-loop hazards, 0 mpysu")
 
 
 def test_bypass_and_register_preservation(pwords: list[int]):
@@ -146,20 +159,34 @@ def test_bypass_and_register_preservation(pwords: list[int]):
     mem = [
         ("x", P.PFX_CTRL, [0]),
         ("x", P.PFX_INIT, [0]),
+        ("x", P.PFX_DUB_BASE, [0x123456] * 32),  # cold init must zero X:$74000..$77FFF
+        ("x", P.PFX_DUB_BASE + 16383, [0x654321]),
         ("x", P.PFX_MIX_BUF, mix_in),
     ]
     res, _ = run(
         p, P.PFX_BASE, mem=mem,
-        dumps=[("x", P.PFX_MIX_BUF, 64), ("x", P.PFX_RING_BASE, 64), ("x", P.PFX_CTRL, 8), ("x", 0x3730, 7)],
+        dumps=[
+            ("x", P.PFX_MIX_BUF, 64),
+            ("x", P.PFX_RING_BASE, 64),
+            ("x", P.PFX_CTRL, 32),
+            ("x", P.PFX_ONE, 1),
+            ("x", P.PFX_DUB_BASE, 32),
+            ("x", P.PFX_DUB_BASE + 16383, 1),
+            ("x", 0x3730, 7),
+        ],
         regs_code=regs_in,
     )
     assert res[("x", P.PFX_MIX_BUF)] == mix_in, "Bypass must be bit-exact passthrough!"
     assert res[("x", P.PFX_RING_BASE)] == mix_in, "Bypass must record stereo block into ring buffer!"
     assert res[("x", P.PFX_CTRL)][1] == P.PFX_INIT_MAGIC, "Cold init magic not armed"
     assert res[("x", P.PFX_CTRL)][2] == P.PFX_RING_BASE + 64, "WR_PTR did not advance by 64"
+    assert res[("x", P.PFX_CTRL)][26] == P.PFX_DUB_BASE, "PFX_DUB_WR cold init wrong"
+    assert res[("x", P.PFX_ONE)][0] == MAX_S24, "PFX_ONE cold init wrong"
+    assert all(v == 0 for v in res[("x", P.PFX_DUB_BASE)]), "Cold init did not zero start of dub buffer"
+    assert res[("x", P.PFX_DUB_BASE + 16383)][0] == 0, "Cold init did not zero end of dub buffer"
     regs_out = res[("x", 0x3730)]
     assert regs_out == [0x2E10, 0x2E10, 0x5678, 0x4000, 0x123, 0x234, 0x3FF], f"Register mismatch: {[hex(x) for x in regs_out]}"
-    print("[ok] Cold self-init, m0/m1/m7/r4/r7/r0/r1 preservation, bit-exact bypass & ring record")
+    print("[ok] Cold self-init (incl. X:$74000..$77FFF & PFX_ONE), m0/m1/m7/r4/r7/r0/r1 preservation, bit-exact bypass & ring record")
 
 
 def test_beat_repeat_and_tempo_sync(pwords: list[int]):
@@ -175,11 +202,10 @@ def test_beat_repeat_and_tempo_sync(pwords: list[int]):
         for mode, exp_len in zip((P.TM_REP_8, P.TM_REP_16, P.TM_REP_32), exp):
             mem = [
                 ("x", P.PFX_BPM_X, [bpm_val]),
-                ("x", P.PFX_CTRL, make_state(ctrl=mode, wr_ptr=P.PFX_RING_BASE + 32000)),
                 ("x", P.PFX_MIX_BUF, [0] * 64),
                 ("x", P.PFX_RING_BASE, ring_words),
-            ]
-            res, _ = run(pwords, P.PFX_BASE, mem=mem, dumps=[("x", P.PFX_CTRL, 29)])
+            ] + state_mem(make_state(ctrl=mode, wr_ptr=P.PFX_RING_BASE + 32000))
+            res, _ = run(pwords, P.PFX_BASE, mem=mem, dumps=[("x", P.PFX_CTRL, 32)])
             got_len = res[("x", P.PFX_CTRL)][5]
             assert got_len == exp_len, f"mode={mode} bpm={bpm_val:#x}: got_len={got_len} != {exp_len}"
 
@@ -195,9 +221,9 @@ def test_beat_repeat_and_tempo_sync(pwords: list[int]):
     for _ in range(3):  # 96 frames spanning wrap at 6000!
         res, _ = run(
             pwords, P.PFX_BASE,
-            mem=[("x", P.PFX_BPM_X, [0x14D555]), ("x", P.PFX_CTRL, cur_state),
-                 ("x", P.PFX_RING_BASE, ring_words), ("x", P.PFX_MIX_BUF, [0] * 64)],
-            dumps=[("x", P.PFX_CTRL, 29), ("x", P.PFX_MIX_BUF, 64)],
+            mem=[("x", P.PFX_BPM_X, [0x14D555]),
+                 ("x", P.PFX_RING_BASE, ring_words), ("x", P.PFX_MIX_BUF, [0] * 64)] + state_mem(cur_state),
+            dumps=[("x", P.PFX_CTRL, 32), ("x", P.PFX_MIX_BUF, 64)],
         )
         cur_state = res[("x", P.PFX_CTRL)]
         assert cur_state[2] == WR_START, "Ring WR_PTR must stay frozen during Beat Repeat!"
@@ -212,12 +238,11 @@ def test_beat_repeat_and_tempo_sync(pwords: list[int]):
     res_sw, _ = run(
         pwords, P.PFX_BASE,
         mem=[("x", P.PFX_BPM_X, [0x14D555]),
-             ("x", P.PFX_CTRL, make_state(
+             ("x", P.PFX_RING_BASE, ring_words), ("x", P.PFX_MIX_BUF, [0] * 64)] + state_mem(make_state(
                  ctrl=P.TM_REP_32, wr_ptr=WR_START, time_prev=P.TM_REP_8,
                  loop_start=LOOP_START, loop_len=12000, loop_pos=4500, time_mix=MAX_S24,
              )),
-             ("x", P.PFX_RING_BASE, ring_words), ("x", P.PFX_MIX_BUF, [0] * 64)],
-        dumps=[("x", P.PFX_CTRL, 29)],
+        dumps=[("x", P.PFX_CTRL, 32)],
     )
     sw = res_sw[("x", P.PFX_CTRL)]
     assert sw[4] == LOOP_START and sw[5] == 3000, f"Chord 1/32 switch lost anchor: start={hex(sw[4])} len={sw[5]}"
@@ -238,9 +263,9 @@ def test_slip_reverse(pwords: list[int]):
     )
     res, _ = run(
         pwords, P.PFX_BASE,
-        mem=[("x", P.PFX_BPM_X, [0x14D555]), ("x", P.PFX_CTRL, st),
-             ("x", P.PFX_RING_BASE, ring_words), ("x", P.PFX_MIX_BUF, [0] * 64)],
-        dumps=[("x", P.PFX_MIX_BUF, 64), ("x", P.PFX_CTRL, 29)],
+        mem=[("x", P.PFX_BPM_X, [0x14D555]),
+             ("x", P.PFX_RING_BASE, ring_words), ("x", P.PFX_MIX_BUF, [0] * 64)] + state_mem(st),
+        dumps=[("x", P.PFX_MIX_BUF, 64), ("x", P.PFX_CTRL, 32)],
     )
     vals = [s24(res[("x", P.PFX_MIX_BUF)][2 * k]) for k in range(32)]
     assert all(vals[k + 1] < vals[k] for k in range(31)), f"Slip Reverse did not play strictly backwards: {vals[:6]}"
@@ -289,9 +314,9 @@ def test_tape_stop(pwords: list[int]):
     )
     res, _ = run(
         p, 0x7100,
-        mem=[("x", P.PFX_CTRL, st), ("x", P.PFX_RING_BASE, ring_words),
-             ("x", P.PFX_MIX_BUF, stereo_block_sine(1000.0, 0, amp=0.6))],
-        dumps=[("x", P.PFX_CTRL, 29), ("x", 0x3740, 620)],
+        mem=[("x", P.PFX_RING_BASE, ring_words),
+             ("x", P.PFX_MIX_BUF, stereo_block_sine(1000.0, 0, amp=0.6))] + state_mem(st),
+        dumps=[("x", P.PFX_CTRL, 32), ("x", 0x3740, 620)],
         maxins=5_000_000,
     )
     end_st = res[("x", P.PFX_CTRL)]
@@ -310,8 +335,8 @@ def test_tape_stop(pwords: list[int]):
     rel_st[0] = P.TM_NONE
     res_rel, _ = run(
         pwords, P.PFX_BASE,
-        mem=[("x", P.PFX_CTRL, rel_st), ("x", P.PFX_MIX_BUF, dry_in)],
-        dumps=[("x", P.PFX_MIX_BUF, 64), ("x", P.PFX_CTRL, 29)],
+        mem=[("x", P.PFX_MIX_BUF, dry_in)] + state_mem(rel_st),
+        dumps=[("x", P.PFX_MIX_BUF, 64), ("x", P.PFX_CTRL, 32)],
     )
     out_r = [s24(res_rel[("x", P.PFX_MIX_BUF)][2 * k]) for k in range(32)]
     assert abs(out_r[0]) < abs(s24(dry_in[0])) * 0.05 and res_rel[("x", P.PFX_CTRL)][7] <= MAX_S24 // 2, (
@@ -320,7 +345,7 @@ def test_tape_stop(pwords: list[int]):
     print(f"[ok] Tape Stop 400 ms deceleration -> 0 halt -> smooth release fade")
 
 
-def test_filter_sweep_and_gate_and_crush(pwords: list[int]):
+def test_filter_sweep_and_gate_and_dub_echo(pwords: list[int]):
     # 1. Resonant HP12 Filter Sweep @ max pos ($7FFFFF -> ~2.8 kHz cutoff)
     high_st = make_state(ctrl=P.PFX_BIT_FLT, flt_pos=MAX_S24)
     lo_in = stereo_block_sine(80.0, 0, amp=0.5)
@@ -334,8 +359,8 @@ def test_filter_sweep_and_gate_and_crush(pwords: list[int]):
             blk_in = stereo_block_sine(freq_hz, b * 32, amp=0.5)
             res, _ = run(
                 pwords, P.PFX_BASE,
-                mem=[("x", P.PFX_CTRL, st), ("x", P.PFX_MIX_BUF, blk_in)] + svf_lut_mem(),
-                dumps=[("x", P.PFX_CTRL, 29), ("x", P.PFX_MIX_BUF, 64)],
+                mem=[("x", P.PFX_MIX_BUF, blk_in)] + state_mem(st) + svf_lut_mem(),
+                dumps=[("x", P.PFX_CTRL, 32), ("x", P.PFX_MIX_BUF, 64)],
             )
             st = res[("x", P.PFX_CTRL)]
             last_in = blk_in
@@ -354,9 +379,9 @@ def test_filter_sweep_and_gate_and_crush(pwords: list[int]):
     # Verify release brings PFX_FLT_POS down cleanly
     res_dn, _ = run(
         pwords, P.PFX_BASE,
-        mem=[("x", P.PFX_CTRL, make_state(ctrl=0, flt_pos=40000))] + svf_lut_mem()
+        mem=state_mem(make_state(ctrl=0, flt_pos=40000)) + svf_lut_mem()
             + [("x", P.PFX_MIX_BUF, hi_in)],
-        dumps=[("x", P.PFX_CTRL, 29)],
+        dumps=[("x", P.PFX_CTRL, 32)],
     )
     assert res_dn[("x", P.PFX_CTRL)][13] == 0, "Filter Sweep release did not settle to 0"
 
@@ -364,46 +389,153 @@ def test_filter_sweep_and_gate_and_crush(pwords: list[int]):
     st_open = make_state(ctrl=P.PFX_BIT_GATE, gate_prev=P.PFX_BIT_GATE, gate_pos=100, gate_half=3000, gate_env=MAX_S24)
     st_shut = make_state(ctrl=P.PFX_BIT_GATE, gate_prev=P.PFX_BIT_GATE, gate_pos=3000, gate_half=3000, gate_env=MAX_S24)
     dc_in = [u24(MAX_S24 // 2)] * 64
-    res_o, _ = run(pwords, P.PFX_BASE, mem=[("x", P.PFX_CTRL, st_open), ("x", P.PFX_BPM_X, [0x14D555]), ("x", P.PFX_MIX_BUF, dc_in)],
+    res_o, _ = run(pwords, P.PFX_BASE, mem=state_mem(st_open) + [("x", P.PFX_BPM_X, [0x14D555]), ("x", P.PFX_MIX_BUF, dc_in)],
                    dumps=[("x", P.PFX_MIX_BUF, 64)])
     cur_s = list(st_shut)
     for _ in range(5):
-        res_c, _ = run(pwords, P.PFX_BASE, mem=[("x", P.PFX_CTRL, cur_s), ("x", P.PFX_BPM_X, [0x14D555]), ("x", P.PFX_MIX_BUF, dc_in)],
-                       dumps=[("x", P.PFX_MIX_BUF, 64), ("x", P.PFX_CTRL, 29)])
+        res_c, _ = run(pwords, P.PFX_BASE, mem=state_mem(cur_s) + [("x", P.PFX_BPM_X, [0x14D555]), ("x", P.PFX_MIX_BUF, dc_in)],
+                       dumps=[("x", P.PFX_MIX_BUF, 64), ("x", P.PFX_CTRL, 32)])
         cur_s = res_c[("x", P.PFX_CTRL)]
     assert rms_stereo(res_o[("x", P.PFX_MIX_BUF)]) > 0.45, "Gate open half failed to pass signal"
     assert all(w == 0 for w in res_c[("x", P.PFX_MIX_BUF)]), "Gate closed half failed to mute signal after slew"
 
-    # 3. Lo-Fi Crusher (Pad 31): 6x sample-hold plateau & quantized warmth
-    sine_1k = stereo_block_sine(1000.0, 0, amp=0.7)
-    st_cr = make_state(ctrl=P.PFX_BIT_CRUSH)
-    res_cr, _ = run(pwords, P.PFX_BASE, mem=[("x", P.PFX_CTRL, st_cr), ("x", P.PFX_MIX_BUF, sine_1k)],
-                    dumps=[("x", P.PFX_MIX_BUF, 64)])
-    cr_l = [s24(res_cr[("x", P.PFX_MIX_BUF)][2 * k]) for k in range(32)]
-    for base_k in (0, 6, 12, 18, 24):
-        assert len(set(cr_l[base_k:base_k + 6])) == 1, f"Crusher 6x S&H broken at {base_k}: {cr_l[base_k:base_k+6]}"
-    assert max(abs(x) for x in cr_l) <= MAX_S24
+    # 2b. Cold-boot 200-block Chopper Gate 1/16 with ARM PFX_CTRL = 0x2020 (open -> closed -> open wrap)
+    p_gt = list(pwords)
+    gdrv = [0x66F400, 0x3800, 0x06C880, 0]  # move #>$3800,r6 ; do #200, la
+    for ln in ("move #>$2e10,r0", "move #>$400000,x0", "rep #64", "move x0,x:(r0)+"):
+        gdrv.extend(assemble([ln])[0])
+    gdrv.extend([0x0BF080, P.PFX_BASE])
+    for ln in ("move x:>$2e10,a", "move a1,x:(r6)+"):
+        gdrv.extend(assemble([ln])[0])
+    gdrv[3] = 0x7100 + len(gdrv) - 1
+    gdrv.extend(assemble(["rts"])[0])
+    if len(p_gt) < 0x7100 + len(gdrv):
+        p_gt.extend([0] * (0x7100 + len(gdrv) - len(p_gt)))
+    p_gt[0x7100:0x7100 + len(gdrv)] = gdrv
+    res_gt, _ = run(
+        p_gt, 0x7100,
+        mem=[("x", P.PFX_CTRL, [0x2020] + [0] * 39), ("x", P.PFX_BPM_X, [0x14D555])],
+        dumps=[("x", 0x3800, 200), ("x", P.PFX_CTRL, 32)],
+        maxins=5_000_000,
+    )
+    gvals = res_gt[("x", 0x3800)]
+    assert all(v == 0x3FFFFF for v in gvals[:90]), f"Gate cold-boot open half wrong: {gvals[:5]}"
+    assert all(v == 0 for v in gvals[100:185]), f"Gate cold-boot closed half wrong: {gvals[100:105]}"
+    assert all(v == 0x3FFFFF for v in gvals[192:200]), f"Gate cold-boot reopen wrap wrong: {gvals[192:200]}"
 
-    # 4. Series Chaining (Repeat 1/16 + HP12 Filter Sweep + Lo-Fi Crusher = 0x52)
+    # 3. Dub Echo Throw (Pad 31): exact dotted-1/8 timing @ 120 BPM (375 ms -> block ~562),
+    #    warm LP/HP decaying feedback echo @ ~750 ms (block ~1125), & full buffer drain!
+    p_drv = list(pwords)
+    burst = [u24(int(round(0.75 * MAX_S24 * math.sin(2.0 * math.pi * 600.0 * k / 48000.0))))
+             for k in range(32) for _ in range(2)]  # in-phase stereo burst for mono tape send
+    # Build tiny P:$7100 driver: block 0..3 throw burst with PFX_CTRL=$40, block 4..1279 release (PFX_CTRL=0) silence,
+    # capturing block peak |X:$2E10..$2E4F| (or first sample) to X:$3800..$3CFF (1280 words).
+    drv: list[int] = []
+    for ws in assemble([
+        "move #>$3800,r6",
+        "move #>$ffffff,x0",
+        "move x0,m6",
+        "nop",
+    ]):
+        drv.extend(ws)
+    # Run 1280 blocks in outer loop (1280 <= 4095)
+    drv.append(0x060080 | (1280 & 0xFF) << 8 | (1280 >> 8))
+    la_slot = len(drv)
+    drv.append(0)
+    # After block 3 (r6 >= $3804), clear PFX_CTRL and clear PFX_MIX_BUF
+    drv.extend(assemble(["move r6,a"])[0])
+    drv.extend(assemble(["move #>$3804,x0"])[0])
+    drv.extend(assemble(["cmp x0,a"])[0])
+    br_idx = len(drv)
+    drv.extend([0x0AF0A9, 0])  # jlt keep_burst
+    for line in (
+        f"clr a",
+        f"move a1,x:>${P.PFX_CTRL:x}",
+        f"move #>${P.PFX_MIX_BUF:x},r0",
+        "nop",
+        "rep #64",
+        "move a1,x:(r0)+",
+    ):
+        drv.extend(assemble([line])[0])
+    drv[br_idx + 1] = 0x7100 + len(drv)
+    drv.extend([0x0BF080, P.PFX_BASE])
+    for line in (
+        f"move #>${P.PFX_MIX_BUF:x},r0",
+        "clr a",
+        "nop",
+    ):
+        drv.extend(assemble([line])[0])
+    drv.extend([0x064080, 0])  # do #64, peak_la
+    p_la_slot = len(drv) - 1
+    for ws in assemble(["move x:(r0)+,b", "abs b", "cmp a,b", "tgt b,a"]):
+        drv.extend(ws)
+    drv[p_la_slot] = 0x7100 + len(drv) - 1
+    drv.extend(assemble(["move a1,x:(r6)+"])[0])
+    drv[la_slot] = 0x7100 + len(drv) - 1
+    drv.extend(assemble(["rts"])[0])
+    if len(p_drv) < 0x7100 + len(drv):
+        p_drv.extend([0] * (0x7100 + len(drv) - len(p_drv)))
+    p_drv[0x7100:0x7100 + len(drv)] = drv
+
+    res_dub, _ = run(
+        p_drv, 0x7100,
+        mem=state_mem(make_state(ctrl=P.PFX_BIT_DUB, dub_wr=P.PFX_DUB_BASE))
+            + [("x", P.PFX_BPM_X, [0x14D555]), ("x", P.PFX_MIX_BUF, burst), ("x", P.PFX_DUB_BASE, [0] * 16384)],
+        dumps=[("x", 0x3800, 1280), ("x", P.PFX_CTRL, 32)],
+        maxins=12_000_000,
+    )
+    peaks = [s24(w) / float(MAX_S24) for w in res_dub[("x", 0x3800)]]
+    e1_win = max(peaks[550:580])
+    e2_win = max(peaks[1110:1150])
+    quiet_mid = max(peaks[100:500])
+    assert quiet_mid < 0.01, f"Unexpected signal between dry burst and first echo: {quiet_mid:.4f}"
+    assert e1_win > 0.12, f"Dotted-1/8 echo #1 @ ~375ms too weak: {e1_win:.4f}"
+    ratio = e2_win / max(1e-6, e1_win)
+    assert 0.20 < ratio < 0.75, f"Feedback echo #2 @ ~750ms decay ratio out of range: {ratio:.3f} (e1={e1_win:.4f}, e2={e2_win:.4f})"
+
+    # Tail drain verification: with PFX_DUB_TAIL=1024 and non-zero data in X:$74000, 1024 blocks must zero entire line
+    # Reuse a simple 1024-block loop at P:$7200 calling PFX_BASE with silence
+    d2: list[int] = []
+    d2.extend([0x060080 | (1024 & 0xFF) << 8 | (1024 >> 8), 0])
+    d2_la = len(d2) - 1
+    d2.extend([0x0BF080, P.PFX_BASE])
+    d2[d2_la] = 0x7200 + len(d2) - 1
+    d2.extend(assemble(["rts"])[0])
+    if len(p_drv) < 0x7200 + len(d2):
+        p_drv.extend([0] * (0x7200 + len(d2) - len(p_drv)))
+    p_drv[0x7200:0x7200 + len(d2)] = d2
+    res_dr, _ = run(
+        p_drv, 0x7200,
+        mem=state_mem(make_state(ctrl=0, dub_wr=P.PFX_DUB_BASE, dub_tail=1024, dub_send=0x400000))
+            + [("x", P.PFX_BPM_X, [0x14D555]), ("x", P.PFX_MIX_BUF, [0] * 64),
+               ("x", P.PFX_DUB_BASE, [0x200000] * 16384)],
+        dumps=[("x", P.PFX_CTRL, 32), ("x", P.PFX_DUB_BASE, 16384)],
+        maxins=10_000_000,
+    )
+    assert res_dr[("x", P.PFX_CTRL)][30] == 0, f"PFX_DUB_TAIL did not reach 0: {res_dr[('x', P.PFX_CTRL)][30]}"
+    assert all(v == 0 for v in res_dr[("x", P.PFX_DUB_BASE)]), "Final 1,024 tail blocks did not drain X:$74000..$77FFF to 0!"
+
+    # 4. Series Chaining (Repeat 1/16 + HP12 Filter Sweep + Dub Echo Throw = 0x52)
     ring_words = []
     for i in range(16384):
         s = int(round(0.6 * MAX_S24 * math.sin(2.0 * math.pi * 2500.0 * i / 48000.0)))
         ring_words.extend([u24(s), u24(s)])
     st_chain = make_state(
-        ctrl=P.TM_REP_16 | P.PFX_BIT_FLT | P.PFX_BIT_CRUSH,
+        ctrl=P.TM_REP_16 | P.PFX_BIT_FLT | P.PFX_BIT_DUB,
         wr_ptr=P.PFX_RING_BASE + 24000, time_prev=P.TM_REP_16,
         loop_start=P.PFX_RING_BASE + 12000, loop_len=6000, time_mix=MAX_S24,
         flt_pos=MAX_S24 // 2,
     )
     res_ch, _ = run(
         pwords, P.PFX_BASE,
-        mem=[("x", P.PFX_CTRL, st_chain), ("x", P.PFX_BPM_X, [0x14D555]),
+        mem=state_mem(st_chain) + [("x", P.PFX_BPM_X, [0x14D555]),
              ("x", P.PFX_RING_BASE, ring_words), ("x", P.PFX_MIX_BUF, [0] * 64)] + svf_lut_mem(),
-        dumps=[("x", P.PFX_MIX_BUF, 64)],
+        dumps=[("x", P.PFX_MIX_BUF, 64), ("x", P.PFX_DUB_BASE, 16)],
     )
     ch_rms = rms_stereo(res_ch[("x", P.PFX_MIX_BUF)])
-    assert 0.05 < ch_rms < 1.0, f"Chained Repeat+Filter+Crush out of range: rms={ch_rms:.4f}"
-    print(f"[ok] HP12 Sweep ({attn_db:.1f} dB @ 80Hz, 4kHz rms={rms_hi_out:.3f}), Gate 1/16, 8kHz Crusher & Series Chain")
+    assert 0.05 < ch_rms < 1.0, f"Chained Repeat+Filter+Dub out of range: rms={ch_rms:.4f}"
+    assert any(v != 0 for v in res_ch[("x", P.PFX_DUB_BASE)]), "Series chain did not feed Dub Echo buffer"
+    print(f"[ok] HP12 Sweep ({attn_db:.1f} dB @ 80Hz, 4kHz rms={rms_hi_out:.3f}), Gate 1/16, Dub Echo (e1={e1_win:.3f}, e2={e2_win:.3f}, ratio={ratio:.2f}, full drain) & Series Chain")
 
 
 def test_real_stock_limiter_chain(raw_pwords: list[int]):
@@ -421,7 +553,7 @@ def test_real_stock_limiter_chain(raw_pwords: list[int]):
     # Wait: P:$21d8 sub x1,a -> (0 - 0x400000)? No: set x:$de = 0x3fffff, x:$1ee6 = 0 => (0x3fffff >> 11) = 0x7ff (wait P:$21f0?)
     # Even simpler: verify func_00224b reads r6 initialized as n6 = (x:$de - 0) -> stock bypass sets r6 = 0x400000 ($7FFFFF?), let's pass zero-vol or real x:$3a=32, y:$10e=0!
     mem = [
-        ("x", P.PFX_CTRL, [P.PFX_BIT_CRUSH]),  # active Crusher + ring record
+        ("x", P.PFX_CTRL, [P.PFX_BIT_DUB]),  # active Dub Echo Throw + ring record
         ("x", P.PFX_INIT, [0]),
         ("x", 0x003A, [32]),      # block length = 32 stereo frames (X:$3A)
         ("x", 0x1EE5, [0]),       # no compressor/limiter bit -> P:$2247 unity copy
@@ -449,7 +581,7 @@ def main():
     test_beat_repeat_and_tempo_sync(rts_p)
     test_slip_reverse(rts_p)
     test_tape_stop(rts_p)
-    test_filter_sweep_and_gate_and_crush(rts_p)
+    test_filter_sweep_and_gate_and_dub_echo(rts_p)
     test_real_stock_limiter_chain(raw_p)
     print("\n[+] ALL CORE 0 MASTER PERFORMANCE FX DSP TESTS PASSED!\n")
 

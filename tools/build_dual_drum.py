@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import ct_fw
 import dual_drum
 import icache
+import usb_audio_build
 from thumb import b, b_w, bl, h
 
 BASE = ct_fw.APP_BASE
@@ -90,14 +91,14 @@ def load_stock(path: Path) -> bytes:
     return img
 
 
-def build(stock: bytes, engine_blob: bytes):
+def build(stock: bytes, engine_blob: bytes, *, stock_s1: bool = False):
     img = bytearray(stock)
 
     # 1. Version block marker: unique per code + engine + DSP + ext build so bootloader never skips install
     blk = bytes(img[INFO_OFF:INFO_OFF + INFO_LEN])
     assert blk[:6] == bytes.fromhex("010186110164") and blk[6:21] == b"GB1.1.5143.4486"
-    code, labels = dual_drum.arm_code(BASE_CODE_ADDR)
-    extra_dsp, _ = dual_drum.build_native_dsp_extra(dual_drum.DSP0_WORDS)
+    code, labels = dual_drum.arm_code(BASE_CODE_ADDR, stock_s1=stock_s1)
+    extra_dsp, _ = dual_drum.build_native_dsp_extra(dual_drum.DSP0_WORDS, stock_s1=stock_s1)
 
     # 2. ARM: Assemble hooks at 0x0805D000 and embed bare-metal C mailbox engine at 0x0805E000
     assert BASE_CODE_ADDR + len(code) <= ENGINE_BASE, (
@@ -119,8 +120,8 @@ def build(stock: bytes, engine_blob: bytes):
     while len(img) % 4 != 0:
         img.append(0xFF)
 
-    # 3. DSP Core 0: Relocate Core 0 P-RAM with native Warps + LXR-02 + drum tap after dual_engine.bin
-    dsp_info = dual_drum.patch_dsp_core0(img)
+    # 3. DSP Core 0: Relocate Core 0 P-RAM with native engine(s) + Performance FX after dual_engine.bin
+    dsp_info = dual_drum.patch_dsp_core0(img, stock_s1=stock_s1)
     while len(img) % 4 != 0:
         img.append(0xFF)
     icache_base = BASE + len(img)
@@ -128,24 +129,28 @@ def build(stock: bytes, engine_blob: bytes):
     while len(img) % 4 != 0:
         img.append(0xFF)
     ext_base = BASE + len(img)
-    ext_code, ext_labels = dual_drum.arm_code_ext(ext_base, labels)
+    ext_code, ext_labels = dual_drum.arm_code_ext(ext_base, labels, stock_s1=stock_s1)
     img.extend(ext_code)
     while len(img) % 4 != 0:
         img.append(0xFF)
+
+    # 3b. USB Audio (CIRCUIT-AUDIO-HACKS A36: 48 kHz stereo PCM16 capture alongside MIDI)
+    usb_info = usb_audio_build.install_usb_audio(img, stock, dsp_info["dsp0_flash_addr"], labels)
     assert BASE + len(img) <= MAX_FLASH_ADDR, (
-        f"Relocated DSP + Engine + I-Cache + Ext exceeds flash limit: {BASE + len(img):#x} > {MAX_FLASH_ADDR:#x}"
+        f"Relocated DSP + Engine + I-Cache + Ext + USB Audio exceeds flash limit: {BASE + len(img):#x} > {MAX_FLASH_ADDR:#x}"
     )
 
-    uniq_tag = ct_fw.sha256(code + engine_blob + bytes(w & 0xFF for w in extra_dsp) + ext_code + b"V527")[:4].upper().encode("ascii")
-    marker = b"W" + uniq_tag
+    tag_salt = b"S1STK52" if stock_s1 else b"V527"
+    uniq_tag = ct_fw.sha256(
+        code + engine_blob + bytes(w & 0xFF for w in extra_dsp) + ext_code + usb_info["code_bytes"] + tag_salt
+    )[:4].upper().encode("ascii")
+    marker = (b"S" if stock_s1 else b"W") + uniq_tag
     img[MARK_OFF:MARK_OFF + len(marker)] = marker
 
     # 4. Patch ARM hook call sites + 6 Synth 2 1:1 scale/root bypass + v5.1 SD/Project/Telemetry hooks
     pad_guard_patches = [
-        (dual_drum.MIX_PAD,         bytes.fromhex("70b50c46"),                   b_w(dual_drum.MIX_PAD, ext_labels["c_mix_pad"])),
-        (dual_drum.SEQ_MUTE_CALL,   bytes.fromhex("eaf706ff"),                   bl(dual_drum.SEQ_MUTE_CALL, ext_labels["c_seq_mute_chk"])),
-        (dual_drum.PAD_ENTRY,       bytes.fromhex("70b50646"),                   b_w(dual_drum.PAD_ENTRY, labels["c_pad"])),
-        (dual_drum.PADUP_ENTRY,     bytes.fromhex("38b50446"),                   b_w(dual_drum.PADUP_ENTRY, labels["c_padup"])),
+        (dual_drum.PAD_ENTRY,       bytes.fromhex("70b50646"),                   b_w(dual_drum.PAD_ENTRY, ext_labels["c_pad_ext"])),
+        (dual_drum.PADUP_ENTRY,     bytes.fromhex("38b50446"),                   b_w(dual_drum.PADUP_ENTRY, ext_labels["c_padup_ext"])),
         (dual_drum.BTN_PRESS_ENTRY, bytes.fromhex("38b50446"),                   b_w(dual_drum.BTN_PRESS_ENTRY, ext_labels["c_btn_save"])),
         (dual_drum.STORAGE_SW_SITE, bytes.fromhex("28780a28"),                   b_w(dual_drum.STORAGE_SW_SITE, ext_labels["c_storage_ext"])),
         (dual_drum.PACK_START_DEL,  bl(dual_drum.PACK_START_DEL, dual_drum.PACK_DEL_FN), bl(dual_drum.PACK_START_DEL, ext_labels["c_pack_write_start"])),
@@ -177,7 +182,14 @@ def build(stock: bytes, engine_blob: bytes):
         (dual_drum.FX_VT_PAD,       bytes.fromhex("c1560408"),                   (ext_labels["c_fx_pad_press"] | 1).to_bytes(4, "little")),
         (dual_drum.FX_VT_PAD_REL,   bytes.fromhex("9b750408"),                   (ext_labels["c_fx_pad_rel"] | 1).to_bytes(4, "little")),
         (dual_drum.FX_VT_LEDS,      bytes.fromhex("23570408"),                   (ext_labels["c_fx_leds"] | 1).to_bytes(4, "little")),
+        # Stock Motion Sequencing playback router hook (vtable 0x0805C120)
+        (dual_drum.AUTO_ROUTER_VT,  bytes.fromhex("29070408"),                   (ext_labels["c_auto_router"] | 1).to_bytes(4, "little")),
     ]
+    if not stock_s1:
+        pad_guard_patches = [
+            (dual_drum.MIX_PAD,       bytes.fromhex("70b50c46"), b_w(dual_drum.MIX_PAD, ext_labels["c_mix_pad"])),
+            (dual_drum.SEQ_MUTE_CALL, bytes.fromhex("eaf706ff"), bl(dual_drum.SEQ_MUTE_CALL, ext_labels["c_seq_mute_chk"])),
+        ] + pad_guard_patches
     for site, expected, repl in pad_guard_patches:
         off = site - BASE
         actual = bytes(img[off:off + len(expected)])
@@ -191,7 +203,7 @@ def build(stock: bytes, engine_blob: bytes):
         (dual_drum.BTN_DOWN,          b_w(dual_drum.BTN_DOWN,          labels["c_octdn"])),
         (dual_drum.BTN_UP,            b_w(dual_drum.BTN_UP,            labels["c_octup"])),
         (dual_drum.BTN_RELEASE,       b_w(dual_drum.BTN_RELEASE,       labels["c_btn_rel"])),
-        (dual_drum.KNOB_ENTRY,        b_w(dual_drum.KNOB_ENTRY,        labels["c_knob"])),
+        (dual_drum.KNOB_ENTRY,        b_w(dual_drum.KNOB_ENTRY,        ext_labels["c_knob_drum"])),
         (dual_drum.BULK_ENTER,        b_w(dual_drum.BULK_ENTER,        labels["c_bulk_enter"])),
         (dual_drum.BULK_LEAVE,        b_w(dual_drum.BULK_LEAVE,        labels["c_bulk_leave"])),
         (dual_drum.DSP_BOOT1_CALL,    bl(dual_drum.DSP_BOOT1_CALL,     labels["c_dsp_boot1"])),
@@ -206,46 +218,69 @@ def build(stock: bytes, engine_blob: bytes):
     for call_site in dual_drum.LED_CALLS:
         img[call_site - BASE:call_site - BASE + 4] = bl(call_site, ext_labels["c_led_wrap"])
 
-    for gsite in dual_drum.MIX_GETTER_SITES:
-        goff = gsite - BASE
-        actual_g = bytes(img[goff:goff + 4])
-        exp_g = bl(gsite, dual_drum.GETTER)
-        assert actual_g == exp_g, f"Unexpected GETTER call at {gsite:#x}: {actual_g.hex()} != {exp_g.hex()}"
-        img[goff:goff + 4] = bl(gsite, ext_labels["c_mix_getter"])
+    if not stock_s1:
+        for gsite in dual_drum.MIX_GETTER_SITES:
+            goff = gsite - BASE
+            actual_g = bytes(img[goff:goff + 4])
+            exp_g = bl(gsite, dual_drum.GETTER)
+            assert actual_g == exp_g, f"Unexpected GETTER call at {gsite:#x}: {actual_g.hex()} != {exp_g.hex()}"
+            img[goff:goff + 4] = bl(gsite, ext_labels["c_mix_getter"])
 
-    # 5. Synth Preset View & Paginator patches (96-slot grids with native pack storage)
-    preset_view_patches = [
-        (dual_drum.SP_VT_LEDS,    bytes.fromhex("93750408"), (ext_labels["c_preset_leds"] | 1).to_bytes(4, "little")),
-        (dual_drum.SP_PRESS_BIT1, b"\x3e\xd5",               b"\x00\xbf"),
-        (dual_drum.SP_PRESS_SAME, b"\x0f\xd0",               b"\x00\xbf"),
-        (dual_drum.SP_PG_LED_B1,  b"\x33\xd5",               b"\x00\xbf"),
-        (dual_drum.SP_PG_DN_TBB,  bytes.fromhex("08080502"), bytes.fromhex("08050202")),
-        (dual_drum.SP_PG_MAX,     b"\x03\x29",               b"\x04\x29"),  # v5.2.43: pages 0-4 (was 0-2)
-        (dual_drum.SP_PG_DN_B1,   b"\x04\xd5",               b"\x00\xbf"),
-        (dual_drum.SP_PG_UP_B1,   b"\x04\xd5",               b"\x00\xbf"),
-    ]
+    # 5. Synth Preset View & Paginator patches (Stock S1 keeps stock 0-3 pages & pack gates; S2 gets 0-4 pages & user slots)
+    if stock_s1:
+        preset_view_patches = [
+            (dual_drum.SP_VT_LEDS,        bytes.fromhex("93750408"), (ext_labels["c_preset_leds"] | 1).to_bytes(4, "little")),
+            (dual_drum.SP_PRESS_BIT1 - 2, bytes.fromhex("91073ed5"), b_w(dual_drum.SP_PRESS_BIT1 - 2, ext_labels["c_sp_press_b1"])),
+            (dual_drum.SP_PRESS_SAME - 2, bytes.fromhex("81420fd0"), b_w(dual_drum.SP_PRESS_SAME - 2, ext_labels["c_sp_press_same"])),
+            (dual_drum.SP_PG_LED_B1 - 2,  bytes.fromhex("910733d5"), b_w(dual_drum.SP_PG_LED_B1 - 2, ext_labels["c_sp_pg_led_b1"])),
+            (dual_drum.SP_PG_MAX,         bytes.fromhex("03290846"), b_w(dual_drum.SP_PG_MAX, ext_labels["c_sp_pg_max"])),
+            (dual_drum.SP_PG_DN_B1 - 2,   bytes.fromhex("910704d5"), b_w(dual_drum.SP_PG_DN_B1 - 2, ext_labels["c_sp_pg_dn_b1"])),
+            (dual_drum.SP_PG_UP_B1 - 2,   bytes.fromhex("910704d5"), b_w(dual_drum.SP_PG_UP_B1 - 2, ext_labels["c_sp_pg_up_b1"])),
+        ]
+    else:
+        preset_view_patches = [
+            (dual_drum.SP_VT_LEDS,    bytes.fromhex("93750408"), (ext_labels["c_preset_leds"] | 1).to_bytes(4, "little")),
+            (dual_drum.SP_PRESS_BIT1, b"\x3e\xd5",               b"\x00\xbf"),
+            (dual_drum.SP_PRESS_SAME, b"\x0f\xd0",               b"\x00\xbf"),
+            (dual_drum.SP_PG_LED_B1,  b"\x33\xd5",               b"\x00\xbf"),
+            (dual_drum.SP_PG_DN_TBB,  bytes.fromhex("08080502"), bytes.fromhex("08050202")),
+            (dual_drum.SP_PG_MAX,     b"\x03\x29",               b"\x04\x29"),  # v5.2.43: pages 0-4 (was 0-2)
+            (dual_drum.SP_PG_DN_B1,   b"\x04\xd5",               b"\x00\xbf"),
+            (dual_drum.SP_PG_UP_B1,   b"\x04\xd5",               b"\x00\xbf"),
+        ]
     for site, expected, repl in preset_view_patches:
         off = site - BASE
         actual = bytes(img[off:off + len(expected)])
         assert actual == expected, f"Unexpected stock bytes at {site:#x}: {actual.hex()} != {expected.hex()}"
         img[off:off + len(repl)] = repl
 
+    dsp_report = {
+        "DSP_TABLE_0": hex(dsp_info["dsp0_flash_addr"]),
+        "P:0276": f"jsr >${dsp_info['perf_fx_entry']:04X} (Master Performance FX -> USB Audio @ ${dsp_info['usb_cap_tail']:04X} -> P:$21C4 limiter)",
+        "warps_words": dsp_info["warps_words"],
+        "lxr_words": dsp_info["lxr_words"],
+        "perf_fx_words": dsp_info["perf_fx_words"],
+        "usb_cap_entry": hex(dsp_info["usb_cap_entry"]),
+        "usb_cap_words": dsp_info["usb_cap_words"],
+        "total_dsp0_words": dsp_info["total_words"],
+    }
+    if stock_s1:
+        dsp_report["P:021C"] = f"jsr >${dsp_info['s2_lxr_entry']:04X} ; jmp >$022C (Stock S1 untouched; LXR -> Y:$0880)"
+    else:
+        dsp_report["P:01FE"] = f"jsr >${dsp_info['dual_pre_entry']:04X} (pre-drums unity scalar + m1/m2 setup)"
+        dsp_report["P:20A4"] = f"jsr >${dsp_info['warps_drum_tap']:04X} (single dry Drum 1..4 tap -> X:$3680)"
+        dsp_report["P:020C"] = f"jsr >${dsp_info['dual_dsp_entry']:04X} ; jmp >$022C (lxr_entry -> Y:$0880, warps_entry -> Y:$0840)"
+
     report = {
         "marker": marker.decode(),
-        "synth1_engine": "Native DSP56300 Mutable Instruments Warps (Parasites Firmware: 8 algos + post-shaper ZDF LP/BP/HP/Ladder24, 64 presets, 10-source Audio Input Matrix, 4-voice + Mono/Legato/Unison4, full CC)",
+        "synth1_engine": (
+            "100% Stock Novation Nova Poly (unchanged DSP, wavetables, knobs, octave buttons, Note View, packs, presets, CC & mixer)"
+            if stock_s1 else
+            "Native DSP56300 Mutable Instruments Warps (Parasites Firmware: 8 algos + post-shaper ZDF LP/BP/HP/Ladder24, 64 presets, 10-source Audio Input Matrix, 4-voice + Mono/Legato/Unison4, full CC)"
+        ),
         "synth2_engine": "Native DSP56300 Erica Synths LXR-02 (16 independent pads -> 6 pooled DSP voices, 85 sanitized kits, 1:1 grid across all scales/roots + 6-microstep ratchets + full CC/NRPN)",
         "midi_routing": "Circuit Hacks 4-Mode MIDI Thru (Thru/Out2/Merge/Filter) + Ch16 CC27 crash fix",
-        "dsp_patches": {
-            "DSP_TABLE_0": hex(dsp_info["dsp0_flash_addr"]),
-            "P:01FE": f"jsr >${dsp_info['dual_pre_entry']:04X} (pre-drums unity scalar + m1/m2 setup)",
-            "P:20A4": f"jsr >${dsp_info['warps_drum_tap']:04X} (single dry Drum 1..4 tap -> X:$3680)",
-            "P:020C": f"jsr >${dsp_info['dual_dsp_entry']:04X} ; jmp >$022C (lxr_entry -> Y:$0880, warps_entry -> Y:$0840)",
-            "P:0276": f"jsr >${dsp_info['perf_fx_entry']:04X} (Master Performance FX -> P:$21C4 limiter)",
-            "warps_words": dsp_info["warps_words"],
-            "lxr_words": dsp_info["lxr_words"],
-            "perf_fx_words": dsp_info["perf_fx_words"],
-            "total_dsp0_words": dsp_info["total_words"],
-        },
+        "dsp_patches": dsp_report,
         "arm_patches": {
             **{k: hex(v) for k, v in labels.items()},
             **{k: hex(v) for k, v in icache_labels.items()},
@@ -260,6 +295,17 @@ def build(stock: bytes, engine_blob: bytes):
         "hook_code_size": len(code),
         "engine_base_addr": hex(ENGINE_BASE),
         "engine_code_size": len(engine_blob),
+        "usb_audio": {
+            "profile": "A36",
+            "usb_product_name": "Circuit Trk",
+            "arm_base": hex(usb_info["arm_base"]),
+            "arm_size": usb_info["arm_size"],
+            "diag_base": hex(usb_info["diag_base"]),
+            "diag_size": usb_info["diag_size"],
+            "region_base": hex(usb_info["region_base"]),
+            "region_end": hex(usb_info["region_end"]),
+            "symbols": usb_info["symbols"],
+        },
         "flash_end_addr": hex(BASE + len(img)),
     }
 
@@ -313,11 +359,35 @@ def main():
     print(f"    ARM Hooks: {report['hook_code_size']} bytes at {report['base_code_addr']}")
     print(f"    C Engine:  {report['engine_code_size']} bytes at {report['engine_base_addr']}")
 
+    img_s1, report_s1 = build(stock_data, engine_data, stock_s1=True)
+    syx_s1 = ct_fw.encode(img_s1)
+    info_s1 = ct_fw.decode(syx_s1)
+    assert info_s1["image"] == img_s1, "Stock-S1 roundtrip verification failed!"
+
+    bin_s1_file = args.outdir / "circuittracks-4486-stock-s1-lxr.bin"
+    syx_s1_file = args.outdir / "circuittracks-4486-stock-s1-lxr.syx"
+    man_s1_file = args.outdir / "manifest-stock-s1-lxr.json"
+    bin_s1_file.write_bytes(img_s1)
+    syx_s1_file.write_bytes(syx_s1)
+    manifest_s1 = {
+        "name": f"Circuit Tracks Stock Synth 1 + LXR-02 + Perf FX {ver_name}",
+        "base_version": "1.2.1 build 4486",
+        "image_sha256": ct_fw.sha256(img_s1),
+        "syx_sha256": ct_fw.sha256(syx_s1),
+        "crc32": hex(info_s1["crc"]),
+        "image_size": hex(len(img_s1)),
+        "report": report_s1,
+    }
+    man_s1_file.write_text(json.dumps(manifest_s1, indent=2))
+    print(f"[+] Built Stock Synth 1 + LXR-02 variant [{report_s1['marker']}]:")
+    print(f"    Binary: {bin_s1_file} ({len(img_s1)} bytes, end={report_s1['flash_end_addr']})")
+
     if not args.skip_uploader and (ROOT / "tools/make_patch_uploader.py").exists():
         import make_patch_uploader
         _, up_audits = make_patch_uploader.generate_uploader(
             stock_data,
             primary_bin_data=img,
+            stock_s1_bin_data=img_s1,
             manifest=manifest,
         )
         for uk, ures in up_audits.items():

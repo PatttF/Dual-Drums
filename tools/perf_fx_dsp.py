@@ -24,7 +24,7 @@ FX Mapping (FX Page Row 4, Pads 25..31):
   - Pad 28 (mode 5): Tape Stop (400 ms vinyl brake)
   - Pad 29 (bit  4): Resonant HP12 Filter Sweep
   - Pad 30 (bit  5): Chopper Gate 1/16
-  - Pad 31 (bit  6): Lo-Fi Crusher (~8 kHz 6x decimation + 7-bit + cubic warmth)
+  - Pad 31 (bit  6): Dub Echo Throw (dotted-1/8 24 kHz tape echo @ X:$74000..$77FFF)
 """
 from __future__ import annotations
 
@@ -47,6 +47,8 @@ PFX_BLK       = 32
 
 PFX_RING_BASE = 0x78000
 PFX_RING_MOD  = 0x7FFF
+PFX_DUB_BASE  = 0x74000  # 16,384 words @ 24 kHz = 682.67 ms (Warps build only)
+PFX_DUB_MOD   = 0x3FFF
 
 # Time-domain modes (PFX_CTRL bits 0..2)
 TM_NONE   = 0
@@ -57,9 +59,9 @@ TM_REV_16 = 4
 TM_TAPE   = 5
 
 # Serial FX bitflags in PFX_CTRL
-PFX_BIT_FLT   = 0x10
-PFX_BIT_GATE  = 0x20
-PFX_BIT_CRUSH = 0x40
+PFX_BIT_FLT  = 0x10
+PFX_BIT_GATE = 0x20
+PFX_BIT_DUB  = 0x40
 
 PFX_INIT_MAGIC = 0x504658  # "PFX"
 
@@ -91,9 +93,12 @@ PFX_GATE_PREV  = 0x3716  # 0 or $20 previous gate enable
 PFX_GATE_POS   = 0x3717  # gate phase in frames
 PFX_GATE_HALF  = 0x3718  # gate half-period in frames
 PFX_GATE_ENV   = 0x3719  # gate gain Q23 0..$7FFFFF
-PFX_CRUSH_CNT  = 0x371A  # sample-hold countdown 0..5
-PFX_CRUSH_L    = 0x371B  # held crushed L Q23
-PFX_CRUSH_R    = 0x371C  # held crushed R Q23
+PFX_DUB_WR     = 0x371A  # write ptr in $74000..$77FFF
+PFX_DUB_LP     = 0x371B  # 1-pole LP tape damping state Q23
+PFX_DUB_DC     = 0x371C  # 1-pole HP/DC blocker state Q23
+PFX_DUB_PREV   = 0x371D  # previous 24 kHz wet sample for linear interp
+PFX_DUB_TAIL   = 0x371E  # active tail block countdown (0..6000)
+PFX_DUB_SEND   = 0x371F  # smooth Q23 throw send gate (0..$7FFFFF)
 
 PFX_TMP0 = 0x3720  # W_old / scratch
 PFX_TMP1 = 0x3721  # time_mode / scratch
@@ -102,6 +107,7 @@ PFX_TMP3 = 0x3723  # x_q20 / scratch
 PFX_TMP4 = 0x3724  # v1 / scratch
 PFX_TMP5 = 0x3725  # dry / scratch
 PFX_TMP6 = 0x3726  # fade gain / scratch
+PFX_ONE  = 0x3727  # cached $7FFFFF constant (cold-boot init)
 
 PFX_M0_SV = 0x3728
 PFX_M1_SV = 0x3729
@@ -194,7 +200,17 @@ class _ShortAsm(D.Asm):
         return out, labels
 
 
-def _build(a: _ShortAsm):
+def _build(
+    a: _ShortAsm,
+    *,
+    ring_base: int = PFX_RING_BASE,
+    ring_mod: int = PFX_RING_MOD,
+    rep_max: int = 16000,
+    rev_max: int = 7936,
+    tape_decel: int = 437,
+    dub_echo: bool = True,
+    lim_target: int = PFX_LIM_ENTRY,
+):
     def e(*lines: str):
         for s in lines:
             a.emit_line(s)
@@ -251,10 +267,18 @@ def _build(a: _ShortAsm):
     e(f"cmp #>${PFX_INIT_MAGIC:x},a")
     j_to("eq", "pfx_inited")
     e("clr a", f"move #>${PFX_TIME_PREV:x},r0", "nop")
-    e("rep #26", "move a1,x:(r0)+")
-    e(f"move #>${PFX_RING_BASE:x},x0")
+    e("rep #29", "move a1,x:(r0)+")
+    e(f"move #>${ring_base:x},x0")
     st("x0", PFX_WR_PTR)
+    if dub_echo:
+        e(f"move #>${PFX_DUB_BASE:x},x0")
+        st("x0", PFX_DUB_WR)
+        e("move x0,r0", "move #>16384,b", "nop")
+        L("pfx_dub_clr")
+        e("move a1,x:(r0)+", "sub #1,b")
+        j_to("gt", "pfx_dub_clr")
     e("move #>$7fffff,x0")
+    st("x0", PFX_ONE)
     st("x0", PFX_TAPE_SPD)
     st("x0", PFX_GATE_ENV)
     e(f"move #>${PFX_INIT_MAGIC:x},x0")
@@ -271,16 +295,16 @@ def _build(a: _ShortAsm):
     # Record block unless staying inside Beat Repeat (1<=time_mode<=3 && 1<=prev<=3)
     e("tst a")
     j_to("eq", "pfx_do_rec")
-    e("move #>4,x0", "cmp x0,a")
+    e("cmp #4,a")
     j_to("ge", "pfx_do_rec")
     ld(PFX_TIME_PREV, "b")
     e("tst b")
     j_to("eq", "pfx_do_rec")
-    e("cmp x0,b")
+    e("cmp #4,b")
     j_to("lt", "pfx_skip_rec")
 
     L("pfx_do_rec")
-    e(f"move #>${PFX_RING_MOD:x},m0")
+    e(f"move #>${ring_mod:x},m0")
     ld(PFX_WR_PTR, "r0")
     e(f"move #>${PFX_MIX_BUF:x},r1", "nop")
     a.emit(do_imm(64), "pfx_rec_end")
@@ -301,13 +325,15 @@ def _build(a: _ShortAsm):
     e("or x0,b")
     ld(PFX_FLT_POS, "x0")
     e("or x0,b")
+    if dub_echo:
+        ld(PFX_DUB_TAIL, "x0")
+        e("or x0,b")
     j_to("ne", "pfx_active")
     ld(PFX_GATE_ENV, "a")
     e("cmp #>$7fffff,a")
     j_to("ne", "pfx_active")
     e("clr a")
     st("a1", PFX_GATE_PREV)
-    st("a1", PFX_CRUSH_CNT)
     j_to("al", "pfx_exit")
 
     # ==================================================================
@@ -323,7 +349,7 @@ def _build(a: _ShortAsm):
     e("tst a")
     j_to("eq", "pfx_s1_run")
 
-    e("move #>4,x0", "cmp x0,a")
+    e("cmp #4,a")
     j_to("ge", "pfx_tr_not_rep")
 
     # Beat Repeat (1, 2, 3)
@@ -333,7 +359,7 @@ def _build(a: _ShortAsm):
     ld(PFX_TMP3, "b")
     e("tst b")
     j_to("eq", "pfx_tr_rep_new")
-    e("move #>4,x0", "cmp x0,b")
+    e("cmp #4,b")
     j_to("lt", "pfx_tr_rep_sw")
 
     L("pfx_tr_rep_new")
@@ -358,11 +384,11 @@ def _build(a: _ShortAsm):
     j_to("al", "pfx_s1_run")
 
     L("pfx_tr_not_rep")
-    e("move #>4,x0", "cmp x0,a")
+    e("cmp #4,a")
     j_to("ne", "pfx_tr_tape")
 
     # Slip Reverse 1/16 (4)
-    e("move #>$009000,y0", "move #>256,x1", "move #>7936,y1")
+    e("move #>$009000,y0", "move #>256,x1", f"move #>{rev_max},y1")
     jsr_to("pfx_tempo_len")
     st("a1", PFX_LOOP_LEN)
     ld(PFX_WR_PTR, "a")
@@ -378,7 +404,7 @@ def _build(a: _ShortAsm):
     st("a1", PFX_TAPE_INT)
     e("clr a")
     st("a1", PFX_TAPE_FRAC)
-    e("move #>$7fffff,x0")
+    ld(PFX_ONE, "x0")
     st("x0", PFX_TAPE_SPD)
     st("x0", PFX_TIME_MIX)
 
@@ -417,7 +443,7 @@ def _build(a: _ShortAsm):
     j_to("al", "pfx_s1_nx")
 
     L("pfx_s1_not0")
-    e("move #>4,x0", "cmp x0,a")
+    e("cmp #4,a")
     j_to("ge", "pfx_s1_not_rep")
 
     # modes 1..3: Beat Repeat A + pre-roll splice B when (L - pos) < 64
@@ -435,8 +461,8 @@ def _build(a: _ShortAsm):
     ld(PFX_LOOP_LEN, "a")
     ld(PFX_LOOP_POS, "b")
     e("sub b,a")
-    e("move #>64,x0", "cmp x0,a")
-    j_to("ge", "pfx_rep_nosplice")
+    e("cmp #63,a")
+    j_to("gt", "pfx_rep_nosplice")
 
     e("move a1,b", "asl #17,a,a")
     st("a1", PFX_TMP5)
@@ -458,7 +484,7 @@ def _build(a: _ShortAsm):
 
     L("pfx_rep_nosplice")
     ld(PFX_LOOP_POS, "a")
-    e("add #>1,a")
+    e("add #1,a")
     ld(PFX_LOOP_LEN, "b")
     e("cmp b,a")
     j_to("lt", "pfx_rep_pos_ok")
@@ -468,12 +494,12 @@ def _build(a: _ShortAsm):
     j_to("al", "pfx_s1_xfade_out")
 
     L("pfx_s1_not_rep")
-    e("move #>4,x0", "cmp x0,a")
+    e("cmp #4,a")
     j_to("ne", "pfx_s1_tape")
 
     # mode 4: Slip Reverse (backwards from LOOP_START)
     ld(PFX_LOOP_POS, "a")
-    e("add #>1,a", "asl a")
+    e("add #1,a", "asl a")
     ld(PFX_LOOP_START, "b")
     e("sub a,b", "tfr b,a")
     jsr_to("pfx_wrap_ring")
@@ -486,23 +512,23 @@ def _build(a: _ShortAsm):
     ld(PFX_LOOP_POS, "a")
     ld(PFX_LOOP_LEN, "b")
     e("sub a,b", "cmp b,a", "tgt b,a")
-    e("move #>63,x0", "cmp x0,a")
+    e("cmp #63,a")
     j_to("lt", "pfx_rev_win")
-    e("move #>$7fffff,a")
+    ld(PFX_ONE, "a")
     j_to("al", "pfx_rev_wapply")
     L("pfx_rev_win")
     e("asl #17,a,a")
     L("pfx_rev_wapply")
     e("move a1,y0")
     ld(PFX_TMP3, "x0")
-    e("mpy x0,y0,a")
+    e("mpy y0,x0,a")
     st("a1", PFX_TMP3)
     ld(PFX_TMP4, "x0")
-    e("mpy x0,y0,a")
+    e("mpy y0,x0,a")
     st("a1", PFX_TMP4)
 
     ld(PFX_LOOP_POS, "a")
-    e("add #>1,a")
+    e("add #1,a")
     ld(PFX_LOOP_LEN, "b")
     e("cmp b,a")
     j_to("lt", "pfx_rev_pos_ok")
@@ -514,7 +540,8 @@ def _build(a: _ShortAsm):
 
     L("pfx_s1_xfade_out")
     ld(PFX_TIME_MIX, "a")
-    e("add #>$020000,a", "move #>$7fffff,x0", "cmp x0,a", "tgt x0,a")
+    ld(PFX_ONE, "x0")
+    e("add #>$020000,a", "cmp x0,a", "tgt x0,a")
     st("a1", PFX_TIME_MIX)
     ld(PFX_TMP3, "y1")
     st("y1", PFX_HOLD_L)
@@ -540,16 +567,16 @@ def _build(a: _ShortAsm):
     j_to("al", "pfx_s1_nx")
 
     L("pfx_tape_run")
-    ld(PFX_TAPE_INT, "r2")
     ld(PFX_TAPE_INT, "a")
-    e("add #>2,a")
+    e("move a1,r2")
+    e("add #2,a")
     jsr_to("pfx_wrap_ring")
     e("move a1,r3", "nop")
 
     ld(PFX_TAPE_SPD, "a")
     e("move #>$1fffff,x0", "cmp x0,a")
     j_to("lt", "pfx_tp_sc")
-    e("move #>$7fffff,a")
+    ld(PFX_ONE, "a")
     j_to("al", "pfx_tp_gok")
     L("pfx_tp_sc")
     e("asl #2,a,a")
@@ -561,7 +588,7 @@ def _build(a: _ShortAsm):
     jsr_to("pfx_xfade_s")
     e("move a1,x0")
     ld(PFX_TMP6, "y0")
-    e("mpy x0,y0,a")
+    e("mpy y0,x0,a")
     st("a1", PFX_HOLD_L)
     e("move a1,x:(r1)+")
 
@@ -570,7 +597,7 @@ def _build(a: _ShortAsm):
     jsr_to("pfx_xfade_s")
     e("move a1,x0")
     ld(PFX_TMP6, "y0")
-    e("mpy x0,y0,a")
+    e("mpy y0,x0,a")
     st("a1", PFX_HOLD_R)
     e("move a1,x:(r1)+")
 
@@ -580,7 +607,7 @@ def _build(a: _ShortAsm):
     j_to("lt", "pfx_tp_nowrap")
     st("a1", PFX_TAPE_FRAC)
     ld(PFX_TAPE_INT, "a")
-    e("add #>2,a")
+    e("add #2,a")
     jsr_to("pfx_wrap_ring")
     st("a1", PFX_TAPE_INT)
     j_to("al", "pfx_tp_dec")
@@ -590,12 +617,12 @@ def _build(a: _ShortAsm):
 
     L("pfx_tp_dec")
     ld(PFX_TAPE_SPD, "a")
-    e("sub #>437,a", "clr b", "cmp b,a", "tlt b,a")
+    e(f"sub #>{tape_decel},a", "clr b", "cmp b,a", "tlt b,a")
     st("a1", PFX_TAPE_SPD)
 
     L("pfx_s1_nx")
     ld(PFX_TMP2, "a")
-    e("sub #>1,a")
+    e("sub #1,a")
     st("a1", PFX_TMP2)
     e("tst a")
     j_to("gt", "pfx_s1_lp")
@@ -609,7 +636,8 @@ def _build(a: _ShortAsm):
     j_to("eq", "pfx_flt_dn")
 
     ld(PFX_FLT_POS, "a")
-    e("add #>7000,a", "move #>$7fffff,x0", "cmp x0,a", "tgt x0,a")
+    ld(PFX_ONE, "x0")
+    e("add #>7000,a", "cmp x0,a", "tgt x0,a")
     j_to("al", "pfx_flt_pos_st")
 
     L("pfx_flt_dn")
@@ -625,7 +653,7 @@ def _build(a: _ShortAsm):
     j_to("al", "pfx_stage3")
 
     L("pfx_flt_calc")
-    e("move a1,x0", "move #>$248000,y0", "mpy x0,y0,a", "add #>$0e0000,a")
+    e("move a1,x0", "move #>$248000,y0", "mpy y0,x0,a", "add #>$0e0000,a")
     e("asr #15,a,b", "move b1,n6")
     e("and #>$007fff,a", "asl #8,a,a", "move a1,y1")
     e(f"move #>${LUT_SVF_G:x},r6", "nop", "lua (r6+n6),r6", "nop")
@@ -635,7 +663,7 @@ def _build(a: _ShortAsm):
     e("mpy x0,y1,b", "asl #2,b,b", "add #>$020000,b")
     e("clr a", "move #>$020000,a1", "move b1,y0", "cmp y0,a")
     j_to("lt", "pfx_flt_div")
-    e("move #>$7fffff,x0")
+    ld(PFX_ONE, "x0")
     j_to("al", "pfx_flt_a_st")
     L("pfx_flt_div")
     e("andi #$fe,ccr", "rep #24", "div y0,a", "move a0,x0")
@@ -649,7 +677,7 @@ def _build(a: _ShortAsm):
     ld(PFX_FLT_POS, "a")
     e("move #>$100000,x0", "cmp x0,a")
     j_to("lt", "pfx_flt_mx3")
-    e("move #>$7fffff,a")
+    ld(PFX_ONE, "a")
     j_to("al", "pfx_flt_mx_st")
     L("pfx_flt_mx3")
     e("asl #3,a,a")
@@ -668,7 +696,7 @@ def _build(a: _ShortAsm):
     jsr_to("pfx_svf_step")
     e("move a1,x:(r1)+")
     ld(PFX_TMP2, "a")
-    e("sub #>1,a")
+    e("sub #1,a")
     st("a1", PFX_TMP2)
     e("tst a")
     j_to("gt", "pfx_flt_lp")
@@ -699,11 +727,8 @@ def _build(a: _ShortAsm):
     jsr_to("pfx_tempo_len")
     st("a1", PFX_GATE_HALF)
 
-    e(f"move #>${PFX_MIX_BUF:x},r1")
-    e(f"move #>{PFX_BLK:d},x0")
-    st("x0", PFX_TMP2)
-
-    L("pfx_gt_lp")
+    e(f"move #>${PFX_MIX_BUF:x},r1", "nop")
+    a.emit(do_imm(PFX_BLK), "pfx_gt_end")
     ld(PFX_GATE_PREV, "a")
     e("tst a")
     j_to("eq", "pfx_gt_open")
@@ -718,78 +743,114 @@ def _build(a: _ShortAsm):
 
     L("pfx_gt_open")
     ld(PFX_GATE_ENV, "a")
-    e("add #>$010000,a", "move #>$7fffff,x0", "cmp x0,a", "tgt x0,a")
+    ld(PFX_ONE, "x0")
+    e("add #>$010000,a", "cmp x0,a", "tgt x0,a")
 
     L("pfx_gt_envok")
     st("a1", PFX_GATE_ENV)
-    e("move a1,y0")
-    e("move x:(r1),x0", "mpy x0,y0,a", "move a1,x:(r1)+")
-    e("move x:(r1),x0", "mpy x0,y0,a", "move a1,x:(r1)+")
-
     ld(PFX_GATE_PREV, "a")
     e("tst a")
-    j_to("eq", "pfx_gt_nx")
+    j_to("eq", "pfx_gt_mul")
     ld(PFX_GATE_POS, "a")
-    e("add #>1,a")
+    e("add #1,a")
     ld(PFX_GATE_HALF, "b")
     e("asl b", "cmp b,a")
-    j_to("lt", "pfx_gt_pst")
+    j_to("lt", "pfx_gt_posok")
     e("clr a")
-    L("pfx_gt_pst")
+    L("pfx_gt_posok")
     st("a1", PFX_GATE_POS)
 
-    L("pfx_gt_nx")
-    ld(PFX_TMP2, "a")
-    e("sub #>1,a")
-    st("a1", PFX_TMP2)
-    e("tst a")
-    j_to("gt", "pfx_gt_lp")
+    L("pfx_gt_mul")
+    ld(PFX_GATE_ENV, "y0")
+    e("move x:(r1),x0", "mpy y0,x0,a", "move a1,x:(r1)+")
+    e("move x:(r1),x0", "mpy y0,x0,a")
+    L("pfx_gt_end")
+    e("move a1,x:(r1)+")
 
     # ==================================================================
-    # STAGE 4: Lo-Fi Crusher (PFX_CTRL bit 6)
+    # STAGE 4: Dotted-1/8 Tape Dub Echo Throw (PFX_CTRL bit 6, Warps build)
     # ==================================================================
     L("pfx_stage4")
-    ld(PFX_CTRL, "a")
-    e("and #>$40,a", "tst a")
-    j_to("ne", "pfx_cr_active")
-    st("a1", PFX_CRUSH_CNT)
-    j_to("al", "pfx_exit")
+    if dub_echo:
+        ld(PFX_CTRL, "a")
+        e("and #>$40,a", "tst a")
+        j_to("eq", "pfx_dub_rel")
+        e("move #>6000,x0")
+        st("x0", PFX_DUB_TAIL)
+        e("move #>$080000,x0")
+        st("x0", PFX_TMP3)          # send ramp step = +$080000 (~0.67 ms attack)
+        j_to("al", "pfx_dub_go")
 
-    L("pfx_cr_active")
-    e(f"move #>${PFX_MIX_BUF:x},r1")
-    e(f"move #>{PFX_BLK:d},x0")
-    st("x0", PFX_TMP2)
+        L("pfx_dub_rel")
+        ld(PFX_DUB_TAIL, "a")
+        e("tst a")
+        j_to("le", "pfx_exit")
+        e("sub #1,a")
+        st("a", PFX_DUB_TAIL)
+        e("move #>$f80000,x0")
+        st("x0", PFX_TMP3)          # send ramp step = -$080000 (~0.67 ms release)
 
-    L("pfx_cr_lp")
-    ld(PFX_CRUSH_CNT, "a")
-    e("tst a")
-    j_to("ne", "pfx_cr_dec")
+        L("pfx_dub_go")
+        e("move #>$00d800,y0", "move #>512,x1", "move #>16300,y1")
+        jsr_to("pfx_tempo_len")     # a1 = D (9000 samples @ 120 BPM @ 24 kHz)
+        e(f"move #>${PFX_DUB_MOD:x},x0", "move x0,m0", "move x0,m2")
+        ld(PFX_DUB_WR, "r0")
+        e("move r0,r2", "neg a", "move a1,n2", "nop", "lua (r2)+n2,r2")
+        # Drain entire 16,384-sample line to 0 during the final 1,024 tail blocks
+        e("move #>$520000,x0", "clr b", "move #>1024,x1")
+        ld(PFX_DUB_TAIL, "a")
+        e("cmp x1,a", "tgt x0,b")
+        st("b", PFX_TMP4)           # PFX_TMP4 = fb gain ($520000 or 0)
 
-    e("move x:(r1)+,a", "move x:(r1)-,b")
-    st("b1", PFX_TMP3)
-    jsr_to("pfx_crush_s")
-    st("a1", PFX_CRUSH_L)
-    ld(PFX_TMP3, "a")
-    jsr_to("pfx_crush_s")
-    st("a1", PFX_CRUSH_R)
-    e("move #>5,x0")
-    st("x0", PFX_CRUSH_CNT)
-    j_to("al", "pfx_cr_wr")
+        e(f"move #>${PFX_MIX_BUF:x},r1", "move r1,r3", "nop")
+        a.emit(do_imm(16), "pfx_dub_end")
+        # Read 24 kHz delayed sample & warm tape LP/HP feedback filter
+        e("move x:(r2)+,a")
+        st("a", PFX_TMP5)           # wet_cur
+        ld(PFX_DUB_LP, "b")
+        e("sub b,a", "move a,x0", "move #>$360000,y0", "mac x0,y0,b")
+        st("b", PFX_DUB_LP)
+        ld(PFX_DUB_DC, "x1")
+        e("tfr b,a", "sub x1,a", "move a,x0", "move #>$040000,y0", "move x1,a", "mac x0,y0,a")
+        st("a", PFX_DUB_DC)
+        e("sub a,b")
+        st("b", PFX_TMP6)           # fb_sig = lp - dc
 
-    L("pfx_cr_dec")
-    e("sub #>1,a")
-    st("a1", PFX_CRUSH_CNT)
+        # Branchless throw send gate ramp (step +/-$080000, clamped [0, $7FFFFF])
+        ld(PFX_DUB_SEND, "a")
+        ld(PFX_TMP3, "x0")
+        e("add x0,a", "clr b", "cmp b,a", "tlt b,a")
+        ld(PFX_ONE, "x0")
+        e("cmp x0,a", "tgt x0,a")
+        st("a", PFX_DUB_SEND)
 
-    L("pfx_cr_wr")
-    ld(PFX_CRUSH_L, "a")
-    e("move a1,x:(r1)+")
-    ld(PFX_CRUSH_R, "a")
-    e("move a1,x:(r1)+")
-    ld(PFX_TMP2, "a")
-    e("sub #>1,a")
-    st("a1", PFX_TMP2)
-    e("tst a")
-    j_to("gt", "pfx_cr_lp")
+        # 2x stereo frame mono sum: 0.25 * (L0 + R0 + L1 + R1), exact 1-word parallel-move opcodes
+        e("move #>$200000,y0", "move x:(r3)+,x0")
+        a.emit([0x44DBD0])          # mpy y0,x0,a  x:(r3)+,x0   (L0, load R0)
+        a.emit([0x44DBD2])          # mac y0,x0,a  x:(r3)+,x0   (R0, load L1)
+        a.emit([0x44DBD2])          # mac y0,x0,a  x:(r3)+,x0   (L1, load R1)
+        e("mac x0,y0,a")            #                           (R1, r3 += 4 total)
+        e("move a,x0")
+        ld(PFX_DUB_SEND, "y0")
+        e("mpy y0,x0,a")
+        ld(PFX_TMP6, "x1")
+        ld(PFX_TMP4, "y1")
+        e("mac x1,y1,a", "move a,x:(r0)+")
+
+        # Linear-interpolated 24 -> 48 kHz wet mix (0.72 gain, hardware saturated)
+        ld(PFX_DUB_PREV, "a")
+        ld(PFX_TMP5, "b")
+        st("b", PFX_DUB_PREV)
+        e("add b,a", "asr a", "move #>$5c0000,y0")
+        e("move a,x0", "mpy y0,x0,a", "move a,x0")
+        e("move b,x1", "mpy x1,y0,b", "move b,x1")
+        e("move x:(r1),a", "add x0,a", "move a,x:(r1)+")
+        e("move x:(r1),a", "add x0,a", "move a,x:(r1)+")
+        e("move x:(r1),a", "add x1,a", "move a,x:(r1)+")
+        e("move x:(r1),a", "add x1,a")
+        L("pfx_dub_end")
+        e("move a,x:(r1)+")
+        st("r0", PFX_DUB_WR)
 
     # ------------------------------------------------------------------
     # Exit: restore m0..m6 & r4, reload r0=r1=$2E10, jump to stock Master Limiter
@@ -804,7 +865,7 @@ def _build(a: _ShortAsm):
     e(f"move x:>${PFX_R4_SV:x},r4")
     e(f"move #>${PFX_MIX_BUF:x},r0")
     e(f"move #>${PFX_MIX_BUF:x},r1", "nop")
-    a.emit(D.jmp, PFX_LIM_ENTRY)
+    a.emit(D.jmp, lim_target)
 
     # ==================================================================
     # Subroutines
@@ -812,13 +873,13 @@ def _build(a: _ShortAsm):
 
     # ---- pfx_rep_len(a = mode 1..3) -> a1 = clamped frame length ----
     L("pfx_rep_len")
-    e("move #>$012000,y0", "move #>512,x1", "cmp #>1,a")
+    e("move #>$012000,y0", "move #>512,x1", "cmp #1,a")
     j_to("eq", "pfx_rl_go")
-    e("move #>$009000,y0", "move #>256,x1", "cmp #>2,a")
+    e("move #>$009000,y0", "move #>256,x1", "cmp #2,a")
     j_to("eq", "pfx_rl_go")
     e("move #>$004800,y0", "move #>128,x1")
     L("pfx_rl_go")
-    e("move #>16000,y1")
+    e(f"move #>{rep_max},y1")
     # falls through directly into pfx_tempo_len
 
     # ---- pfx_tempo_len(y0=ratio_q23, x1=min, y1=max) -> a1 = clamped frames ----
@@ -827,18 +888,19 @@ def _build(a: _ShortAsm):
     j_to("ne", "pfx_tl_ok")
     e("move #>$14d555,b")
     L("pfx_tl_ok")
-    e("move b1,x0", "mpy x0,y0,a", "rnd a")
+    e("move b1,x0", "mpy y0,x0,a", "rnd a")
     e("cmp x1,a", "tlt x1,a", "cmp y1,a", "tgt y1,a")
     a.emit(D.RTS)
 
-    # ---- pfx_wrap_ring(a = addr) -> a = (addr & $007FFF) | $078000 ----
+    # ---- pfx_wrap_ring(a = addr) -> a = (addr & ring_mod) | ring_base ----
     L("pfx_wrap_ring")
-    e("and #>$007fff,a", "or #>$078000,a")
+    e(f"and #>${ring_mod:06x},a", f"or #>${ring_base:06x},a")
     a.emit(D.RTS)
 
     # ---- pfx_xfade_s(a = mix Q23, x1 = dry, y1 = wet) -> a1 = dry*(1-mix) + wet*mix ----
     L("pfx_xfade_s")
-    e("move a1,y0", "move #>$7fffff,b", "sub y0,b", "move b1,x0")
+    ld(PFX_ONE, "b")
+    e("move a1,y0", "sub y0,b", "move b1,x0")
     e("mpy x1,x0,a", "mac y1,y0,a")
     a.emit(D.RTS)
 
@@ -871,20 +933,30 @@ def _build(a: _ShortAsm):
     ld(PFX_FLT_MIX, "a")
     a.emit(J("al"), "pfx_xfade_s")
 
-    # ---- pfx_crush_s(a = sample Q23) -> a1 = 7-bit + cubic warmth Q23 ----
-    L("pfx_crush_s")
-    e("move #>$7effff,x0", "cmp x0,a", "tgt x0,a")
-    e("add #>$010000,a", "and #>$fe0000,a", "move a1,x0")
-    e("move #>$600000,y0", "mpy y0,x0,a")
-    e("mpy x0,x0,b", "move b1,y0", "mpy x0,y0,b", "move b1,x1")
-    e("move #>$e00000,y1", "mac x1,y1,a", "asl a")
-    a.emit(D.RTS)
 
-
-def code(base: int = PFX_BASE) -> tuple[list[int], dict[str, int]]:
+def code(
+    base: int = PFX_BASE,
+    *,
+    ring_base: int = PFX_RING_BASE,
+    ring_mod: int = PFX_RING_MOD,
+    rep_max: int = 16000,
+    rev_max: int = 7936,
+    tape_decel: int = 437,
+    dub_echo: bool = True,
+    lim_target: int = PFX_LIM_ENTRY,
+) -> tuple[list[int], dict[str, int]]:
     """Assemble Performance FX native DSP56300 engine starting at P:`base`."""
     a = _ShortAsm(base)
-    _build(a)
+    _build(
+        a,
+        ring_base=ring_base,
+        ring_mod=ring_mod,
+        rep_max=rep_max,
+        rev_max=rev_max,
+        tape_decel=tape_decel,
+        dub_echo=dub_echo,
+        lim_target=lim_target,
+    )
     return a.assemble()
 
 
@@ -915,7 +987,9 @@ def check_do_hazards(words: list[int], base: int = PFX_BASE) -> list[tuple[int, 
         for pc, txt in addr_op:
             if la - 2 <= pc <= la:
                 op = txt.split()[1] if len(txt.split()) >= 2 else ""
-                if op.startswith(bad_mnem) and op not in ("bclr", "bset", "bchg", "btst", "bit"):
+                if (op.startswith(bad_mnem) and op not in ("bclr", "bset", "bchg", "btst", "bit")) or (
+                    op.startswith("t") and op not in ("tst", "tfr")
+                ):
                     bad.append((pc, txt))
     return bad
 

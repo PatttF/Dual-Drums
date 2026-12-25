@@ -16,6 +16,7 @@
  *   +0x2C: uint32_t de_telemetry_poll(uint8_t *out_syx, uint32_t force)
  *   +0x30: uint32_t de_telemetry_rx(const uint8_t *buf, uint32_t len)
  *   +0x34: uint32_t de_pack_components(uint32_t op, const void *ctx)
+ *   +0x38: uint32_t de_auto_event(uint32_t op, uint32_t track, uint32_t arg2, uint32_t arg3)
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -27,6 +28,7 @@ uint8_t  warps_knob(int8_t page, uint8_t knob, int32_t delta, uint8_t shift);
 void     warps_load_preset(uint32_t idx);
 uint32_t warps_midi_cc(uint8_t cc, uint8_t val, int8_t cur_page);
 void     warps_fill_dsp_state(uint32_t *dst58);
+void     warps_update_lfo_state(uint32_t *dst58);
 uint32_t warps_has_active_lfo(void);
 uint32_t warps_lut_sine_q23(uint32_t i);
 uint32_t warps_lut_tanh_q23(uint32_t i);
@@ -50,7 +52,7 @@ uint32_t lxr_midi_cc(uint8_t cc, uint8_t val, int8_t cur_page, uint8_t cur_voice
 void     lxr_fill_dsp_state(uint32_t *dst217);
 uint32_t lxr_has_active_mod(void);
 uint8_t  lxr_get_kit_idx(void);
-uint32_t lxr_serialize_project(uint8_t *dst, uint32_t max_len);
+uint32_t lxr_serialize_project(uint8_t *dst, uint32_t max_len, uint8_t *scratch);
 void     lxr_deserialize_project(const uint8_t *src, uint32_t len);
 uint32_t lxr_serialize_full_kit(uint8_t *dst);
 void     lxr_deserialize_full_kit(const uint8_t *src, uint8_t slot);
@@ -88,6 +90,20 @@ static uint32_t drum_se_raw[4][2]; /* Q23 mailbox values: [drum][0=start, 1=end]
 static uint8_t  drum_se_ui[4][2];  /* UI 0..127 echo, streamed back in telemetry */
 static uint8_t  drum_se_set;       /* bit i: drum i should be flushed to Core 0 */
 static uint8_t  drum_se_dirty;     /* raw changed since last flush to Core 0 */
+
+/* Per-track motion-sequencing automation lane binding (S1 & S2, 8 stock lanes each).
+ * Byte encoding: bits 0..2 = (page + 2) & 7, bits 3..6 = voice & 0x0F (S2), bit 7 = shift.
+ * Default 0x02 = Page 0, Voice 0, unshifted. Zero-initialized in .bss and populated by
+ * auto_map_reset() in de_init()/de_project_load() so .data stays 0. */
+static uint8_t  auto_map[2][8];
+
+static void auto_map_reset(void)
+{
+    uint32_t t, k;
+    for (t = 0u; t < 2u; t++)
+        for (k = 0u; k < 8u; k++)
+            auto_map[t][k] = 0x02u;
+}
 
 static uint32_t drum_se_to_q23(uint32_t slot, uint32_t ui)
 {
@@ -195,6 +211,7 @@ void _dual_engine_vectors(void)
         "b.w de_telemetry_poll\n\t"
         "b.w de_telemetry_rx\n\t"
         "b.w de_pack_components\n\t"
+        "b.w de_auto_event\n\t"
     );
 }
 
@@ -280,7 +297,6 @@ static int lxr_slot_params_clean(uint32_t base)
 
 void lxr_mark_all_dirty(void);
 extern uint16_t lxr_mute_mask;
-static uint16_t dsp_addr_lut[TOTAL_STATE_WORDS];
 #define BSS_SENTINEL 0x57353135u
 static uint8_t web_trk_ovr;
 static uint8_t prev_hw_trk;
@@ -295,8 +311,6 @@ void de_init(void)
 #ifndef HOST_TEST
     memset(__bss_start, 0, (size_t)(__bss_end - __bss_start));
 #endif
-    for (i = 0u; i < TOTAL_STATE_WORDS; i++)
-        dsp_addr_lut[i] = (uint16_t)dsp_addr_of(i);
     dsp_boot_idx = 0u;
     dsp_rr_cursor = 0u;
     sync_last_ms = 0u;
@@ -318,6 +332,7 @@ void de_init(void)
     }
     drum_se_set = 0u;
     drum_se_dirty = 0u;
+    auto_map_reset();
 #ifndef HOST_TEST
     pfx_shadow = 0xFFFFFFFFu;
     dub_throw_active = 0u;
@@ -425,6 +440,54 @@ uint32_t de_render_block32(uint8_t *out_be24)
 }
 
 __attribute__((used))
+uint32_t de_auto_event(uint32_t op, uint32_t track, uint32_t arg2, uint32_t arg3)
+{
+    ensure_bss_init();
+    if (track > 1u || (STOCK_S1_MODE && track == 0u)) return 0u;
+    if (op == 0u) {
+        /* Record: bind lane to active (page, voice, shift) and return raw 7-bit engine value */
+        uint32_t knob  = arg2 & 7u;
+        uint32_t voice = (track == 1u) ? ((arg2 >> 8) & 0x0Fu) : 0u;
+        uint32_t shift = (arg2 >> 16) & 1u;
+        int32_t  pg    = (int32_t)arg3;
+        int32_t  min_p = (track == 0u) ? -1 : -2;
+        if (pg < min_p) pg = min_p;
+        if (pg > 2)     pg = 2;
+        auto_map[track][knob] = (uint8_t)(((uint32_t)(pg + 2) & 7u) | (voice << 3) | (shift << 7));
+        if (track == 0u)
+            return (uint32_t)(warps_get_knob_raw((int8_t)pg, (uint8_t)knob, (uint8_t)shift) & 0x7Fu);
+        return (uint32_t)(lxr_get_knob_raw((int8_t)pg, (uint8_t)voice, (uint8_t)knob) & 0x7Fu);
+    }
+    if (op == 1u) {
+        /* Clear: reset lane binding to Page 0, Voice 0, unshifted */
+        uint32_t knob = arg2 & 7u;
+        auto_map[track][knob] = 0x02u;
+        return 0u;
+    }
+    if (op == 2u) {
+        /* Sequencer automation playback (channel 2 of stock router core) */
+        uint32_t knob  = arg2 & 7u;
+        uint8_t  val7  = (uint8_t)(arg3 & 0x7Fu);
+        uint8_t  m     = auto_map[track][knob];
+        int32_t  pg    = (int32_t)(m & 7u) - 2;
+        int32_t  min_p = (track == 0u) ? -1 : -2;
+        uint8_t  voice = (track == 1u) ? (uint8_t)((m >> 3) & 0x0Fu) : 0u;
+        uint8_t  shift = (uint8_t)((m >> 7) & 1u);
+        if (pg < min_p) pg = min_p;
+        if (pg > 2)     pg = 2;
+        if (track == 0u) {
+            warps_set_knob_raw((int8_t)pg, (uint8_t)knob, val7, shift);
+            warps_dirty = 1u;
+        } else {
+            lxr_set_knob_raw((int8_t)pg, voice, (uint8_t)knob, val7, shift);
+            lxr_dirty = 1u;
+        }
+        return 1u;
+    }
+    return 0u;
+}
+
+__attribute__((used))
 uint32_t de_midi_cc(uint32_t track, uint32_t cc, uint32_t val, uint32_t aux)
 {
     uint32_t r = 0u;
@@ -519,7 +582,7 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
             }
             dsp_boot_idx++;
             dsp_shadow[k]          = dsp_cur[k] & 0xFFFFFFu;
-            out_pairs[2u * n]      = dsp_addr_lut[k];
+            out_pairs[2u * n]      = dsp_addr_of(k);
             out_pairs[2u * n + 1u] = dsp_shadow[k];
             n++;
         } else {
@@ -640,8 +703,12 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
         return n;
 
     if (do_w) {
-        warps_fill_dsp_state(&dsp_cur[0]);
-        warps_dirty = 0u;
+        if (warps_dirty) {
+            warps_fill_dsp_state(&dsp_cur[0]);
+            warps_dirty = 0u;
+        } else {
+            warps_update_lfo_state(&dsp_cur[0]);
+        }
     }
     if (do_l) {
         lxr_fill_dsp_state(&dsp_cur[WARPS_STATE_WORDS]);
@@ -653,7 +720,7 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
     if ((dsp_cur[WARPS_STATE_WORDS] & 0xFFFFFFu) != dsp_shadow[WARPS_STATE_WORDS] && n < max_pairs) {
         uint32_t v = dsp_cur[WARPS_STATE_WORDS] & 0xFFFFFFu;
         dsp_shadow[WARPS_STATE_WORDS] = v;
-        out_pairs[2u * n]             = dsp_addr_lut[WARPS_STATE_WORDS];
+        out_pairs[2u * n]             = dsp_addr_of(WARPS_STATE_WORDS);
         out_pairs[2u * n + 1u]        = v;
         n++;
     }
@@ -687,13 +754,13 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
                         uint32_t v = dsp_cur[base + off] & 0xFFFFFFu;
                         if (v != dsp_shadow[base + off]) {
                             dsp_shadow[base + off] = v;
-                            out_pairs[2u * n]      = dsp_addr_lut[base + off];
+                            out_pairs[2u * n]      = dsp_addr_of(base + off);
                             out_pairs[2u * n + 1u] = v;
                             n++;
                         }
                     }
                     dsp_shadow[base]       = trig;
-                    out_pairs[2u * n]      = dsp_addr_lut[base];
+                    out_pairs[2u * n]      = dsp_addr_of(base);
                     out_pairs[2u * n + 1u] = trig;
                     n++;
                 } else if (n == 0u) {
@@ -702,7 +769,7 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
                         uint32_t v = dsp_cur[base + off] & 0xFFFFFFu;
                         if (v != dsp_shadow[base + off]) {
                             dsp_shadow[base + off] = v;
-                            out_pairs[2u * n]      = dsp_addr_lut[base + off];
+                            out_pairs[2u * n]      = dsp_addr_of(base + off);
                             out_pairs[2u * n + 1u] = v;
                             n++;
                         }
@@ -727,7 +794,7 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
                 uint32_t v = dsp_cur[base + off] & 0xFFFFFFu;
                 if (v != dsp_shadow[base + off]) {
                     dsp_shadow[base + off] = v;
-                    out_pairs[2u * n]      = dsp_addr_lut[base + off];
+                    out_pairs[2u * n]      = dsp_addr_of(base + off);
                     out_pairs[2u * n + 1u] = v;
                     n++;
                 }
@@ -737,7 +804,7 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
             }
             if (clean && n < max_pairs) {
                 dsp_shadow[base]       = trig;
-                out_pairs[2u * n]      = dsp_addr_lut[base];
+                out_pairs[2u * n]      = dsp_addr_of(base);
                 out_pairs[2u * n + 1u] = trig;
                 n++;
             }
@@ -753,7 +820,7 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
             uint32_t v = dsp_cur[idx] & 0xFFFFFFu;
             if (v != dsp_shadow[idx]) {
                 dsp_shadow[idx]        = v;
-                out_pairs[2u * n]      = dsp_addr_lut[idx];
+                out_pairs[2u * n]      = dsp_addr_of(idx);
                 out_pairs[2u * n + 1u] = v;
                 n++;
             }
@@ -768,7 +835,7 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
             uint32_t v = dsp_cur[idx] & 0xFFFFFFu;
             if (v != dsp_shadow[idx]) {
                 dsp_shadow[idx]        = v;
-                out_pairs[2u * n]      = dsp_addr_lut[idx];
+                out_pairs[2u * n]      = dsp_addr_of(idx);
                 out_pairs[2u * n + 1u] = v;
                 n++;
             }
@@ -778,7 +845,7 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
             uint32_t v = dsp_cur[idx] & 0xFFFFFFu;
             if (v != dsp_shadow[idx]) {
                 dsp_shadow[idx]        = v;
-                out_pairs[2u * n]      = dsp_addr_lut[idx];
+                out_pairs[2u * n]      = dsp_addr_of(idx);
                 out_pairs[2u * n + 1u] = v;
                 n++;
             }
@@ -804,7 +871,7 @@ uint32_t de_sync_dsp(uint32_t *out_pairs, uint32_t max_pairs)
             }
         }
         dsp_shadow[idx]        = v;
-        out_pairs[2u * n]      = dsp_addr_lut[idx];
+        out_pairs[2u * n]      = dsp_addr_of(idx);
         out_pairs[2u * n + 1u] = v;
         n++;
     }
@@ -831,6 +898,8 @@ static uint16_t crc16_ccitt(const uint8_t *data, uint32_t len)
     return crc;
 }
 
+static uint8_t sd_rec[1280] __attribute__((aligned(4)));
+
 /* ---- Per-Project Session Tail Persistence (1,000 B at [session + 0x27024]) ---- */
 __attribute__((used))
 void de_project_save(uint8_t *tail1000)
@@ -841,7 +910,7 @@ void de_project_save(uint8_t *tail1000)
     if (!tail1000) return;
 
     warps_get_state(tail1000 + 8u);
-    lxr_len = lxr_serialize_project(tail1000 + 60u, 1000u - 60u - 10u);
+    lxr_len = lxr_serialize_project(tail1000 + 60u, 1000u - 60u - 28u, sd_rec);
     total_len = 52u + lxr_len;
     if (60u + lxr_len + 10u <= 1000u) {
         uint32_t d;
@@ -853,6 +922,16 @@ void de_project_save(uint8_t *tail1000)
             ds[3u + 2u * d] = drum_se_ui[d][1] & 0x7Fu;
         }
         total_len += 10u;
+        if (60u + lxr_len + 10u + 18u <= 1000u) {
+            uint8_t *am = ds + 10u;
+            am[0] = 'A';
+            am[1] = 'M';
+            for (d = 0u; d < 8u; d++) {
+                am[2u + d]       = auto_map[0][d];
+                am[2u + 8u + d]  = auto_map[1][d];
+            }
+            total_len += 18u;
+        }
     }
     crc = crc16_ccitt(tail1000 + 8u, total_len);
     tail1000[0] = 'W';
@@ -873,7 +952,7 @@ static uint32_t pack_mask_l[3];
 static uint8_t sd_scanned;
 static uint8_t sd_present;
 static uint32_t sd_fil[0x1028u / 4u];
-static uint8_t sd_rec[1280] __attribute__((aligned(4)));
+/* sd_rec moved above de_project_save for shared scratch */
 static uint8_t pack_bank[4096] __attribute__((section(".packbank"), aligned(4)));
 static uint8_t pack_keep[8u * 172u] __attribute__((section(".packkeep"), aligned(4)));
 static uint8_t pack_scanned;
@@ -952,14 +1031,25 @@ void de_project_load(const uint8_t *tail1000)
     }
     drum_se_set = 0x0Fu;
     drum_se_dirty = 1u;
+    auto_map_reset();
     if (!STOCK_S1_MODE) warps_reset_perf_state();
     if (tail1000 && tail1000[0] == 'W' && tail1000[1] == 'L' && tail1000[2] == '5' && tail1000[3] == '1') {
         uint32_t total_len = (uint32_t)tail1000[4] | ((uint32_t)tail1000[5] << 8);
         uint16_t want_crc  = (uint16_t)tail1000[6] | ((uint16_t)tail1000[7] << 8);
         if (total_len >= 56u && total_len <= 992u && crc16_ccitt(tail1000 + 8u, total_len) == want_crc) {
             uint32_t lxr_len = total_len - 52u;
+            if (lxr_len >= 18u) {
+                const uint8_t *am = tail1000 + 8u + total_len - 18u;
+                if (am[0] == 'A' && am[1] == 'M') {
+                    for (d = 0u; d < 8u; d++) {
+                        auto_map[0][d] = am[2u + d];
+                        auto_map[1][d] = am[2u + 8u + d];
+                    }
+                    lxr_len -= 18u;
+                }
+            }
             if (lxr_len >= 10u) {
-                const uint8_t *ds = tail1000 + 8u + total_len - 10u;
+                const uint8_t *ds = tail1000 + 60u + lxr_len - 10u;
                 if (ds[0] == 'D' && ds[1] == 'S') {
                     for (d = 0u; d < 4u; d++) {
                         uint8_t s0 = ds[2u + 2u * d] & 0x7Fu;

@@ -133,25 +133,45 @@ def br_short(w0, at, t):
     return None
 
 
+SHORTALU = False
+
+
+def use_shortalu():
+    """Convert two-word add/or/eor/sub/cmp/and #>0..63,a/b (0x0140C0..CF + imm)
+    into the one-word 6-bit immediate form (0x014080 | imm6<<8 | op)."""
+    global SHORTALU
+    SHORTALU = True
+
+
+def alu_of(w0, w1):
+    """the one-word form of a two-word add/or/eor/sub/cmp/and #>0..63,a/b, or None"""
+    if (w0 & 0xFFFFF0) != 0x0140C0 or not 0 <= w1 <= 63: return None
+    if (w0 & 7) not in (0, 2, 3, 4, 5, 6): return None
+    return (w0 & 0xFFFFBF) | (w1 << 8)
+
+
 class Marked(list):
-    """words assembled from text, with .lx = the offsets of the two-word moves x:(Rn+xxxx) among them, .li = those of the moves #>V,D"""
+    """words assembled from text, with .lx / .li / .la offsets of shrinkable 2-word forms"""
     lx = ()
     li = ()
+    la = ()
 
 
 import re as _re
 _LX = _re.compile(r"^\s*move\s+(?:x:\(r[0-7]\+[^)]*\),\w+|\w+,x:\(r[0-7]\+[^)]*\))\s*$")
 _LI = _re.compile(r"^\s*move\s+#>[^,\s]+,(?:x0|x1|y0|y1|a|b)\s*$")
+_LA = _re.compile(r"^\s*(?:add|sub|cmp|and|or|eor)\s+#>[^,\s]+,[ab]\s*$")
 
 
 def mark(pairs):
     """[(text, words)] -> one Marked list of all the words"""
-    out, lx, li = Marked(), [], []
+    out, lx, li, la = Marked(), [], [], []
     for t, ws in pairs:
         if len(ws) == 2 and _LX.match(t): lx.append(len(out))
         if len(ws) == 2 and _LI.match(t): li.append(len(out))
+        if len(ws) == 2 and _LA.match(t): la.append(len(out))
         out += ws
-    out.lx, out.li = tuple(lx), tuple(li)
+    out.lx, out.li, out.la = tuple(lx), tuple(li), tuple(la)
     return out
 
 
@@ -163,12 +183,15 @@ def short_of(w0, w1):
     return 0x020080 | (w1 >> 6) << 16 | (w1 >> 1 & 0x1F) << 11 | rn << 8 | (w1 & 1) << 6 | wr << 4 | dd
 
 
-def shorten(ws, msb=False, sx=True):
-    if not isinstance(ws, Marked) or not (sx and ws.lx or msb and ws.li): return ws
-    out, i, lx, li = [], 0, set(ws.lx) if sx else set(), set(ws.li) if msb else set()
+def shorten(ws, msb=False, sx=True, alu=False):
+    if not isinstance(ws, Marked) or not (sx and ws.lx or msb and ws.li or alu and ws.la): return ws
+    out, i = [], 0
+    lx = set(ws.lx) if sx else set()
+    li = set(ws.li) if msb else set()
+    la = set(ws.la) if alu else set()
     while i < len(ws):
-        if i in lx or i in li:
-            s_ = short_of(ws[i], ws[i + 1]) if i in lx else msb_of(ws[i], ws[i + 1])
+        if i in lx or i in li or i in la:
+            s_ = short_of(ws[i], ws[i + 1]) if i in lx else (msb_of(ws[i], ws[i + 1]) if i in li else alu_of(ws[i], ws[i + 1]))
             if s_ is not None:
                 out.append(s_); i += 2; continue
         out.append(ws[i]); i += 1
@@ -185,7 +208,8 @@ class Asm:
     def assemble(self):
         sx = SHORTX and (self.base >= SHORTX_MIN or getattr(self, "force_sx", False))   # (force_sx: granular_dsp.use_stereo, core 1)
         msb = SHORTMSB and self.base >= SHORTX_MIN                               # (use_shortmsb) core 0's appended code only
-        sh = lambda ws: shorten(ws, msb, sx) if sx or msb else ws
+        alu = SHORTALU and self.base >= SHORTX_MIN                               # (use_shortalu) core 0's appended code only
+        sh = lambda ws: shorten(ws, msb, sx, alu) if sx or msb or alu else ws
         labels, addr = {}, self.base
         sizes = []
         for it in self.items:

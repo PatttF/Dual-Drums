@@ -1113,8 +1113,8 @@ function populatePorts() {
   for (const p of ins) inS.add(new Option(p.name, p.id));
   for (const p of outs) outS.add(new Option(p.name, p.id));
 
-  const pickIn = ins.find(p => p.id === prevIn) || ins.find(p => /circuit\s*tracks/i.test(p.name) && !/midi/i.test(p.name)) || ins.find(p => /circuit/i.test(p.name)) || ins[0];
-  const pickOut = outs.find(p => p.id === prevOut) || outs.find(p => /circuit\s*tracks/i.test(p.name) && !/midi/i.test(p.name)) || outs.find(p => /circuit/i.test(p.name)) || outs[0];
+  const pickIn = ins.find(p => p.id === prevIn) || ins.find(p => /circuit\s*(tracks|trk)/i.test(p.name) && !/midi/i.test(p.name)) || ins.find(p => /circuit/i.test(p.name)) || ins[0];
+  const pickOut = outs.find(p => p.id === prevOut) || outs.find(p => /circuit\s*(tracks|trk)/i.test(p.name) && !/midi/i.test(p.name)) || outs.find(p => /circuit/i.test(p.name)) || outs[0];
 
   if (inPort) inPort.onmidimessage = null;
   inPort = pickIn || null;

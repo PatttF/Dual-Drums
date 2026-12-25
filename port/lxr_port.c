@@ -63,24 +63,58 @@ enum {
 static inline int32_t clamp32(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 static inline int32_t iabs(int32_t v) { return v < 0 ? -v : v; }
 
+static inline uint32_t u24_le(const uint8_t *p, uint32_t i)
+{
+    p += i * 3u;
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
+}
+
+static inline uint32_t exp2_tbl(uint32_t i)
+{
+    return i >= 256u ? 131072u : (65536u + (uint32_t)EXP2_OFF[i]);
+}
+
+static inline uint32_t decim_tbl(uint32_t i)
+{
+    return i >= 1024u ? 65536u : (uint32_t)DECIM_16[i];
+}
+
+static inline int32_t filt_g_tbl(uint32_t i)
+{
+    if (i > 1024u) i = 1024u;
+    return i < FILT_G_LO_LEN ? (int32_t)FILT_G_LO[i] : (int32_t)FILT_G_HI[i - FILT_G_LO_LEN];
+}
+
 static int32_t exp2_q16(int32_t y)
 {
     int32_t e = y >> 16;
     uint32_t f = (uint32_t)y & 0xFFFFu;
     uint32_t i = f >> 8, r = f & 0xFFu;
-    uint32_t m = EXP2_T[i] + (((EXP2_T[i + 1u] - EXP2_T[i]) * r) >> 8);
+    uint32_t t0 = exp2_tbl(i), t1 = exp2_tbl(i + 1u);
+    uint32_t m = t0 + (((t1 - t0) * r) >> 8);
     if (e >= 14) return 0x7FFFFFFF;
     if (e <= -16) return 0;
     return e >= 0 ? (int32_t)(m << e) : (int32_t)(m >> -e);
 }
 
-static inline int32_t lut1024(const int32_t *t, uint32_t q16)
+static inline int32_t lut1024_fg(uint32_t q16)
 {
     uint32_t i, f;
-    if (q16 >= 65536u) return t[1024];
+    if (q16 >= 65536u) return filt_g_tbl(1024u);
     i = q16 >> 6;
     f = q16 & 63u;
-    return t[i] + (int32_t)(((int64_t)(t[i + 1] - t[i]) * (int32_t)f) >> 6);
+    int32_t v0 = filt_g_tbl(i), v1 = filt_g_tbl(i + 1u);
+    return v0 + (int32_t)(((int64_t)(v1 - v0) * (int32_t)f) >> 6);
+}
+
+static inline uint32_t lut1024_decim(uint32_t q16)
+{
+    uint32_t i, f;
+    if (q16 >= 65536u) return 65536u;
+    i = q16 >> 6;
+    f = q16 & 63u;
+    uint32_t v0 = decim_tbl(i), v1 = decim_tbl(i + 1u);
+    return v0 + (uint32_t)(((int64_t)((int64_t)v1 - v0) * (int32_t)f) >> 6);
 }
 
 static inline uint32_t lut1024u(const uint32_t *t, uint32_t q16)
@@ -117,8 +151,8 @@ typedef struct {
 typedef struct {
     int32_t value;
     uint32_t atk, dec;
-    int32_t k, ik;
-    uint8_t state, repeat, rcnt, hold;
+    int32_t k;
+    uint8_t slope_idx, state, repeat, rcnt, hold;
 } slope_eg_t;
 
 typedef struct {
@@ -129,23 +163,20 @@ typedef struct {
 typedef struct {
     uint32_t fval;
     int32_t q, drive;
-    int8_t key;
-    uint8_t dirty;
 } svf_t;
 
 typedef struct {
     uint32_t phase, inc, offset;
     int32_t rnd;
-    uint32_t rate;
-    uint8_t wave, retrig, sync, mode, run;
-    uint32_t gone;
+    uint32_t rate, gone;
     int32_t hold;
+    uint8_t wave, retrig, sync, mode, run;
 } lfo_t;
 
 typedef struct {
-    uint16_t dest;
     int32_t amount;
     int32_t last;
+    uint16_t dest;
 } modnode_t;
 
 typedef struct {
@@ -154,21 +185,20 @@ typedef struct {
     decay_eg_t peg;
     slope_eg_t aeg;
     svf_t flt;
-    uint8_t ftype, mix_oscs, vol_mod, is_open;
-    uint8_t pan, route;
+    lfo_t lfo;
     int32_t fm1, fm2;
     int32_t peg_amt, mix, vol, velo;
     uint32_t pwm;
     uint32_t dec_closed, dec_open;
-    int16_t pan_l, pan_r;
-    lfo_t lfo;
-    uint8_t bits, shape, tilt, choke_grp, xsrc, xmode;
-    uint8_t rnd[4];
-    uint8_t choking, gate;
     int32_t drive, xamt;
     uint32_t dec_base, rp;
     int32_t rnd_f;
     uint32_t aeg_slope_q23, peg_slope_q23;
+    int16_t pan_l, pan_r;
+    uint8_t ftype, mix_oscs, vol_mod, is_open;
+    uint8_t pan, bits, shape, tilt, choke_grp, xsrc, xmode;
+    uint8_t rnd[4];
+    uint8_t choking, gate;
 } lxr_voice_t;
 
 /* 16 independent drum pads mapped 1:1 to unique (bank 0..2, sub 0..5) pairs */
@@ -338,7 +368,7 @@ static int32_t slope_calc(slope_eg_t *e)
             e->state = e->hold ? EG_H : EG_D;
         }
         e->value = v;
-        return eg_shape(v, e->ik);
+        return eg_shape(v, EG_SLOPE[127u - (e->slope_idx & 127u)]);
     case EG_H:
         return eg_shape(e->value, e->k);
     case EG_D:
@@ -493,18 +523,12 @@ static void voice_pan_latch(lxr_voice_t *v)
     if (v->rnd[3])
         p = clamp32(p + hit_rand() * v->rnd[3] / (127 * 512), 0, 127);
     v->pan_l = (int16_t)(PAN_L[p] >> 1);
-    v->pan_r = (int16_t)(PAN_R[p] >> 1);
+    v->pan_r = (int16_t)(PAN_L[127u - (uint32_t)p] >> 1);
 }
 
 static uint32_t trans_offset(const lxr_voice_t *v)
 {
     return v->tr.wave == TR_OFFSET ? (uint32_t)(65536 - (v->tr.vol << 1)) : 65536u;
-}
-
-static void flt_key(svf_t *f, uint32_t note)
-{
-    int8_t k = (int8_t)((int32_t)note - SEQ_DEFAULT_NOTE);
-    if (f->key != k) { f->key = k; f->dirty = 1; }
 }
 
 static uint32_t par_max_k(uint32_t p)
@@ -521,7 +545,7 @@ static uint32_t par_max_k(uint32_t p)
 
 static uint32_t mod_dest(uint32_t idx)
 {
-    return idx < NUM_MOD_TARGETS ? MOD_TARGETS[idx][1] : 0u;
+    return idx < NUM_MOD_TARGETS ? (uint32_t)MOD_TARGETS[idx] : 0u;
 }
 
 static uint32_t morph_lerp(uint32_t a, uint32_t b, uint32_t x)
@@ -595,7 +619,7 @@ static void snd_apply_bank(uint32_t b, uint32_t p, uint32_t itg, uint32_t q16, i
         return;
     }
     if (p >= PAR_FILTER_FREQ_1 && p <= PAR_FILTER_FREQ_6) {
-        if ((v = vc_of(b, p - PAR_FILTER_FREQ_1)) != NULL) { v->flt.fval = (uint32_t)f; v->flt.dirty = 1; }
+        if ((v = vc_of(b, p - PAR_FILTER_FREQ_1)) != NULL) { v->flt.fval = (uint32_t)f; }
         return;
     }
     if (p >= PAR_RESO_1 && p <= PAR_RESO_6) {
@@ -603,7 +627,6 @@ static void snd_apply_bank(uint32_t b, uint32_t p, uint32_t itg, uint32_t q16, i
             int32_t q = 65536 - f;
             if (q < 1311) q = 1311;
             v->flt.q = q;
-            v->flt.dirty = 1;
         }
         return;
     }
@@ -630,8 +653,8 @@ static void snd_apply_bank(uint32_t b, uint32_t p, uint32_t itg, uint32_t q16, i
     }
     if (p >= PAR_VOL_SLOPE1 && p <= PAR_VOL_SLOPE6) {
         if ((v = vc_of(b, p - PAR_VOL_SLOPE1)) != NULL) {
-            v->aeg.k = EG_SLOPE[itg & 127u];
-            v->aeg.ik = EG_ISLOPE[itg & 127u];
+            v->aeg.slope_idx = (uint8_t)(itg & 127u);
+            v->aeg.k = EG_SLOPE[v->aeg.slope_idx];
             v->aeg_slope_q23 = lxr_slope_q23(v->aeg.k);
         }
         return;
@@ -643,7 +666,7 @@ static void snd_apply_bank(uint32_t b, uint32_t p, uint32_t itg, uint32_t q16, i
         return;
     }
     if (p >= PAR_MODAMNT1 && p <= PAR_MODAMNT4) {
-        if ((v = vc_of(b, p - PAR_MODAMNT1)) != NULL) v->peg_amt = (int32_t)PITCH_AMT[itg & 127u];
+        if ((v = vc_of(b, p - PAR_MODAMNT1)) != NULL) v->peg_amt = (int32_t)u24_le(PITCH_AMT_24, itg & 127u);
         return;
     }
     if (p >= PAR_PITCH_SLOPE1 && p <= PAR_PITCH_SLOPE4) {
@@ -670,7 +693,7 @@ static void snd_apply_bank(uint32_t b, uint32_t p, uint32_t itg, uint32_t q16, i
     }
     if (p >= PAR_VOICE_DECIMATION1 && p <= PAR_VOICE_DECIMATION_ALL) {
         uint32_t sub = p - PAR_VOICE_DECIMATION1;
-        uint32_t rate = lut1024u(DECIM, (uint32_t)f);
+        uint32_t rate = lut1024_decim((uint32_t)f);
         if (sub == NVOICE) { if (b == 0u) decim_all = rate; }
         else if ((pid = BANK_SUB_TO_PAD[b][sub]) >= 0) pad_decim[(uint32_t)pid] = rate;
         return;
@@ -756,7 +779,6 @@ static void snd_apply_bank(uint32_t b, uint32_t p, uint32_t itg, uint32_t q16, i
         return;
     }
     if (p >= PAR_AUDIO_OUT1 && p <= PAR_AUDIO_OUT6) {
-        if ((v = vc_of(b, p - PAR_AUDIO_OUT1)) != NULL) v->route = (uint8_t)(itg < R_FX ? itg : R_ST1);
         return;
     }
     if (p >= PAR_RND_PITCH1 && p < PAR_XSRC1) {
@@ -870,19 +892,24 @@ static void snd_apply_bank(uint32_t b, uint32_t p, uint32_t itg, uint32_t q16, i
     }
 }
 
-static void snd_refresh_bank(uint32_t b, uint32_t p)
+static void mark_bank_slots_dirty(uint32_t b)
 {
     uint32_t s;
+    for (s = 0u; s < NVOICE; s++) {
+        if (PAD_BANK[slot_pad[s] & 15u] == b)
+            lxr_slot_dirty |= (uint8_t)(1u << s);
+    }
+}
+
+static void snd_refresh_bank(uint32_t b, uint32_t p)
+{
     uint32_t v = par_base_bank(b, p);
     snd_apply_bank(b, p, v, q16_of(v), 0);
     if (p == PAR_VOICE_DECIMATION_ALL) {
         lxr_slot_dirty = 0x3Fu;
         return;
     }
-    for (s = 0u; s < NVOICE; s++) {
-        if (PAD_BANK[slot_pad[s] & 15u] == b)
-            lxr_slot_dirty |= (uint8_t)(1u << s);
-    }
+    mark_bank_slots_dirty(b);
 }
 
 static void snd_refresh_all(void)
@@ -918,6 +945,8 @@ static void modnode_update_pad(uint32_t pad, modnode_t *m, int32_t val)
     nv = clamp32(nv, 0, 65536);
     snd_apply_bank(b, m->dest, (uint32_t)(nv * 127) >> 16, (uint32_t)nv, 1);
     bank_mod_touched[b][m->dest >> 5] |= 1u << (m->dest & 31u);
+    if (m->dest == PAR_VOICE_DECIMATION_ALL) lxr_slot_dirty = 0x3Fu;
+    else mark_bank_slots_dirty(b);
 }
 
 static void modnodes_block(void)
@@ -970,9 +999,9 @@ static void kit_sanitize(uint8_t *p)
         uint8_t vd = p[PAR_VEL_DEST_1 + i];
         uint8_t ld = p[PAR_TARGET_LFO1 + i];
         uint8_t ft = p[PAR_FILTER_TYPE_1 + i];
-        if (vd >= NUM_MOD_TARGETS || (vd != 0u && MOD_TARGETS[vd][1] >= PAR_FX_P1 && MOD_TARGETS[vd][1] <= PAR_FX_P4))
+        if (vd >= NUM_MOD_TARGETS || (vd != 0u && MOD_TARGETS[vd] >= PAR_FX_P1 && MOD_TARGETS[vd] <= PAR_FX_P4))
             p[PAR_VEL_DEST_1 + i] = 0u;
-        if (ld >= NUM_MOD_TARGETS || (ld != 0u && MOD_TARGETS[ld][1] >= PAR_FX_P1 && MOD_TARGETS[ld][1] <= PAR_FX_P4)) {
+        if (ld >= NUM_MOD_TARGETS || (ld != 0u && MOD_TARGETS[ld] >= PAR_FX_P1 && MOD_TARGETS[ld] <= PAR_FX_P4)) {
             p[PAR_TARGET_LFO1 + i] = 0u;
             ld = 0u;
         }
@@ -982,7 +1011,7 @@ static void kit_sanitize(uint8_t *p)
         if ((ft == 0u || ft == 2u || ft == 3u || ft == 6u) && p[PAR_FILTER_FREQ_1 + i] < 18u)
             p[PAR_FILTER_FREQ_1 + i] = 18u;
         if (ld != 0u) {
-            uint16_t par = MOD_TARGETS[ld][1];
+            uint16_t par = (uint16_t)MOD_TARGETS[ld];
             if (par >= PAR_COARSE1 && par <= PAR_FINE6 && ((par - PAR_COARSE1) & 1u) == 0u && p[PAR_AMOUNT_LFO1 + i] > 36u)
                 p[PAR_AMOUNT_LFO1 + i] = 36u;
             if (par >= PAR_VOL1 && par <= PAR_VOL6 && p[PAR_AMOUNT_LFO1 + i] > 44u)
@@ -1201,7 +1230,6 @@ void lxr_init(void)
         v->ftype = F_LP;
         v->aeg.atk = v->aeg.dec = 167772;
         v->peg.dec = 167772;
-        v->route = R_ST1;
         v->pan = 63;
         v->tilt = 64;
         v->rp = 65536u;
@@ -1210,7 +1238,6 @@ void lxr_init(void)
         v->flt.q = 58982;
         v->flt.drive = 1290;
         v->flt.fval = 0x4000;
-        v->flt.dirty = 1;
         v->lfo.rate = 65536u;
         lfo_update_inc(&v->lfo);
         osc_recalc(&v->osc);
@@ -1374,7 +1401,6 @@ void lxr_note_event(uint8_t note, uint8_t vel)
         v->aeg.dec = v->dec_base;
     }
     v->rnd_f = v->rnd[2] ? hit_rand() * v->rnd[2] / 127 : 0;
-    flt_key(&v->flt, v->osc.base_note);
     v->choking = 0u;
     slope_trigger(&v->aeg);
     v->aeg.hold = v->gate;
@@ -1742,13 +1768,18 @@ void lxr_fill_dsp_state(uint32_t *dst)
         }
         if ((any_active && (need_lfo || need_xmod)) || need_touched) {
             modnodes_block();
-            lxr_slot_dirty = 0x3Fu;
             need_touched = 0u;
         }
     }
     if (need_touched && !any_active_pad) {
         modnodes_block();
-        lxr_slot_dirty = 0x3Fu;
+    }
+    if (need_xmod) {
+        for (si = 0; si < NVOICE; si++) {
+            uint32_t xp = slot_pad[si] & 15u;
+            if (pad_vc[xp].xsrc && pad_vc[xp].xamt > 0)
+                lxr_slot_dirty |= (uint8_t)(1u << si);
+        }
     }
 
     dst[0] = 0x5FFFFFu; /* LXR_VOLUME (X:$3501), -25% vs stock 0x7FFFFF (0.75 * 0x7FFFFF) */
@@ -1844,7 +1875,7 @@ void lxr_fill_dsp_state(uint32_t *dst)
         {
             uint32_t ft = v->ftype;
             vd[21] = (ft >= 1u && ft <= 6u) ? ft : (ft == F_LP2 || ft == F_LP4) ? 1u : 0u; /* LV_FTYPE (+22) */
-            vd[22] = (uint32_t)clamp32(lut1024(FILT_G, fval) << 3, 1, 0x7FFFFF);            /* LV_FCUT g_q19 (+23) */
+            vd[22] = (uint32_t)clamp32(lut1024_fg(fval) << 3, 1, 0x7FFFFF);            /* LV_FCUT g_q19 (+23) */
             vd[23] = (uint32_t)clamp32((65536 - v->flt.q) << 7, 0, 0x7E0000);               /* LV_FRESO (+24) */
             vd[24] = (uint32_t)clamp32((int32_t)(v->drive << 7), 0, 0x7FFFFF);              /* LV_DRIVE (+25) */
         }
@@ -2068,7 +2099,6 @@ uint32_t lxr_midi_cc(uint8_t cc, uint8_t val, int8_t cur_page, uint8_t cur_voice
 }
 
 /* ---- Project Tail & Standalone SD Kit Serialization + Telemetry Getters/Setters ---- */
-static uint8_t lxr_proj_base[NBANK][NPAR];
 
 static int is_live_bank_par(uint32_t b, uint32_t p)
 {
@@ -2104,16 +2134,17 @@ void lxr_set_kit_slot(uint8_t slot)
     }
 }
 
-uint32_t lxr_serialize_project(uint8_t *dst, uint32_t max_len)
+uint32_t lxr_serialize_project(uint8_t *dst, uint32_t max_len, uint8_t *scratch)
 {
     uint32_t b, p, n = 0u, diffs = 0u, live_n = 0u;
-    if (max_len < 4u) return 0u;
-    unpack_16pad_kit(kit_a, lxr_proj_base[0], lxr_proj_base[1], lxr_proj_base[2], 1);
+    uint8_t (*base)[NPAR] = (uint8_t (*)[NPAR])scratch;
+    if (max_len < 4u || !scratch) return 0u;
+    unpack_16pad_kit(kit_a, base[0], base[1], base[2], 1);
     for (b = 0u; b < NBANK; b++) {
         for (p = 0u; p < NPAR; p++) {
             if (!is_live_bank_par(b, p)) continue;
             live_n++;
-            if (bank_par[b][p] != lxr_proj_base[b][p])
+            if (bank_par[b][p] != base[b][p])
                 diffs++;
         }
     }
@@ -2127,7 +2158,7 @@ uint32_t lxr_serialize_project(uint8_t *dst, uint32_t max_len)
             for (p = 0u; p < NPAR; p++) {
                 uint8_t v = bank_par[b][p];
                 if (!is_live_bank_par(b, p)) continue;
-                if (v != lxr_proj_base[b][p]) {
+                if (v != base[b][p]) {
                     uint32_t flat = b * NPAR + p;
                     dst[n]      = (uint8_t)(flat & 0xFFu);
                     dst[n + 1u] = (uint8_t)((flat >> 8) & 0xFFu);
@@ -2267,6 +2298,7 @@ void lxr_set_knob_raw(int8_t page, uint8_t voice, uint8_t knob, uint8_t raw_val,
     if (page <= -2 && knob < 3u) {
         if (knob == 0u) {
             uint8_t idx = (v7 < FACTORY_NKITS) ? (uint8_t)v7 : (uint8_t)(FACTORY_NKITS - 1u);
+            if (idx == kit_a) return;
             kit_a = idx;
             lxr_cur_slot = idx;
             morph_amt = 0u;
@@ -2277,7 +2309,9 @@ void lxr_set_knob_raw(int8_t page, uint8_t voice, uint8_t knob, uint8_t raw_val,
             return;
         }
         if (knob == 1u) {
-            kit_b = (v7 < FACTORY_NKITS) ? (uint8_t)v7 : (uint8_t)(FACTORY_NKITS - 1u);
+            uint8_t idx = (v7 < FACTORY_NKITS) ? (uint8_t)v7 : (uint8_t)(FACTORY_NKITS - 1u);
+            if (idx == kit_b) return;
+            kit_b = idx;
             lxr_load_kit_b(kit_b);
             return;
         }
