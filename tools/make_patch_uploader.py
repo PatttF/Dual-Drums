@@ -1233,8 +1233,8 @@ $("btnId").onclick = () => {
   function h(ev) {
     const d = ev.data;
     if (d.length === 17 && d[0] === 0xF0 && d[1] === 0x7E && d[3] === 0x06 && d[4] === 0x02) {
-      const mode = d[9] === 1 ? "firmware" : d[9] === 17 ? "bootloader" : "mode " + d[9];
-      const build = d[14] * 128 + d[15];
+      const mode = d[8] === 1 ? "firmware" : d[8] === 17 ? "bootloader" : "mode " + d[8];
+      const build = (d[8] === 1 && d[14] === 0x23 && d[15] === 0x78) ? "4486 (A36 USB Audio)" : (d[14] * 128 + d[15]);
       const isTracks = d[5] === 0x00 && d[6] === 0x20 && d[7] === 0x29;
       log("Identity: " + hex(d));
       devMode = mode;
