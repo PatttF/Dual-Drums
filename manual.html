@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Circuit Tracks Native DSP56300 Mod v5.2.152 — Complete Manual, Knob &amp; MIDI CC Guide</title>
+<title>Circuit Tracks Native DSP56300 Mod v5.2.168 — Complete Manual, Knob &amp; MIDI CC Guide</title>
 <style>
   :root {
     --bg:#111214; --card:#181a1e; --card2:#121316; --edge:#262930; --edge-hi:#343942;
@@ -88,7 +88,7 @@
   <div>
     <div class="title-row">
       <span class="dot" aria-hidden="true"></span>
-      <h1>Circuit Tracks Dual Engine Manual <span style="color:var(--muted);font-weight:500">v5.2.152</span></h1>
+      <h1>Circuit Tracks Dual Engine Manual <span style="color:var(--muted);font-weight:500">v5.2.168</span></h1>
     </div>
     <p class="sub">Complete User Guide, Knob &amp; MIDI Reference · <strong>Synth 1: Warps (Parasites Firmware) — or Stock Synth 1 Build Option</strong> · <strong>Synth 2: 16-Pad LXR-02 (1:1 Grid &amp; Ratcheting)</strong> · <strong>FX Page One-Pad Master FX</strong> · <strong>Pack Preset &amp; Project Save</strong> · <strong>Live Mobile Web Monitor</strong></p>
   </div>
@@ -104,13 +104,14 @@
   <a href="#saving">1b. Preset &amp; Project Saving + Live Monitor</a>
   <a href="#leds">2. LED &amp; Page Controls</a>
   <a href="#s1-knobs">3. Synth 1: Warps Knobs &amp; Audio Matrix</a>
-  <a href="#s1-algos">4. Warps 8 Algorithms &amp; ZDF Filters</a>
+  <a href="#s1-algos">4. Warps + Plaits/Braids (14 Engines) &amp; ZDF Filters</a>
   <a href="#s2-seq">5. Synth 2: 16-Pad Sequencer &amp; Ratcheting</a>
   <a href="#s2-knobs">6. Synth 2: LXR-02 Knobs</a>
   <a href="#perf-fx">6b. FX Page: One-Pad Performance FX</a>
+  <a href="#drum-enh">6c. Drums 1–4: Per-Pad Controls &amp; Resampling</a>
   <a href="#midi-thru">7. 4-Mode MIDI Thru &amp; Fixes</a>
   <a href="#midi-cc">8. Full MIDI CC &amp; NRPN Map</a>
-  <a href="#presets">9. Preset &amp; Kit Directories (64 / 85)</a>
+  <a href="#presets">9. Preset &amp; Kit Directories (96 / 85)</a>
 </nav>
 
 <section id="flash" class="card">
@@ -129,24 +130,24 @@
   <div class="callout">
     <strong>Bootloader Mode:</strong> Hold <strong>Scales + Preset + Note</strong> while powering on Circuit Tracks.<br>
     <strong>Stock Input Required:</strong> Unmodified <code>circuittracks-firmware-4486.syx</code> (<code>432,961 bytes</code>, SHA-256 <code>bd2d294bafa88fdec7ae1f5fcaaa13158323969c5a40f83405a72e4ad329a0bd</code>)<br>
-    <strong>Verified Locally-Patched Output (v5.2.152 — two variants, both in the patcher):</strong>
-    <strong>WB52B</strong> (Warps S1, recommended) — bin <code>432,056 B</code> (CRC32 <code>0xbd3ca26d</code>) · syx SHA-256 <code>6085bbdea6798170c0ed7b8af23c490b0b56227a9ec67a06dbdfaee7d006bb52</code>.<br>
-    <strong>S6324</strong> (Stock Synth 1) — bin <code>427,184 B</code> (CRC32 <code>0xa74d8673</code>) · syx SHA-256 <code>c334a7f68d0df950d428f31d2a9e08352b57ac22e4ac5a91a3f0f9720fc6c64d</code>.<br>
-    <strong>Native DSP56300 Footprint:</strong> Warps Parasites <code>2,333 words</code> + LXR-02 <code>1,618 words</code> + Perf FX <code>815 words</code> (reclaimed <code>P:$22A3..$25D1</code>, Dub Echo <code>X:$74000..$77FFF</code>) + Drum SE hook <code>76 words</code> (<code>P:$20D7</code>, <code>X:$3730..$3737</code>) + compact USB Audio capture <code>324 words</code> (<code>X:$3740..$3B43</code> &amp; <code>X:$3C10..$3CEB</code>) = <code>15,258 / 16,384 words</code> Core 0 P-RAM (<code>1,126 w</code> free) on the <code>WB52B</code> Warps build · the <code>S6324</code> Stock S1 build drops Warps (<code>0 words</code>) for <code>13,579 / 16,384</code> (<code>2,805 w</code> free; Nova wavetables <code>X:$72000..$7BBFF</code> untouched) · <strong>STM32 ARM:</strong> USB Audio A36 relocated into dead stock DSP0 hole (<code>0x080101F0..0x08018110</code>, <code>14,480 B</code> free in hole + <code>26,184 B</code> free at tail on <code>WB52B</code>) + Drum 1–4 Bottom-Row Hardware Controls (K1/K3/K5) + FX Page Row 4 Performance FX + Native Pack Presets + Per-Project <code>WL51</code> Snapshot + USB-MIDI Telemetry
+    <strong>Verified Locally-Patched Output (v5.2.168 — two variants, both in the patcher):</strong>
+    <strong>W44EF</strong> (Warps S1, recommended) — bin <code>441,924 B</code> (CRC32 <code>0xe8f2de23</code>) · syx SHA-256 <code>7f6de28e4c114c14ef031b9a3e6053bfd4ed20e7a9b722c9c0d27961448aa3cb</code>.<br>
+    <strong>SF767</strong> (Stock Synth 1) — bin <code>434,000 B</code> (CRC32 <code>0xca69cb10</code>) · syx SHA-256 <code>3e1ff8f51889eb44c1860cbfb3b533e22a649f9454168e355e3f475c8ef874da</code>.<br>
+    <strong>Native DSP56300 Footprint:</strong> Warps + 6 Plaits/Braids <code>3,348 words</code> + LXR-02 <code>1,650 words</code> + Perf FX <code>815 words</code> (reclaimed <code>P:$22A3..$25D1</code>, Dub Echo <code>X:$74000..$77FFF</code>) + Drum SE hook <code>76 words</code> (<code>P:$20D7</code>, <code>X:$3730..$3737</code>) + compact USB Audio capture <code>324 words</code> (<code>X:$3740..$3B43</code> &amp; <code>X:$3C10..$3CEB</code>) = <code>16,305 / 16,384 words</code> Core 0 P-RAM (<code>79 w</code> free) on the <code>W44EF</code> Warps build · the <code>SF767</code> Stock S1 build drops Warps (<code>0 words</code>) for <code>13,611 / 16,384</code> (<code>2,773 w</code> free; Nova wavetables <code>X:$72000..$7BBFF</code> untouched) · <strong>STM32 ARM:</strong> USB Audio A36 relocated into dead stock DSP0 hole (<code>0x080101F0..0x08014E10</code>, <code>13,056 B</code> free in hole + <code>16,316 B</code> free at tail on <code>W44EF</code>) + Per-Pad Drum 1–4 Controls (<code>4×64</code>) + On-Device Master Audio Resampling + FX Page Row 4 Performance FX + Native Pack Presets + Per-Project <code>WL51</code> Snapshot + USB-MIDI Telemetry
   </div>
-  <p style="margin:14px 0 6px"><span class="pill pill-purple">UPDATED IN v5.2.152</span> <strong>Two firmware variants — one patcher, pick either when flashing:</strong>
+  <p style="margin:14px 0 6px"><span class="pill pill-purple">UPDATED IN v5.2.168</span> <strong>Two firmware variants — one patcher, pick either when flashing:</strong>
     <ul style="margin:6px 0 0; padding-left:22px">
-      <li><strong><code>WB52B</code> — Warps Parasites + LXR-02 + Perf FX + USB Audio (Recommended)</strong> — the build described throughout this manual: Synth 1 is the native Warps engine (Sections 3–4), Stock Drums 1–4 gain bottom-row K1/K3/K5 hardware controls, FX Pad 31 is a built-in dotted-1/8 Tape Dub Echo Throw, and 48 kHz stereo USB Audio out (<code>Circuit Trk</code>, MSD default-OFF) runs alongside MIDI. Output file <code>circuittracks-4486-WARPS-LXR-NATIVE.syx</code>.</li>
-      <li><strong><code>S6324</code> — Stock Synth 1 + LXR-02 + Perf FX + USB Audio</strong> — Synth 1 stays <strong>100% stock Novation Nova Poly</strong>: unchanged DSP, wavetables, knobs, octave buttons, Note View, factory/user packs, presets, MIDI CC &amp; mixer. Synth 2 (16-Pad LXR-02, 85 factory kits + 11 native pack slots), Stock Drum 1–4 bottom-row K1/K3/K5 controls, the 7 FX Page Performance FX (with Pad 31 driving a Stock Delay Send Throw), 48 kHz stereo USB Audio out (<code>Circuit Trk</code>, MSD default-OFF), WL51 project save, 4-Mode MIDI Thru, Ch16 CC27 fix, and USB telemetry are included. Output file <code>circuittracks-4486-STOCK-S1-LXR.syx</code>. Sections 3–4 (Warps knobs &amp; algorithms) do not apply to this variant — Synth 1 keeps its stock controls.</li>
+      <li><strong><code>W44EF</code> — Warps Parasites + 6 Plaits/Braids + LXR-02 + Perf FX + USB Audio (Recommended)</strong> — the build described throughout this manual: Synth 1 is the native Warps + Plaits/Braids engine (Sections 3–4), Stock Drums 1–4 gain per-pad (<code>4×64</code>) 7-parameter independence and on-device Master Audio Resampling (Section 6c), FX Pad 31 is a built-in dotted-1/8 Tape Dub Echo Throw, and 48 kHz stereo USB Audio out (<code>Circuit Trk</code>, MSD default-OFF) runs alongside MIDI. Output file <code>circuittracks-4486-WARPS-LXR-NATIVE.syx</code>.</li>
+      <li><strong><code>SF767</code> — Stock Synth 1 + LXR-02 + Perf FX + USB Audio</strong> — Synth 1 stays <strong>100% stock Novation Nova Poly</strong>: unchanged DSP, wavetables, knobs, octave buttons, Note View, factory/user packs, presets, MIDI CC &amp; mixer. Synth 2 (16-Pad LXR-02, 85 factory kits + 11 native pack slots), Stock Drum 1–4 per-pad (<code>4×64</code>) controls &amp; on-device Master Audio Resampling (Section 6c), the 7 FX Page Performance FX (with Pad 31 driving a Stock Delay Send Throw), 48 kHz stereo USB Audio out (<code>Circuit Trk</code>, MSD default-OFF), WL51 project save, 4-Mode MIDI Thru, Ch16 CC27 fix, and USB telemetry are included. Output file <code>circuittracks-4486-STOCK-S1-LXR.syx</code>. Sections 3–4 (Warps knobs &amp; algorithms) do not apply to this variant — Synth 1 keeps its stock controls.</li>
     </ul>
   </p>
   <div class="grid2">
     <div>
       <h4><span class="pill pill-cyan">SYNTH 1</span> Warps (Parasites Firmware · 4-Voice)</h4>
       <ul>
-        <li>Mutable Instruments <strong>Warps (Parasites Firmware)</strong> running natively on the Freescale DSP56300: <strong>8 sound-shaping &amp; FX algorithms</strong> (<code>Cross-Fold</code>, <code>Ring Mod</code>, <code>TZ-FM</code>, <code>Vocoder</code>, <code>Chebyshev</code>, <code>Freq Shifter</code>, <code>Doppler</code>, <code>Bit / Cmp</code>).</li>
+        <li>Mutable Instruments <strong>Warps (Parasites Firmware) + 6 Plaits/Braids Engines</strong> running natively on the Freescale DSP56300: <strong>14 engines</strong> (8 Warps: <code>Cross-Fold</code>, <code>Ring Mod</code>, <code>TZ-FM</code>, <code>Vocoder</code>, <code>Chebyshev</code>, <code>Freq Shifter</code>, <code>Doppler</code>, <code>Bit / Cmp</code>; plus 6 Plaits/Braids: <code>P: Swarm</code>, <code>B: Hard Sync</code>, <code>P: Chord</code>, <code>P: Harmonic</code>, <code>B: CZ / PD</code>, <code>P: Metallic</code>).</li>
         <li>Post-shaper zero-delay feedback filter (<strong>Cytomic SVF LP12/BP12/HP12</strong> + self-oscillating <strong>24 dB Ladder</strong>), key-tracking, ADSR + split modulation envelope, glide, stereo panning, and 1 ms HAL-clocked LFO.</li>
-        <li><strong>64 Factory Presets + 96 User Pack Slots (160 total, Pages 1–5)</strong>: Preset View is dedicated cleanly to presets (no bottom Matrix blocks); control <code>EXT SRC</code>, <code>EXT ROLE</code>, and <code>EXT GATE</code> directly on <strong>Page -1 Knobs K1–K3</strong> (or MIDI CCs <code>30/31/33</code>).</li>
+        <li><strong>96 Factory Presets (Pages 1–3) + 64 User Pack Slots (Pages 4–5, slots <code>96..159</code>)</strong>: Preset View is dedicated cleanly to presets (no bottom Matrix blocks); control <code>EXT SRC</code>, <code>EXT ROLE</code>, and <code>EXT GATE</code> directly on <strong>Page -1 Knobs K1–K3</strong> (or MIDI CCs <code>30/31/33</code>).</li>
       </ul>
     </div>
     <div>
@@ -167,7 +168,7 @@
     <strong>Hardware Staggered Panel Layout (<code>ct_live.html</code> Default):</strong><br>
     <code>Top Row:&nbsp;&nbsp;&nbsp; [Master Vol]&nbsp;&nbsp; [K2 Osc Mod]&nbsp; [K4 Flt Env]&nbsp; [K6 Reso]&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; [K8 FX]</code><br>
     <code>Bottom Row: &nbsp;&nbsp;&nbsp;&nbsp; [K1 Osc]&nbsp;&nbsp; [K3 Amp Env]&nbsp; [K5 Flt Freq]&nbsp; [K7 Mod]&nbsp;&nbsp;&nbsp;&nbsp; [Master Flt]</code><br>
-    <span class="dim"><strong>Stock Drum 1–4 Tracks (<code>v5.2.137</code>, both builds):</strong> Top row controls fixed HW macros (<code>K2 Pitch</code>, <code>K4 Decay</code>, <code>K6 Distortion</code>, <code>K8 EQ</code>); bottom row now works directly on hardware and in <code>ct_live.html</code>: <strong><code>K1 Pad Volume</code></strong> (Orange LED, stock Drum Level), <strong><code>K3 Sample Start</code></strong> (Cyan LED, <code>0–100%</code>), and <strong><code>K5 Sample End</code></strong> (Purple LED, <code>0–100%</code>) — hold <strong>Shift</strong> for fine 1-step trim (<code>K7</code> unused; saved in <code>WL51</code> projects).</span>
+    <span class="dim"><strong>Stock Drum 1–4 Tracks (<code>v5.2.168</code>, both builds):</strong> All 7 controls are stored <strong>independently per pad and per track (<code>4×64 = 256</code> slots)</strong> — top-row stock macros (<code>K2 Pitch</code>, <code>K4 Decay</code>, <code>K6 Distortion</code>, <code>K8 EQ</code>) and bottom-row added controls: <strong><code>K1 Pad Volume</code></strong> (Orange LED, stock Drum Level), <strong><code>K3 Sample Start</code></strong> (Cyan LED, <code>0–100%</code>), and <strong><code>K5 Sample End</code></strong> (Purple LED, <code>0–100%</code>) — hold <strong>Shift</strong> for fine 1-step trim (<code>K7</code> unused; saved in <code>WL51</code> projects). Long-press <strong>Record</strong> (&ge; 500 ms) in Normal Drum 1–4 view to resample Master Audio to SD and live-load onto the selected pad; <strong>Clear + Pad</strong> reverts (see <a href="#drum-enh">Section 6c</a>).</span>
   </div>
   <table>
     <thead><tr><th>Track / View</th><th>Page Switch &amp; Octave Action</th><th>Pages &amp; Macro LED Ring Colors</th><th>Shift + Turn Knob</th></tr></thead>
@@ -224,7 +225,7 @@
       <thead><tr><th style='width:60px'>Knob</th><th>Unshifted Function</th><th>While Holding Shift</th></tr></thead>
       <tbody>
         <tr><td><strong>K1</strong> <span class='dim'>(Osc)</span></td><td><code>CARR SHAPE</code><div class='dim'>Internal carrier oscillator shape (Sine &rarr; Tri &rarr; Saw &rarr; Pulse)</div></td><td><code>OSC1 DRIVE</code><div class='dim'>Pre-folder carrier overdrive (1.0x .. 4.0x)</div></td></tr>
-        <tr><td><strong>K2</strong> <span class='dim'>(OscMod)</span></td><td><code>ALGO [div=6]</code><div class='dim'>0:XFold · 1:Ring · 2:TZ-FM · 3:Vocoder · 4:Cheb · 5:F.Shift · 6:Doppler · 7:Bit/Cmp</div></td><td><code>BIAS</code><div class='dim'>Asymmetric DC wavefold offset (center 64)</div></td></tr>
+        <tr><td><strong>K2</strong> <span class='dim'>(OscMod)</span></td><td><code>ALGO [div=6]</code><div class='dim'>0..7 Warps: XFold · Ring · TZ-FM · Vocoder · Cheb · F.Shift · Doppler · Bit/Cmp &nbsp;|&nbsp; 8..13 Plaits/Braids: Swarm · Hard Sync · Chord · Harmonic · CZ/PD · Metallic</div></td><td><code>BIAS</code><div class='dim'>Asymmetric DC wavefold offset (center 64)</div></td></tr>
         <tr><td><strong>K3</strong> <span class='dim'>(AmpEnv)</span></td><td><code>DECAY / REL</code><div class='dim'>Amplitude envelope decay and release time</div></td><td><code>DECAY / REL</code><div class='dim'>Same as unshifted</div></td></tr>
         <tr><td><strong>K4</strong> <span class='dim'>(FltEnv)</span></td><td><code>ENV &rarr; MOD</code><div class='dim'>Bipolar envelope modulation to Timbre &amp; Cutoff (64 = zero)</div></td><td><code>ENV &rarr; MOD</code><div class='dim'>Same as unshifted</div></td></tr>
         <tr><td><strong>K5</strong> <span class='dim'>(FltFreq)</span></td><td><code>CUTOFF</code><div class='dim'>Post-shaper ZDF filter cutoff frequency</div></td><td><code>FILTER TYPE [div=6]</code><div class='dim'>0: LP12 SVF · 1: BP12 SVF · 2: HP12 SVF · 3: Ladder 24 dB</div></td></tr>
@@ -269,8 +270,14 @@
 </div>
 
 <div class="card" id="saving">
-  <div class="card-hd"><span class="pill pill-cyan">NEW IN v5.2.152, v5.2.149, v5.2.148, v5.2.147, v5.2.138, v5.2.137, v5.2.136, v5.2.126, v5.2.124, v5.2.123, v5.2.122, v5.2.121, v5.2.116, v5.2.115, v5.2.114, v5.2.109–113, v5.2.43, v5.2.42, v5.2.39, v5.2.6, v5.2.5, v5.2.4, v5.2.3, v5.2.2, v5.2.0, v5.1.9, v5.1.8, v5.1.7, v5.1.6, v5.1.5 &amp; v5.1.4</span><h3 style="margin:0">USB Audio Out, Motion Sequencing, Performance FX, Encoder Ring LEDs, Octave Position, Pack Presets &amp; Project Save</h3></div>
+  <div class="card-hd"><span class="pill pill-cyan">NEW IN v5.2.168, v5.2.165, v5.2.161, v5.2.160, v5.2.158, v5.2.153–156, v5.2.152, v5.2.149, v5.2.148, v5.2.147, v5.2.138, v5.2.137, v5.2.136, v5.2.126, v5.2.124, v5.2.123, v5.2.122, v5.2.121, v5.2.116, v5.2.115, v5.2.114, v5.2.109–113, v5.2.43, v5.2.42, v5.2.39, v5.2.6, v5.2.5, v5.2.4, v5.2.3, v5.2.2, v5.2.0, v5.1.9, v5.1.8, v5.1.7, v5.1.6, v5.1.5 &amp; v5.1.4</span><h3 style="margin:0">Drum Resampling, Per-Pad Drums, Plaits/Braids, USB Audio Out, Motion Sequencing, Performance FX, Pack Presets &amp; Project Save</h3></div>
   <div class="callout" style="margin-bottom:12px">
+    <strong>v5.2.168 Per-Pad, Per-Track Stock Drum 1–4 Controls (Both Builds):</strong> All 7 controls on stock Drums 1–4 — added bottom-row Volume (<code>K1</code>), Sample Start (<code>K3</code>), Sample End (<code>K5</code>) and stock top-row Pitch (<code>K2</code>), Decay (<code>K4</code>), Distortion (<code>K6</code>), EQ (<code>K8</code>) — are now stored independently for every sample pad (<code>0..63</code>) on each track (<code>4 × 64 = 256</code> slots), including Preset view, synchronous Sequencer Sample Flip, <code>ct_live.html</code> SysEx/CC (zero-lag pad switch), pattern automation isolation, and sparse <code>WL51</code> project tails (<code>DP</code> chunk).<br><br>
+    <strong>v5.2.165 On-Device Master Audio Resampling for Drums 1–4 (Both Builds):</strong> Short-press <strong>Record</strong> (&lt; 500 ms) remains stock. Long-press <strong>Record</strong> (&ge; 500 ms) in Normal Drum 1–4 Track View runs a BPM-synced 4-flash red count-in, captures 48 kHz mono 16-bit PCM Master Audio to SD card (<code>1:/RSMP_XX.WAV</code>, works both standalone and while USB Audio is streaming), and hot-loads live into Core 0 Y-SDRAM on stop with zero DSP reboot. <strong>Clear + Pad</strong> reverts a resampled pad to its original pack sample (white flash).<br><br>
+    <strong>v5.2.161 Synth 1 Loudness Match &amp; Live FX Fixes (<code>W44EF</code>):</strong> Raises Synth 1 output level to match Synth 2 (LXR-02) cleanly and fixes 3 Live FX routing edge cases when using Warps/Plaits/Braids engines as external audio processors.<br><br>
+    <strong>v5.2.160 Warps Core 0 Optimization &amp; A36 USB Audio Crackle Hardening:</strong> Reduces Warps/Plaits/Braids Core 0 DSP56300 cycle load (zero sound change) and hardens A36 USB Audio capture buffering against occasional crackles.<br><br>
+    <strong>v5.2.158 LXR-02 Core 0 Optimization (Both Builds):</strong> Reduces LXR-02 Core 0 DSP56300 cycle load with bit-exact sound and full 6-voice polyphony preserved.<br><br>
+    <strong>v5.2.153–156 6 Plaits/Braids Engines in Warps &amp; 32 Presets:</strong> Adds <code>P: Swarm</code>, <code>B: Hard Sync</code>, <code>P: Chord</code>, <code>P: Harmonic</code>, <code>B: CZ / PD</code>, and <code>P: Metallic</code> (<code>ALGO 8..13</code>), 32 new factory presets (96 total, Pages 1–3; 64 user pack slots on Pages 4–5), and fixes Ext Role Carrier and Live FX Open routing for the new engines.<br><br>
     <strong>v5.2.152 DSP &amp; Flash Space Optimization (Both Builds):</strong> Loopified the Core 0 USB Audio stereo packer (<code>1,374 w</code> &rarr; <code>319 w</code>, saving <strong>1,055 DSP56300 P-RAM words</strong> and <strong>3,165 B Flash</strong>, bit-exact across all 28 slots) and relocated USB Audio A36 (<code>17,773 B</code> + <code>288 B</code> diag) into the dead stock DSP0 ROM hole (<code>0x080101F0..0x08018110</code>), freeing <strong>21,232 B</strong> at the flash tail plus <strong>14,480 B</strong> remaining in the hole.<br><br>
     <strong>v5.2.149 MSD / Easy Start Default OFF:</strong> Moves the MSD setting flag from stock <code>SetupStore</code> word 2 bit 17 to unused bit 19 (<code>0x80000</code>) in both builds so MIDI + USB Audio work immediately after flashing without needing to touch Advanced Setup. Hold <strong>Shift + Power &rarr; Note</strong> to toggle MSD ON (green) / OFF (dim red) anytime; stock bit 17 stays untouched.<br><br>
     <strong>v5.2.148 A36 48 kHz Stereo USB Audio Out (Both Builds):</strong> Integrates MIT-licensed <code>CIRCUIT-AUDIO-HACKS</code> A36 UAC1 stereo audio capture alongside USB-MIDI (<code>Circuit Trk</code>, 48 kHz 16-bit stereo input in DAWs). Core 0 capture ring relocated to <code>X:$3740..$3B43</code> &amp; <code>X:$3C10..$3CEB</code> with clean bulk-transfer yielding.<br><br>
@@ -320,7 +327,7 @@
     <div>
       <h4 style="margin-top:0">1. Save User Presets &amp; Kits to the Selected User Pack (<code>Shift + Save &rarr; Tap Pad</code>)</h4>
       <ul>
-        <li>Open <strong>Synth 1 (Warps)</strong> or <strong>Synth 2 (LXR-02)</strong> <strong>Preset View</strong> (S1: Pages 1–5 = <code>160</code> total slots, <code>0..63</code> ROM + <code>64..159</code> user; S2: Pages 1–3 = <code>96</code> total slots, <code>0..84</code> ROM + <code>85..95</code> user).</li>
+        <li>Open <strong>Synth 1 (Warps)</strong> or <strong>Synth 2 (LXR-02)</strong> <strong>Preset View</strong> (S1: Pages 1–5 = <code>160</code> total slots, <code>0..95</code> ROM + <code>96..159</code> user; S2: Pages 1–3 = <code>96</code> total slots, <code>0..84</code> ROM + <code>85..95</code> user).</li>
         <li>Load/select a writable user pack with Novation Components, then hold <strong>Shift</strong> and press <strong>Save</strong> (Button 25) to arm a preset save. Plain <strong>Save</strong> starts Project Save. Press <strong>Octave &#9660;/&#9650;</strong> if needed to switch Preset Pages (S1 Pages 1–5, S2 Pages 1–3).</li>
         <li>Tap a user slot to save it into the selected user pack, replacing that slot’s custom record: Warps slots <code>96..159</code> (Pages 4–5), or LXR kits <code>85..95</code>. Since v5.2.113 this also works for packs added through Novation Components; saves that would collide with a host pack's 16-bank limit are refused instead of corrupting the pack.</li>
         <li>Saving requires a writable user pack to be selected. The built-in pack is read-only for these custom records; a failed save is indicated on the device. On earlier builds, saving into packs added through Components made the slot pads flash white without saving anything — fixed in v5.2.109–113.</li>
@@ -344,7 +351,7 @@
   </div>
 </div>
 
-<h2 id="s1-algos">4. Warps Parasites 8 Algorithms &amp; Post-Shaper ZDF Filters</h2>
+<h2 id="s1-algos">4. Warps + Plaits/Braids (14 Engines) &amp; Post-Shaper ZDF Filters</h2>
 <div class="grid2">
   <div class="card">
     <h3 style="margin-top:0">Synth 1 — 14 Native Engines: 8 Warps Parasites + 6 Plaits/Braids (Page 0 K2)</h3>
@@ -580,7 +587,7 @@
       <tr><td><strong>Col 5 (28)</strong></td><td><span class="pill pill-red">Red</span></td><td><strong>Tape Stop</strong></td><td>Smooth 400 ms vinyl platter deceleration from <code>1.0x &rarr; 0.0x</code> with fractional linear interpolation down to silence; releasing fades cleanly back to the live groove.</td></tr>
       <tr><td><strong>Col 6 (29)</strong></td><td><span class="pill pill-orange">Orange</span></td><td><strong>Filter Sweep</strong></td><td>Resonant stereo Cytomic ZDF <code>HP12</code> build-up riser sweeping from <code>41 Hz &rarr; 2.8 kHz</code> over ~800 ms, then slamming cleanly back to full bass on release (~120 ms).</td></tr>
       <tr><td><strong>Col 7 (30)</strong></td><td><span class="pill pill-green">Green</span></td><td><strong>Chopper Gate 1/16</strong></td><td>Tempo-synced <code>1/16</code> stereo 50% duty slicer with ~2.7 ms smoothed attack/release edges (zero clicks).</td></tr>
-      <tr><td><strong>Col 8 (31)</strong></td><td><span class="pill pill-yellow">Yellow</span></td><td><strong>Dub Echo Throw</strong></td><td><strong>Warps (<code>WB52B</code>):</strong> tempo-synced dotted-1/8 tape echo (24 kHz mono SDRAM <code>X:$74000..$77FFF</code>, 682.67 ms) with warm LP+HP damped feedback and click-free throw gate; release lets echoes trail off naturally. <strong>Stock Synth 1 (<code>S6324</code>):</strong> Stock Delay Send Throw across all 8 tracks while held/latched; restores each track's live send on release.</td></tr>
+      <tr><td><strong>Col 8 (31)</strong></td><td><span class="pill pill-yellow">Yellow</span></td><td><strong>Dub Echo Throw</strong></td><td><strong>Warps (<code>W44EF</code>):</strong> tempo-synced dotted-1/8 tape echo (24 kHz mono SDRAM <code>X:$74000..$77FFF</code>, 682.67 ms) with warm LP+HP damped feedback and click-free throw gate; release lets echoes trail off naturally. <strong>Stock Synth 1 (<code>SF767</code>):</strong> Stock Delay Send Throw across all 8 tracks while held/latched; restores each track's live send on release.</td></tr>
     </tbody>
   </table>
 
@@ -590,6 +597,31 @@
     &bull; <strong>Latch (<code>Shift + Pad</code>):</strong> Toggles persistent latching (LED <strong>pulses full brightness</strong> in its FX color) so you can switch back to Mixer, Patterns, or Synth tracks while the effect keeps running. Tap a latched pad once without Shift to unlatch it immediately.<br>
     &bull; <strong>Series Stacking:</strong> DSP chain runs <code>Time FX (Repeat / Reverse / Tape Stop) &rarr; HP12 Sweep (29) &rarr; Gate 1/16 (30) &rarr; Dub Echo Throw (31) &rarr; Stock Master Limiter</code>, allowing combinations like <em>Beat Repeat + Filter Sweep + Dub Echo</em>. Time FX (<code>25..28</code>) follow most-recent priority (with <code>25 + 26</code> chord for <code>1/32</code>).<br>
     &bull; <strong>LED Brightness Key:</strong> Dim color (~14%) = Idle/Ready &middot; <strong>Bright White</strong> = Momentary Held &middot; Pulsing Full Color = Shift-Latched.
+  </div>
+</div>
+
+<h2 id="drum-enh">6c. Stock Drums 1–4 — Per-Pad Controls (<code>4×64</code>) &amp; On-Device Master Audio Resampling</h2>
+<div class="grid2">
+  <div class="card">
+    <div class="card-hd"><span class="pill pill-orange">v5.2.168 · BOTH BUILDS</span><strong>Per-Pad, Per-Track Parameters (<code>4×64 = 256</code> Slots)</strong></div>
+    <p>Every sample pad (<code>0..63</code>) on each stock Drum track (<code>Drum 1–4</code>) stores its own independent set of all 7 parameters instead of sharing one knob state across the whole track:</p>
+    <ul>
+      <li><strong>Added bottom row:</strong> <code>K1 Volume</code> (Orange LED), <code>K3 Sample Start</code> (Cyan LED), <code>K5 Sample End</code> (Purple LED). Hold <strong>Shift</strong> for fine 1-step trim.</li>
+      <li><strong>Stock top row:</strong> <code>K2 Pitch</code>, <code>K4 Decay</code>, <code>K6 Distortion</code>, <code>K8 EQ</code>.</li>
+      <li><strong>Sample Flip &amp; automation:</strong> Sequencer Sample Flip swaps the target pad's 7 settings synchronously right before the Core 0 trigger (including <code>X:$3730..$3737</code> Start/End). Incoming pattern automation (<code>ch == 2</code>) modulates live playback without overwriting the stored base pad values.</li>
+      <li><strong>Live Monitor &amp; Project Save:</strong> Edits sync live with <code>ct_live.html</code> (SysEx <code>cmd 0x05</code> / CC, zero-lag snap on pad switch) and persist sparsely inside <code>WL51</code> project tails (<code>DP</code> chunk).</li>
+    </ul>
+  </div>
+  <div class="card">
+    <div class="card-hd"><span class="pill pill-red">v5.2.165 · BOTH BUILDS</span><strong>On-Device Master Audio Resampling (SD &rarr; Live Y-SDRAM)</strong></div>
+    <p>Sample the live Circuit Tracks master mix directly onto any bottom sample pad inside Normal Drum 1–4 Track View — works both <strong>standalone/battery</strong> and while <strong>USB Audio</strong> is streaming:</p>
+    <ol>
+      <li><strong>Select target pad:</strong> In Normal <strong>Drum 1–4</strong> Track View (unshifted), tap the bottom sample pad (<code>16..31</code>) you want to overwrite.</li>
+      <li><strong>Short-press <code>Record</code> (&lt; 500 ms):</strong> Unchanged stock Record toggle (replayed on release).</li>
+      <li><strong>Long-press <code>Record</code> (&ge; 500 ms):</strong> Reads live BPM from Core 0 <code>X:$0016</code>, runs a <strong>4-flash red count-in</strong> on the Record LED, then captures <strong>48 kHz mono 16-bit PCM Master Audio</strong> to SD card at <code>1:/RSMP_XX.WAV</code> (<code>XX = 00..63</code>, up to 30 s / free Y-SDRAM).</li>
+      <li><strong>Press <code>Record</code> again:</strong> Cancels count-in or stops recording, finalizes the 44-byte RIFF/WAVE header on SD, and hot-loads the sample live into free Core 0 Y-SDRAM (<code>&lt; 0xE7FF00</code>) with <strong>zero DSP reboot</strong>. All 7 drum knobs work normally on the resampled pad.</li>
+      <li><strong><code>Clear + Pad</code> to revert:</strong> Hold <strong>Clear</strong> and tap a resampled bottom pad to restore the original factory/pack sample descriptor (pad flashes white). Non-resampled pads pass through to stock Clear.</li>
+    </ol>
   </div>
 </div>
 

@@ -227,7 +227,7 @@
   <header class="topbar">
     <div class="brand">
       <span id="connDot" class="dot"></span>
-      <h1>CT Live Monitor <span style="color:var(--muted);font-weight:500">v5.2.152</span></h1>
+      <h1>CT Live Monitor <span style="color:var(--muted);font-weight:500">v5.2.168</span></h1>
       <span id="connTxt" style="font-size:12px;color:var(--dim)">Disconnected</span>
     </div>
     <div class="conn-row">
@@ -310,7 +310,7 @@
   </section>
 
   <footer>
-    Novation Circuit Tracks v5.2.152 USB-MIDI Live Telemetry ·
+    Novation Circuit Tracks v5.2.168 USB-MIDI Live Telemetry ·
     <a href="index.html">Home</a> ·
     <a href="manual.html">Mod Manual</a> ·
     <a href="ct_uploader.html">Firmware Patcher</a> ·
@@ -918,7 +918,7 @@ function render() {
     extPill.style.display = "inline-block";
     extPill.textContent = `Top Row (2·4·6·8) = HW Knobs · Ch ${st.drumCh + 1} CC`;
     el("chassisLegend").textContent = `Drum ${d + 1}: Top Row = Pitch · Decay · Dist · EQ  |  Bottom Row = Pad Volume · Sample Start · Sample End · Unused`;
-    pr.innerHTML = `<span class="badge" style="color:${DRUM_COLS[d]};border-color:${DRUM_COLS[d]}">Stock PCM Drum · K1 Pad Vol · K3/K5 Sample Start/End (Hardware + Live) · K2/K4/K6/K8 HW Macros</span>`;
+    pr.innerHTML = `<span class="badge" style="color:${DRUM_COLS[d]};border-color:${DRUM_COLS[d]}">Stock PCM Drum · Per-Pad (4×64) · Long-Press Rec = Resample · Clear+Pad = Revert</span>`;
   } else if (trk === 0 && st.stockS1) {
     hitBtn.style.display = "none";
     el("chassisLegend").textContent = "Stock Synth 1 (Nova Poly): Top Row K2·K4·K6·K8  |  Bottom Row K1·K3·K5·K7";
@@ -928,7 +928,7 @@ function render() {
     el("sdBadge").className = "badge badge-cyan";
     extPill.style.display = "inline-block";
     extPill.textContent = `Macros 1–8 · Ch ${st.s1Ch + 1} CC 80–87`;
-    pr.innerHTML = `<span class="badge badge-cyan">Stock Synth 1 (S6324 detected) · Macros 1–8 · Bidirectional Ch ${st.s1Ch + 1} CC 80–87</span>`;
+    pr.innerHTML = `<span class="badge badge-cyan">Stock Synth 1 (SF767 detected) · Macros 1–8 · Bidirectional Ch ${st.s1Ch + 1} CC 80–87</span>`;
   } else {
     hitBtn.style.display = "none";
     el("chassisLegend").textContent = "Top Row: K2 · K4 · K6 · K8   |   Bottom Row: K1 · K3 · K5 · K7";
@@ -1189,6 +1189,15 @@ function onMidiMsg(ev) {
   if (st.qTrk >= 4 && st.qTrk <= 7) {
     const di = st.qTrk - 4;
     const dp = di ^ 1;
+    // Per-pad independence: if the active sample pad changed on di or dp,
+    // clear its TX holdoff stamps so knobs snap immediately with zero lag.
+    if ((d[17] & 63) !== (st.drumRaw[di][0] & 63)) {
+      st.drumTxStamp[di].fill(0);
+      st.drumTxStampSE[di].fill(0);
+    }
+    if ((d[25] & 63) !== (st.drumRaw[dp][0] & 63)) {
+      st.drumTxStamp[dp].fill(0);
+    }
     for (let j = 0; j < 7; j++) {
       if (now - st.drumTxStamp[di][j] > 180) st.drumRaw[di][j] = d[17 + j] & 127;
       if (now - st.drumTxStamp[dp][j] > 180) st.drumRaw[dp][j] = d[25 + j] & 127;

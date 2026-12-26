@@ -197,18 +197,18 @@ def build(stock: bytes, engine_blob: bytes, *, stock_s1: bool = False):
         img[off:off + len(repl)] = repl
 
     patches = [
-        (dual_drum.DSP_NOTE_ENTRY,    b_w(dual_drum.DSP_NOTE_ENTRY,    labels["c_dsp_note"])),
+        (dual_drum.DSP_NOTE_ENTRY,    b_w(dual_drum.DSP_NOTE_ENTRY,    ext_labels["c_dsp_note_ext"])),
         (dual_drum.DSP_NOTEOFF_ENTRY, b_w(dual_drum.DSP_NOTEOFF_ENTRY, labels["c_dsp_note_off"])),
         (dual_drum.DSP_PRESET_ENTRY,  b_w(dual_drum.DSP_PRESET_ENTRY,  labels["c_preset_load"])),
         (dual_drum.BTN_DOWN,          b_w(dual_drum.BTN_DOWN,          labels["c_octdn"])),
         (dual_drum.BTN_UP,            b_w(dual_drum.BTN_UP,            labels["c_octup"])),
-        (dual_drum.BTN_RELEASE,       b_w(dual_drum.BTN_RELEASE,       labels["c_btn_rel"])),
+        (dual_drum.BTN_RELEASE,       b_w(dual_drum.BTN_RELEASE,       ext_labels["c_btn_rel_ext"])),
         (dual_drum.KNOB_ENTRY,        b_w(dual_drum.KNOB_ENTRY,        ext_labels["c_knob_drum"])),
         (dual_drum.BULK_ENTER,        b_w(dual_drum.BULK_ENTER,        labels["c_bulk_enter"])),
         (dual_drum.BULK_LEAVE,        b_w(dual_drum.BULK_LEAVE,        labels["c_bulk_leave"])),
         (dual_drum.DSP_BOOT1_CALL,    bl(dual_drum.DSP_BOOT1_CALL,     labels["c_dsp_boot1"])),
-        (dual_drum.DSP_BOOT0_CALL,    bl(dual_drum.DSP_BOOT0_CALL,     labels["c_dsp_boot0"])),
-        (dual_drum.SVC_HOOK,          b_w(dual_drum.SVC_HOOK,          labels["c_audio_svc"])),
+        (dual_drum.DSP_BOOT0_CALL,    bl(dual_drum.DSP_BOOT0_CALL,     ext_labels["c_dsp_boot0_ext"])),
+        (dual_drum.SVC_HOOK,          b_w(dual_drum.SVC_HOOK,          ext_labels["c_audio_svc_ext"])),
         (dual_drum.LED_CONV_HOOK,     b_w(dual_drum.LED_CONV_HOOK,     labels["c_led_conv"])),
         (dual_drum.PRESET_PAD_ENTRY,  bl(dual_drum.PRESET_PAD_ENTRY,   ext_labels["c_preset_pad"])),
     ]

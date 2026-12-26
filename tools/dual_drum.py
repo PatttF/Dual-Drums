@@ -1,4 +1,4 @@
-"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.161 (dual_drum.py).
+"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.169 (dual_drum.py).
 
 Synth 1 Engine: Native DSP56300 Mutable Instruments Warps (Parasites Firmware) + ZDF Filter
                 (8 algorithms, 4-voice + Mono/Legato/Unison4, 64 presets, 10-source Audio Input Matrix).
@@ -50,6 +50,8 @@ DE_TELEM_POLL  = ENGINE_BASE + 0x2C   # uint32_t de_telemetry_poll(uint8_t *out_
 DE_TELEM_RX    = ENGINE_BASE + 0x30   # uint32_t de_telemetry_rx(const uint8_t *buf, uint32_t len)
 DE_PACK_OP     = ENGINE_BASE + 0x34   # uint32_t de_pack_components(uint32_t op, const void *ctx)
 DE_AUTO_EVENT  = ENGINE_BASE + 0x38   # uint32_t de_auto_event(op, track, arg2, arg3)
+DE_RSMP_EVENT  = ENGINE_BASE + 0x3C   # uint32_t de_rsmp_event(op, a1, a2, a3)
+BTN_REC_ID     = 16
 
 # Circuit Tracks content protocol hooks used by Circuit Hacks to retain custom
 # records in the 172-byte unused tail of each 512-byte synth patch record.
@@ -2927,7 +2929,7 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(ldr_sp, 0, 4)                         # r0 = mgr
     E(bl, labels["c_s2_is_noteview"])
     E(cmp_imm, 0, 0)
-    E(b_cond, "cpx_pass", "eq")
+    E(b_cond, "cpx_chk_drum", "eq")
     E(ldr_sp, 0, 4)                         # r0 = mgr
     E(bl, labels["get_shift"])
     E(cmp_imm, 0, 0)
@@ -2950,6 +2952,72 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(strh_imm, 3, 0, O_S2_MSWAL)
     E(add_sp_imm, 4)
     E(raw, popw([0, 1, 2, 3], pc=True))     # swallow: return with entry registers
+
+    # Normal Drum 1..4 track view (S_CUR in {37,45,53,61}) + Clear held + bottom pad (16..31):
+    # revert resampled sample slot back to original pack descriptor.
+    a.label("cpx_chk_drum")
+    imm32(0, CTRL_MGR)
+    E(ldr_imm, 1, 0, 0x6C)
+    E(cmp_imm, 1, 0)
+    E(b_cond, "cpx_pass", "eq")
+    E(ldr_imm, 2, 0, 0x2C)
+    E(cmp_reg, 1, 2)
+    E(b_cond, "cpx_pass", "ne")
+    E(ldrb_w, 1, 0, 0x152)
+    E(subs_imm8, 1, 37)
+    E(cmp_imm, 1, 24)
+    E(b_cond, "cpx_pass", "hi")
+    E(movs_imm, 2, 7)
+    E(tst_reg, 1, 2)
+    E(b_cond, "cpx_pass", "ne")
+    E(lsrs_imm, 1, 1, 3)                    # r1 = drum 0..3
+    E(str_sp, 1, 0)                         # stash drum across PARAM_GET
+    E(ldr_imm, 0, 0, 0x20)                  # Clear/Dup obj
+    E(cmp_imm, 0, 0)
+    E(b_cond, "cpx_pass", "eq")
+    E(ldr_imm, 0, 0, 0x0C)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "cpx_pass", "eq")
+    E(movs_imm, 1, 0)
+    E(bl, PARAM_GET)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "cpx_pass", "eq")
+    E(ldrb_imm, 0, 0, 0)
+    E(lsls_imm, 1, 0, 31)                   # bit 0 = Clear
+    E(b_cond, "cpx_pass", "pl")
+    # Read drum sample page (0..3), NULL-guarded
+    E(ldr_sp, 1, 0)                         # r1 = drum 0..3
+    E(lsls_imm, 1, 1, 2)                    # r1 = 4 * drum
+    imm32(0, CONT_OBJ + 0x134)              # &model[4 + 0]
+    E(adds_reg, 0, 0, 1)
+    E(ldr_imm, 0, 0, 0)
+    E(movs_imm, 3, 0)                       # fallback page 0
+    E(cmp_imm, 0, 0)
+    E(b_cond, "cpx_dpg_ok", "eq")
+    E(ldr_imm, 0, 0, 0x10)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "cpx_dpg_ok", "eq")
+    E(movs_imm, 1, 0)
+    E(bl, PARAM_GET)
+    E(cmp_imm, 0, 0)
+    E(it, "ne")
+    E(ldrb_imm, 3, 0, 0)
+    E(movs_imm, 2, 3)
+    E(ands_reg, 3, 2)                       # r3 = page 0..3
+    a.label("cpx_dpg_ok")
+    E(ldr_sp, 1, 8)                         # r1 = pad (16..31)
+    E(mov_reg, 2, 1)
+    E(subs_imm8, 2, 16)                     # r2 = pad - 16
+    E(lsls_imm, 3, 3, 4)                    # r3 = page << 4
+    E(orrs_reg, 3, 2)                       # r3 = slot (0..63)
+    E(movs_imm, 0, 2)                       # op = 2 (Clear+Pad revert)
+    E(movs_imm, 2, 1)                       # clear_held = 1
+    E(bl, DE_RSMP_EVENT)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "cpx_pass", "eq")
+    E(add_sp_imm, 4)
+    E(raw, popw([0, 1, 2, 3], pc=True))     # swallowed!
+
     a.label("cpx_pass")
     E(add_sp_imm, 4)
     E(raw, popw([0, 1, 2, 3], lr=True))     # restore r0-r3 + caller LR (no return)
@@ -2982,11 +3050,21 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(lsls_reg, 2, 1)                       # r2 = 1 << drum
     E(ldrh_imm, 3, 0, O_S2_MSWAL)
     E(tst_reg, 3, 2)
-    E(b_cond, "cpux_pass", "eq")            # not a mute press: base release flow
+    E(b_cond, "cpux_rsmp", "eq")            # not a mute press: check resampler swallow
     E(bics_reg, 3, 2)
     E(strh_imm, 3, 0, O_S2_MSWAL)           # clear mute-swallow
     E(add_sp_imm, 4)
     E(raw, popw([0, 1, 2, 3], pc=True))     # full swallow: no DE_NOTE-off / REC_OFF / stock
+    a.label("cpux_rsmp")
+    E(movs_imm, 0, 6)                       # op = 6 (PADUP Clear+Pad swallow check)
+    E(ldr_sp, 1, 8)                         # a1 = pad
+    E(movs_imm, 2, 0)
+    E(movs_imm, 3, 0)
+    E(bl, DE_RSMP_EVENT)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "cpux_pass", "eq")
+    E(add_sp_imm, 4)
+    E(raw, popw([0, 1, 2, 3], pc=True))     # swallow Clear+Pad release
     a.label("cpux_pass")
     E(add_sp_imm, 4)
     E(raw, popw([0, 1, 2, 3], lr=True))
@@ -3438,6 +3516,30 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(strh_reg, 3, 5, 2)                     # Save button LED blinks red on SD error
 
     a.label("lw_exsync")
+    # On-Device Drum Resampler UI / LED tick (runs on ALL views including Stock-S1)
+    E(movs_imm, 2, 0)                        # in_drum_normal = 0
+    E(movs_imm, 3, 0)                        # cur_drum = 0
+    imm32(0, CTRL_MGR)
+    E(ldr_imm, 1, 0, 0x6C)
+    E(cmp_imm, 1, 0)
+    E(b_cond, "lw_rsmp_go", "eq")
+    E(ldr_imm, 0, 0, 0x2C)
+    E(cmp_reg, 1, 0)
+    E(b_cond, "lw_rsmp_go", "ne")
+    imm32(0, CTRL_MGR)
+    E(ldrb_w, 1, 0, 0x152)
+    E(subs_imm8, 1, 37)
+    E(cmp_imm, 1, 24)
+    E(b_cond, "lw_rsmp_go", "hi")
+    E(movs_imm, 0, 7)
+    E(tst_reg, 1, 0)
+    E(b_cond, "lw_rsmp_go", "ne")
+    E(movs_imm, 2, 1)                        # in_drum_normal = 1
+    E(lsrs_imm, 3, 1, 3)                     # cur_drum = 0..3
+    a.label("lw_rsmp_go")
+    E(movs_imm, 0, 3)                        # op = 3 (rsmp_ui_tick)
+    E(mov_reg, 1, 5)                         # a1 = out_buf
+    E(bl, DE_RSMP_EVENT)
     if not stock_s1:
         E(bl, "c_extsrc_dirty_sync")
     E(add_sp_imm, 4)
@@ -3754,6 +3856,49 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(push_list, [0, 1, 2], lr=True)         # 16B = 8B aligned
     E(sub_sp_imm, 8)                         # Keep alignment and preserve caller r3 across view checks/helpers
     E(str_sp, 3, 4)                          # [sp, #4] = original caller r3
+    E(cmp_imm, 1, BTN_REC_ID)
+    E(b_cond, "bs_not_rec", "ne")
+    # Record button (btn 16): long-press in Normal Drum view starts 4-beat count-in resample;
+    # pressing again stops/cancels. Short press replays through stock on release.
+    E(bl, labels["ensure_init"])
+    E(ldr_sp, 0, 8)                          # r0 = orig mgr
+    E(bl, labels["get_shift"])               # r0 = shift (0/1)
+    E(str_sp, 0, 0)                          # [sp, #0] = shift
+    E(ldr_sp, 0, 8)                          # r0 = mgr
+    E(movs_imm, 3, 0)                        # drum_view_info = 0
+    E(ldr_imm, 1, 0, 0x6C)
+    E(cmp_imm, 1, 0)
+    E(b_cond, "bs_rec_call", "eq")
+    E(ldr_imm, 2, 0, 0x2C)
+    E(cmp_reg, 1, 2)
+    E(b_cond, "bs_rec_call", "ne")
+    E(ldrb_w, 1, 0, 0x152)
+    E(subs_imm8, 1, 37)
+    E(cmp_imm, 1, 24)
+    E(b_cond, "bs_rec_call", "hi")
+    E(movs_imm, 2, 7)
+    E(tst_reg, 1, 2)
+    E(b_cond, "bs_rec_call", "ne")
+    E(lsrs_imm, 3, 1, 3)
+    E(movs_imm, 2, 0x80)
+    E(orrs_reg, 3, 2)                        # r3 = 0x80 | drum
+    a.label("bs_rec_call")
+    E(ldr_sp, 1, 8)                          # a1 = mgr
+    E(ldr_sp, 2, 0)                          # a2 = shift
+    E(movs_imm, 0, 0)                        # op = 0 (BTN_PRESS Record)
+    E(bl, DE_RSMP_EVENT)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "bs_rec_swal", "ne")
+    E(ldr_sp, 3, 4)
+    E(add_sp_imm, 8)
+    E(raw, popw([0, 1, 2], lr=True))
+    E(b, "bs_stock")
+    a.label("bs_rec_swal")
+    E(ldr_sp, 3, 4)
+    E(add_sp_imm, 8)
+    E(pop_list, [0, 1, 2], pc=True)
+
+    a.label("bs_not_rec")
     E(ldr_imm, 2, 0, 0x6C)
     imm32(3, CONT_OBJ)
     E(cmp_reg, 2, 3)
@@ -4496,6 +4641,53 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     # S1 (0..7, !stock_s1) and S2 (10..17), skipping Nova DSP ([core+0x0C]).
     # ------------------------------------------------------------------
     a.label("c_auto_router")
+    # Drum 1..4 Sample Select / Sample Flip (0x2C, 0x31, 0x36, 0x3B) on ANY channel:
+    # let stock commit new sample slot first, then swap all 7 per-pad params.
+    E(cmp_imm, 1, 0x2C)
+    E(b_cond, "car_dsel_0", "eq")
+    E(cmp_imm, 1, 0x31)
+    E(b_cond, "car_dsel_1", "eq")
+    E(cmp_imm, 1, 0x36)
+    E(b_cond, "car_dsel_2", "eq")
+    E(cmp_imm, 1, 0x3B)
+    E(b_cond, "car_dsel_3", "eq")
+    E(b, "car_chk_ch")
+
+    a.label("car_dsel_0")
+    E(movs_imm, 1, 0)
+    E(b, "car_dsel_go")
+    a.label("car_dsel_1")
+    E(movs_imm, 1, 1)
+    E(b, "car_dsel_go")
+    a.label("car_dsel_2")
+    E(movs_imm, 1, 2)
+    E(b, "car_dsel_go")
+    a.label("car_dsel_3")
+    E(movs_imm, 1, 3)
+    a.label("car_dsel_go")
+    E(raw, pushw([4, 5, 6, 7], lr=True))      # 20B
+    E(sub_sp_imm, 4)                         # 24B (8-byte aligned)
+    E(mov_reg, 4, 1)                         # r4 = drum 0..3
+    E(movs_imm, 1, 0x3F)
+    E(ands_reg, 1, 2)                        # r1 = val7 & 63
+    E(mov_reg, 5, 1)                         # r5 = new_slot
+    E(mov_reg, 7, 3)                         # r7 = ch
+    # Restore r1 = param_id from drum index (0x2C + 5*d)
+    E(lsls_imm, 1, 4, 2)
+    E(adds_reg, 1, 1, 4)
+    E(adds_imm8, 1, 0x2C)
+    E(bl, AUTO_ROUTER_STOCK)
+    E(mov_reg, 6, 0)                         # save stock return value
+    E(movs_imm, 0, 4)                        # op = 4 (drum_pad_switch)
+    E(mov_reg, 1, 4)                         # drum 0..3
+    E(mov_reg, 2, 5)                         # new_slot 0..63
+    E(mov_reg, 3, 7)                         # ch
+    E(bl, DE_AUTO_EVENT)
+    E(mov_reg, 0, 6)                         # return stock rc
+    E(add_sp_imm, 4)
+    E(raw, popw([4, 5, 6, 7], pc=True))
+
+    a.label("car_chk_ch")
     E(cmp_imm, 3, 0)
     E(b_cond, "car_chk_pid", "eq")
     E(cmp_imm, 3, 2)
@@ -4505,9 +4697,55 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
         E(cmp_imm, 1, 7)
         E(b_cond, "car_s1", "ls")
     E(cmp_imm, 1, 10)
-    E(b_cond, "car_stock", "lo")
+    E(b_cond, "car_chk_drum_ed", "lo")
     E(cmp_imm, 1, 17)
+    E(b_cond, "car_chk_drum_ed", "hi")
+    E(b, "car_s2_go")
+    a.label("car_chk_drum_ed")
+    E(cmp_imm, 3, 0)                         # Live Drum edits ONLY (ch == 0); ch == 2 passes to stock!
+    E(b_cond, "car_stock", "ne")
+    # Volume (0x51..0x54) -> field 0
+    E(cmp_imm, 1, 0x51)
+    E(b_cond, "car_ded_top", "lo")
+    E(cmp_imm, 1, 0x54)
+    E(b_cond, "car_ded_top", "hi")
+    E(raw, pushw([0, 1, 2, 3, 4], lr=True))  # 24B (8-byte aligned)
+    E(subs_imm8, 1, 0x51)                    # r1 = drum 0..3
+    E(mov_reg, 3, 2)                         # r3 = val7
+    E(movs_imm, 2, 0x7F)
+    E(ands_reg, 3, 2)
+    E(movs_imm, 2, 0)                        # field = 0 (Volume)
+    E(movs_imm, 0, 5)                        # op = 5 (drum_pad_record_edit)
+    E(bl, DE_AUTO_EVENT)
+    E(raw, popw([0, 1, 2, 3, 4], lr=True))
+    E(b_w, AUTO_ROUTER_STOCK)
+    # Pitch/Decay/Dist/EQ (0x28..0x3A, excluding 0x2C/0x31/0x36 already handled above) -> field 1..4
+    a.label("car_ded_top")
+    E(cmp_imm, 1, 0x28)
+    E(b_cond, "car_stock", "lo")
+    E(cmp_imm, 1, 0x3A)
     E(b_cond, "car_stock", "hi")
+    E(raw, pushw([0, 1, 2, 3, 4], lr=True))  # 24B (8-byte aligned)
+    E(subs_imm8, 1, 0x28)                    # u = 0..18
+    E(movs_imm, 4, 0)                        # drum = 0
+    a.label("car_ded_div")
+    E(cmp_imm, 1, 5)
+    E(b_cond, "car_ded_div_done", "lo")
+    E(subs_imm8, 1, 5)
+    E(adds_imm8, 4, 1)
+    E(b, "car_ded_div")
+    a.label("car_ded_div_done")
+    E(adds_imm8, 1, 1)                       # field = rem + 1 (1..4)
+    E(mov_reg, 3, 2)                         # r3 = val7
+    E(movs_imm, 2, 0x7F)
+    E(ands_reg, 3, 2)
+    E(mov_reg, 2, 1)                         # arg2 = field (1..4)
+    E(mov_reg, 1, 4)                         # arg1 = drum (0..3)
+    E(movs_imm, 0, 5)                        # op = 5 (drum_pad_record_edit)
+    E(bl, DE_AUTO_EVENT)
+    E(raw, popw([0, 1, 2, 3, 4], lr=True))
+    E(b_w, AUTO_ROUTER_STOCK)
+    a.label("car_s2_go")
     E(push_list, [4, 5, 6, 7], lr=True)      # 20B
     E(sub_sp_imm, 4)                         # 24B (8-byte aligned)
     E(movs_imm, 7, 1)                        # track = 1 (Synth 2)
@@ -4591,6 +4829,12 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(b_cond, "dl_ret", "hi")
     E(lsrs_imm, 4, 1, 3)
     E(adds_imm8, 4, 4)                       # r4 = drum_trk (4..7)
+    E(movs_imm, 0, 7)                        # op = 7 (sync Drum pad focus before reading LEDs)
+    E(mov_reg, 1, 4)
+    E(subs_imm8, 1, 4)                       # d = 0..3
+    E(movs_imm, 2, 0)
+    E(movs_imm, 3, 0)
+    E(bl, DE_AUTO_EVENT)
     E(movs_imm, 0, 0)
     E(str_sp, 0, 0)                          # arg5 delta = 0
     E(str_sp, 0, 4)                          # arg6 shift = 0
@@ -4614,6 +4858,125 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     a.label("dl_ret")
     E(add_sp_imm, 12)
     E(pop_list, [4, 5, 6, 7], pc=True)
+
+    # Resampler extension wrappers (placed in ext so base hooks stay <= 4096 B)
+    a.label("c_btn_rel_ext")
+    E(cmp_imm, 1, BTN_REC_ID)                # Case 16 = Record
+    E(b_cond, "bre_rec", "eq")
+    E(b_w, labels["c_btn_rel"])
+    a.label("bre_rec")
+    E(raw, pushw([0, 1, 2, 3], lr=True))     # 20B
+    E(sub_sp_imm, 4)                         # 24B (8-byte aligned)
+    imm32(2, RAM_STATE)
+    E(ldr_imm, 3, 2, O_MAGIC)
+    imm32(2, MAGIC)
+    E(cmp_reg, 3, 2)
+    E(b_cond, "bre_pass", "ne")
+    E(mov_reg, 1, 0)                         # a1 = mgr
+    E(movs_imm, 0, 1)                        # op = 1 (BTN_RELEASE Record)
+    E(movs_imm, 2, 0)
+    E(movs_imm, 3, 0)
+    E(bl, DE_RSMP_EVENT)
+    E(cmp_imm, 0, 1)
+    E(b_cond, "bre_swal", "eq")
+    E(cmp_imm, 0, 2)
+    E(b_cond, "bre_pass", "ne")
+    E(ldr_sp, 0, 4)                          # short-tap replay: BTN_PRESS_ENTRY(mgr, 16)
+    E(ldr_sp, 1, 8)
+    E(ldr_sp, 2, 12)
+    E(ldr_sp, 3, 16)
+    E(bl, BTN_PRESS_ENTRY)
+    a.label("bre_pass")
+    E(add_sp_imm, 4)
+    E(raw, popw([0, 1, 2, 3], lr=True))
+    E(b_w, labels["c_btn_rel"])
+    a.label("bre_swal")
+    E(add_sp_imm, 4)
+    E(raw, popw([0, 1, 2, 3], pc=True))
+
+    a.label("c_dsp_boot0_ext")
+    E(push_list, [4], lr=True)               # 8B aligned
+    imm32(4, RAM_STATE)
+    E(ldr_imm, 1, 4, O_MAGIC)
+    imm32(2, MAGIC)
+    E(cmp_reg, 1, 2)
+    E(b_cond, "db0e_go", "ne")
+    E(movs_imm, 0, 5)                        # op = 5 (abort active resample on Core 0 reboot)
+    E(movs_imm, 1, 0)
+    E(movs_imm, 2, 0)
+    E(movs_imm, 3, 0)
+    E(bl, DE_RSMP_EVENT)
+    a.label("db0e_go")
+    E(raw, popw([4], lr=True))
+    E(b_w, labels["c_dsp_boot0"])
+
+    a.label("c_audio_svc_ext")
+    E(raw, pushw([0, 1, 2, 3, 4], lr=True))  # 24B (8-byte aligned)
+    imm32(4, RAM_STATE)
+    E(ldr_imm, 1, 4, O_MAGIC)
+    imm32(2, MAGIC)
+    E(cmp_reg, 1, 2)
+    E(b_cond, "svce_go", "ne")
+    E(ldrb_imm, 1, 4, O_IN_MODE1)
+    E(cmp_imm, 1, 0)
+    E(b_cond, "svce_go", "ne")
+    E(movs_imm, 0, 4)                        # op = 4 (de_rsmp_dsp_tick — runs even when O_IN_BULK==1)
+    E(movs_imm, 1, 0)
+    E(movs_imm, 2, 0)
+    E(movs_imm, 3, 0)
+    E(bl, DE_RSMP_EVENT)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "svce_go", "eq")
+    E(raw, popw([0, 1, 2, 3, 4], pc=True))    # 16-bit bulk DMA active: skip c_audio_svc & SVC_CONT
+    a.label("svce_go")
+    E(raw, popw([0, 1, 2, 3, 4], lr=True))
+    E(b_w, labels["c_audio_svc"])
+
+    # Pre-trigger zero-latency Drum 1..4 per-pad sync hook (patched at DSP_NOTE_ENTRY 0x080497CA)
+    a.label("c_dsp_note_ext")
+    E(cmp_imm, 0, 0x10)
+    E(b_cond, "dne_drum", "eq")
+    E(b_w, labels["c_dsp_note"])
+    a.label("dne_drum")
+    E(cmp_imm, 2, 0)
+    E(b_cond, "dne_note_on", "ne")
+    E(b_w, labels["c_dsp_note"])
+    a.label("dne_note_on")
+    E(cmp_imm, 1, 0x3C)
+    E(b_cond, "dne_d0", "eq")
+    E(cmp_imm, 1, 0x3E)
+    E(b_cond, "dne_d1", "eq")
+    E(cmp_imm, 1, 0x40)
+    E(b_cond, "dne_d2", "eq")
+    E(cmp_imm, 1, 0x41)
+    E(b_cond, "dne_d3", "eq")
+    E(b_w, labels["c_dsp_note"])
+    a.label("dne_d0")
+    E(movs_imm, 3, 0)
+    E(b, "dne_sync")
+    a.label("dne_d1")
+    E(movs_imm, 3, 1)
+    E(b, "dne_sync")
+    a.label("dne_d2")
+    E(movs_imm, 3, 2)
+    E(b, "dne_sync")
+    a.label("dne_d3")
+    E(movs_imm, 3, 3)
+    a.label("dne_sync")
+    E(raw, pushw([0, 1, 2, 3, 4], lr=True))  # 24B (8-byte aligned)
+    imm32(4, RAM_STATE)
+    E(ldr_imm, 0, 4, O_MAGIC)
+    imm32(2, MAGIC)
+    E(cmp_reg, 0, 2)
+    E(b_cond, "dne_skip", "ne")
+    E(mov_reg, 1, 3)                         # arg1 = drum 0..3
+    E(movs_imm, 0, 6)                        # op = 6 (pre-trigger pad swap + X:$3730 sync)
+    E(movs_imm, 2, 0)
+    E(movs_imm, 3, 0)
+    E(bl, DE_AUTO_EVENT)
+    a.label("dne_skip")
+    E(raw, popw([0, 1, 2, 3, 4], lr=True))
+    E(b_w, labels["c_dsp_note"])
 
     return a.assemble()
 
