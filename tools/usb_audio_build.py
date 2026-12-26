@@ -22,6 +22,8 @@ import checkpoints  # noqa: E402
 import ct_fw  # noqa: E402
 
 APP_BASE = ct_fw.APP_BASE  # 0x08010000
+DSP0_HOLE_OFF = 0x01F0     # 0x080101F0: dead stock DSP0 ROM once DSP_TABLE[0] is relocated
+DSP0_HOLE_END = 0x8110     # 0x08018110: start of stock DSP_TABLE[2] (32,544 B total hole)
 REGION_BASE = 0x2004E700
 REGION_END = 0x2004FD48
 A36_FLAGS = (
@@ -107,11 +109,11 @@ def install_usb_audio(
     dsp_slot: int,
     dual_labels: dict[str, int],
 ) -> dict:
-    """Compile A36 capture.o + observe2 diagnostic, append to img, and install all hooks."""
+    """Compile A36 capture.o + observe2 diagnostic, place in dead stock DSP0 hole, and install all hooks."""
     checkpoints.verify(stock)
-    while len(img) % 4 != 0:
-        img.append(0xFF)
-    arm_base = APP_BASE + len(img)
+    assert dsp_slot != APP_BASE + DSP0_HOLE_OFF, "Core 0 DSP must be relocated out of 0x080101F0 first"
+    orig_len = len(img)
+    arm_base = APP_BASE + DSP0_HOLE_OFF
 
     # 1. Compile & relocate usb_audio/a17/target.c for our relocated DSP0 slot
     with TemporaryDirectory() as tmp:
@@ -144,16 +146,23 @@ def install_usb_audio(
     # Sanity checks matching upstream verify_target.py
     assert symbols["state_binding"] % 4 == 0
     assert arm_layout.word(code, symbols["state_binding"] - arm_base) == 0
-    img.extend(code)
-    while len(img) % 4 != 0:
-        img.append(0xFF)
 
-    # 2. Assemble & append observe2 SysEx diagnostic handler (queries 83..86)
-    diag_base = APP_BASE + len(img)
+    # Place capture.o + aligned observe2 diagnostic directly in dead stock DSP0 hole [0x01F0, 0x8110)
+    code_end_off = DSP0_HOLE_OFF + len(code)
+    diag_off = (code_end_off + 3) & ~3
+    diag_base = APP_BASE + diag_off
     diag_code = _assemble_diagnostic(symbols["status4486"])
-    img.extend(diag_code)
-    while len(img) % 4 != 0:
-        img.append(0xFF)
+    diag_end_off = diag_off + len(diag_code)
+    assert diag_end_off <= DSP0_HOLE_END, (
+        f"USB Audio A36 + diag overflow DSP0 hole: {diag_end_off:#x} > {DSP0_HOLE_END:#x}"
+    )
+    img[DSP0_HOLE_OFF:code_end_off] = code
+    if diag_off > code_end_off:
+        img[code_end_off:diag_off] = b"\xFF" * (diag_off - code_end_off)
+    img[diag_off:diag_end_off] = diag_code
+    if diag_end_off < DSP0_HOLE_END:
+        img[diag_end_off:DSP0_HOLE_END] = b"\xFF" * (DSP0_HOLE_END - diag_end_off)
+    assert len(img) == orig_len, "USB Audio placement must not grow image length"
 
     # Helper to patch 4-byte stock word safely
     def edit_stock(off: int, old: bytes, new: bytes, name: str):
@@ -260,5 +269,6 @@ def install_usb_audio(
         "code_bytes": bytes(code) + diag_code,
         "region_base": REGION_BASE,
         "region_end": REGION_END,
+        "hole_free_bytes": DSP0_HOLE_END - diag_end_off,
         "symbols": {k: hex(v) for k, v in symbols.items()},
     }

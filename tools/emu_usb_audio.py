@@ -113,6 +113,8 @@ def verify_binary_hooks(name: str, bin_data: bytes, manifest: dict):
     assert struct.unpack_from("<I", bin_data, syms["state_binding"] - APP_BASE)[0] == REGION_BASE
     assert APP_BASE + len(bin_data) <= 0x0807FE00
     assert struct.unpack_from("<I", bin_data, dual_drum.DSP_TABLE - APP_BASE)[0] == dsp_slot
+    assert arm_base == 0x080101F0, f"{name}: expected USB Audio at DSP0 hole 0x080101F0, got {arm_base:#x}"
+    assert diag_base + ua["diag_size"] <= 0x08018110, f"{name}: USB Audio overflows DSP0 hole 0x08018110"
 
     # MSD / Easy Start default-OFF flag relocated from SetupStore word 2 bit 17 -> bit 19
     for off, exp_hex, label in (
@@ -139,24 +141,29 @@ def verify_dsp_packer_all_28_slots(name: str, bin_data: bytes, manifest: dict):
 
     # Replace tail jmp $21C4 with rts ($00000C) in our scratch copy so dsptool stops right after usb_cap
     # (we also verify the real binary's usb_cap_tail words == [jsr usb_entry, jmp $21C4]).
-    tail = usb_entry + len(usb_packed.generate(usb_packed.SLOTS, base=usb_entry))
+    packer_words = usb_packed.generate(usb_packed.SLOTS, base=usb_entry)
+    assert len(packer_words) == 319, f"{name}: expected compact 319-word packer, got {len(packer_words)}"
+    tail = usb_entry + len(packer_words)
     assert pwords[tail:tail + 4] == [0x0BF080, usb_entry, 0x0AF080, perf_fx_dsp.PFX_LIM_ENTRY], (
         f"{name}: bad usb_cap_tail {[hex(w) for w in pwords[tail:tail+4]]}"
     )
 
-    # 1. Unarmed (RUN=0): zero writes to either ring window, LATCH stays 0
+    # 1. Unarmed (RUN=0): zero writes to scratch or either ring window, LATCH stays 0
     mem = [
         ("x", usb_packed.RUN, [0]),
         ("x", usb_packed.IDLE, [0]),
+        ("x", 0x3740, [0] * 16),
         ("x", MIX_BUF, [0x123400 + i for i in range(64)]),
         ("x", 0x3750, [0] * (23 * 44)),
         ("x", 0x3C10, [0] * (5 * 44)),
     ]
     res, _ = dsp_run(pwords, usb_entry, mem=mem, dumps=[
+        ("x", 0x3740, 16),
         ("x", 0x3750, 23 * 44),
         ("x", 0x3C10, 5 * 44),
         ("x", usb_packed.IDLE, 1),
     ], maxins=50_000)
+    assert all(v == 0 for v in res[("x", 0x3740)])
     assert all(v == 0 for v in res[("x", 0x3750)]) and all(v == 0 for v in res[("x", 0x3C10)])
     assert res[("x", usb_packed.IDLE)] == [0]
 
@@ -222,7 +229,23 @@ def verify_dsp_packer_all_28_slots(name: str, bin_data: bytes, manifest: dict):
         assert res_s[("x", 0x3500)] == [canary_l]
         assert res_s[("x", 0x3700)] == [canary_pfx]
         assert res_s[("x", 0x3730)] == [canary_dse]
-    print(f"[ok] {name}: dsptool verified unarmed=0, handshake IDLE=1, ALL 28/28 slots (X:$3750..$3B43 & X:$3C10..$3CEB) bit-exact PCM16, 0 X-RAM clobber")
+    # 4. Overrun (ready[5]==1) and OOB NEXT==28 both set OVERRUN=1 and leave NEXT unchanged
+    for desc, nxt, rdy in (("ready=1", 5, 1), ("next=28", 28, 0)):
+        mem_ov = [
+            ("x", usb_packed.RUN, [usb_packed.TOKEN | 1]),
+            ("x", usb_packed.IDLE, [0]),
+            ("x", usb_packed.NEXT, [nxt]),
+            ("x", usb_packed.OVERRUN, [0]),
+        ]
+        if rdy:
+            mem_ov.append(("x", usb_packed.SLOTS[nxt] + 43, [1]))
+        res_ov, _ = dsp_run(pwords_latched, usb_entry, mem=mem_ov, dumps=[
+            ("x", usb_packed.NEXT, 1),
+            ("x", usb_packed.OVERRUN, 1),
+        ], maxins=50_000)
+        assert res_ov[("x", usb_packed.NEXT)] == [nxt], f"{name} overrun ({desc}) changed NEXT"
+        assert res_ov[("x", usb_packed.OVERRUN)] == [1], f"{name} overrun ({desc}) did not set OVERRUN"
+    print(f"[ok] {name}: dsptool verified 319w packer, unarmed=0, handshake IDLE=1, ALL 28/28 slots bit-exact PCM16, overrun/OOB, 0 X-RAM clobber")
 
 
 def verify_arm_coexistence(name: str, bin_data: bytes, manifest: dict):

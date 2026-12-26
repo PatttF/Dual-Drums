@@ -6,77 +6,88 @@
 <title>Circuit Tracks Live — Warps &amp; LXR-02 Knob Monitor</title>
 <style>
   :root {
-    --bg:#0b0e13; --panel:#131821; --card:#181e29; --line:#263040;
-    --ink:#edf2f7; --dim:#8b97a8; --cyan:#37d6e0; --red:#f85149;
-    --orange:#f39126; --purple:#a866f7; --blue:#58a6ff; --yellow:#f2d024;
-    --green:#3ddc84; --acc:#37d6e0;
+    --bg:#111214; --panel:#181a1e; --card:#181a1e; --well:#121316;
+    --line:#262930; --line-hi:#343942;
+    --ink:#f4f4f5; --muted:#a1a7b3; --dim:#7c828f;
+    --acc:#ff5500; --acc-hi:#ff6a1f;
+    --cyan:#22d3ee; --red:#f87171;
+    --orange:#f59e0b; --purple:#a866f7; --blue:#60a5fa; --yellow:#fbbf24;
+    --green:#34d399;
+    --sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
   }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html { color-scheme:dark; }
   html, body {
     margin:0; padding:0; background:var(--bg); color:var(--ink);
-    font:14px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    font:14px/1.4 var(--sans);
     overscroll-behavior:none;
+    -webkit-font-smoothing:antialiased;
   }
   .app {
     max-width:1060px; margin:0 auto;
-    padding:env(safe-area-inset-top,10px) 10px calc(18px + env(safe-area-inset-bottom,0px));
+    padding:env(safe-area-inset-top,14px) 14px calc(22px + env(safe-area-inset-bottom,0px));
   }
   header.topbar {
     display:flex; align-items:center; justify-content:space-between; gap:8px;
     flex-wrap:wrap; background:var(--panel); border:1px solid var(--line);
-    border-radius:12px; padding:10px 12px; margin-bottom:8px;
+    border-radius:6px; padding:12px 14px; margin-bottom:10px;
   }
-  .brand { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-  .brand h1 { font-size:15px; margin:0; letter-spacing:.01em; }
-  .dot { width:9px; height:9px; border-radius:50%; background:#485466; display:inline-block; }
-  .dot.ok { background:var(--green); box-shadow:0 0 8px var(--green); }
+  .brand { display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
+  .brand h1 { font-size:15.5px; font-weight:700; letter-spacing:-0.01em; margin:0; }
+  .dot { width:9px; height:9px; border-radius:50%; background:#464c59; display:inline-block; }
+  .dot.ok { background:var(--green); }
   .dot.warn { background:var(--orange); }
   .conn-row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
   button, select {
-    font:inherit; border-radius:8px; border:1px solid var(--line);
-    background:var(--card); color:var(--ink); padding:7px 11px; cursor:pointer;
+    font:inherit; font-weight:500; border-radius:5px; border:1px solid var(--line-hi);
+    background:var(--well); color:var(--ink); padding:7px 12px; cursor:pointer;
+    transition:background 0.12s, border-color 0.12s;
   }
+  button:hover { background:#23262d; }
   button.primary {
-    background:var(--cyan); color:#071014; border-color:var(--cyan); font-weight:700;
+    background:var(--acc); color:#0e0f11; border-color:var(--acc); font-weight:600;
   }
+  button.primary:hover { background:var(--acc-hi); border-color:var(--acc-hi); }
   button.active {
-    background:#193542; border-color:var(--cyan); color:var(--cyan); font-weight:700;
+    background:#23262d; border-color:var(--acc); color:var(--ink); font-weight:600;
   }
   button.shift-on {
-    background:#3d1d1d; border-color:var(--red); color:#ffd2cf; font-weight:700;
+    background:#3a1d1f; border-color:var(--red); color:#ffd2cf; font-weight:600;
   }
   .banner {
-    display:none; padding:9px 12px; border-radius:10px; margin-bottom:8px;
-    font-weight:700; text-align:center; letter-spacing:.02em;
+    display:none; padding:9px 12px; border-radius:5px; margin-bottom:10px;
+    font-weight:600; text-align:center; letter-spacing:.01em;
   }
   .banner.show { display:block; }
   .banner-save {
-    background:#3f330d; border:1px solid var(--yellow); color:var(--yellow);
+    background:#362c0e; border:1px solid var(--yellow); color:var(--yellow);
     animation:pulseSave 0.8s ease-in-out infinite alternate;
   }
-  .banner-info { background:#18202c; border:1px solid var(--blue); color:var(--blue); font-weight:600; font-size:12.5px; }
+  .banner-info { background:var(--well); border:1px solid var(--line-hi); color:var(--muted); font-weight:500; font-size:12.5px; }
   @keyframes pulseSave { from { opacity:.75; } to { opacity:1; } }
 
   .hud {
-    background:var(--panel); border:1px solid var(--line); border-radius:12px;
-    padding:10px 12px; margin-bottom:8px; display:flex; flex-direction:column; gap:8px;
+    background:var(--panel); border:1px solid var(--line); border-radius:6px;
+    padding:12px 14px; margin-bottom:10px; display:flex; flex-direction:column; gap:10px;
   }
   .hud-row {
     display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;
   }
-  .seg { display:inline-flex; background:#0d1118; border:1px solid var(--line); border-radius:9px; padding:2px; gap:2px; flex-wrap:wrap; }
-  .seg button { border:0; background:transparent; padding:6px 10px; border-radius:7px; font-weight:700; font-size:12px; color:var(--dim); }
+  .seg { display:inline-flex; background:var(--well); border:1px solid var(--line); border-radius:5px; padding:2px; gap:2px; flex-wrap:wrap; }
+  .seg button { border:0; background:transparent; padding:6px 10px; border-radius:4px; font-weight:600; font-size:12px; color:var(--muted); }
+  .seg button:hover { background:#23262d; color:var(--ink); }
   .seg button.sel-s1 { background:#113944; color:var(--cyan); }
   .seg button.sel-s2 { background:#153d24; color:var(--green); }
-  .seg button.sel-d1 { background:#44270b; color:#f39126; }
-  .seg button.sel-d2 { background:#3c330d; color:#f2d024; }
+  .seg button.sel-d1 { background:#44270b; color:#f59e0b; }
+  .seg button.sel-d2 { background:#3c330d; color:#fbbf24; }
   .seg button.sel-d3 { background:#421923; color:#fb7185; }
-  .seg button.sel-d4 { background:#103942; color:#37d6e0; }
+  .seg button.sel-d4 { background:#103942; color:var(--cyan); }
   .preset-box { display:flex; align-items:center; gap:7px; flex-wrap:wrap; }
-  .preset-name { font-size:15px; font-weight:800; color:#fff; letter-spacing:.02em; }
+  .preset-name { font-size:15px; font-weight:700; color:var(--ink); letter-spacing:.01em; }
   .badge {
-    display:inline-block; font-size:11px; font-weight:700; padding:2px 8px;
-    border-radius:99px; border:1px solid var(--line); background:#1d2532; color:var(--dim);
+    display:inline-block; font-size:11px; font-weight:600; padding:2px 8px;
+    border-radius:4px; border:1px solid var(--line); background:var(--well); color:var(--muted);
   }
   .badge-cyan { background:#103942; border-color:var(--cyan); color:var(--cyan); }
   .badge-yellow { background:#3c330d; border-color:var(--yellow); color:var(--yellow); }
@@ -84,15 +95,15 @@
   .badge-green { background:#133a22; border-color:var(--green); color:var(--green); }
 
   .pages { display:flex; gap:5px; flex-wrap:wrap; align-items:center; }
-  .pages button { padding:5px 10px; font-size:12px; font-weight:700; border-radius:99px; }
+  .pages button { padding:5px 10px; font-size:12px; font-weight:600; border-radius:4px; }
 
   .pads-wrap {
     display:none; grid-template-columns:repeat(8,1fr); gap:4px;
   }
   .pads-wrap.show { display:grid; }
   .padbtn {
-    padding:5px 2px; font-size:10.5px; font-weight:700; text-align:center;
-    border-radius:7px; border:1px solid var(--line); background:#121720; color:var(--dim);
+    padding:5px 2px; font-size:10.5px; font-weight:600; text-align:center;
+    border-radius:5px; border:1px solid var(--line); background:var(--well); color:var(--muted);
     line-height:1.15;
   }
   .padbtn.sel {
@@ -102,15 +113,14 @@
   .padbtn span { display:block; font-size:9px; opacity:.8; font-weight:500; }
 
   .ct-chassis {
-    background:linear-gradient(180deg,#151a24 0%,#10141c 100%);
-    border:1px solid #263042; border-radius:14px; padding:10px;
-    box-shadow:0 8px 24px rgba(0,0,0,.35) inset;
+    background:#14161a;
+    border:1px solid var(--line); border-radius:6px; padding:12px;
   }
   .chassis-head {
     display:flex; align-items:center; justify-content:space-between; gap:8px;
-    margin:0 2px 8px; font-size:11px; color:var(--dim); flex-wrap:wrap;
+    margin:0 2px 10px; font-size:11.5px; color:var(--dim); flex-wrap:wrap;
   }
-  .chassis-head strong { color:#c9d4e3; letter-spacing:.08em; font-size:11px; text-transform:uppercase; }
+  .chassis-head strong { color:var(--muted); letter-spacing:.04em; font-size:11.5px; text-transform:uppercase; font-weight:600; }
   .chassis-scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; }
   .knobs {
     display:grid; grid-template-columns:repeat(2,1fr); gap:8px;
@@ -131,9 +141,9 @@
   .kpos-6 { grid-column:8 / 10; grid-row:2; }
   .kpos-7 { grid-column:9 / 11; grid-row:1; }
   .kghost {
-    display:none; background:#111620; border:1px dashed #222b3a; border-radius:12px;
+    display:none; background:var(--well); border:1px dashed var(--line); border-radius:6px;
     padding:8px 6px; flex-direction:column; align-items:center; justify-content:center;
-    opacity:.55; pointer-events:none; user-select:none; text-align:center;
+    opacity:.6; pointer-events:none; user-select:none; text-align:center;
   }
   .knobs.hw-layout .kghost { display:flex; }
   .kghost-vol { grid-column:1 / 3; grid-row:1; }
@@ -141,7 +151,7 @@
   .kghost svg { width:56px; height:56px; }
   .kghost .klbl { font-size:9.5px; color:var(--dim); margin-top:4px; }
   .kcard {
-    background:var(--card); border:1px solid var(--line); border-radius:12px;
+    background:var(--panel); border:1px solid var(--line); border-radius:6px;
     padding:7px 6px 8px; display:flex; flex-direction:column; align-items:center;
     user-select:none; -webkit-user-select:none; touch-action:none;
     position:relative; transition:border-color .12s, opacity .15s;
@@ -150,64 +160,66 @@
   .kcard.ext-cc { border-style:dashed; }
   .kcard:active:not(.inactive) { border-color:var(--acc); }
   .knum {
-    position:absolute; top:5px; left:7px; font-size:10px; font-weight:800;
+    position:absolute; top:5px; left:7px; font-size:10px; font-weight:700;
     color:var(--dim); opacity:.9;
   }
   .ksh-tag {
-    position:absolute; top:5px; right:7px; font-size:9px; font-weight:700;
+    position:absolute; top:5px; right:7px; font-size:9px; font-weight:600;
     color:var(--dim); max-width:64%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   }
   .ksvg { width:100%; max-width:98px; height:72px; display:block; pointer-events:none; margin-top:6px; }
   .kled {
-    width:20px; height:5px; border-radius:99px; background:#1c2330;
+    width:20px; height:4px; border-radius:2px; background:#262930;
     margin:1px 0 3px; transition:background .1s, box-shadow .1s, opacity .1s;
   }
   .klbl {
-    margin-top:1px; font-size:10.5px; font-weight:800; letter-spacing:.02em;
-    color:#d8e1ec; text-align:center; text-transform:uppercase; line-height:1.15;
+    margin-top:1px; font-size:10.5px; font-weight:700; letter-spacing:.02em;
+    color:var(--ink); text-align:center; text-transform:uppercase; line-height:1.15;
   }
   .ksub {
-    font-size:8.5px; color:#6b788b; text-align:center; line-height:1.1; min-height:10px;
+    font-size:8.5px; color:var(--dim); text-align:center; line-height:1.1; min-height:10px;
   }
   .kval {
-    margin-top:2px; font-size:12.5px; font-weight:700; color:#fff;
+    margin-top:2px; font-size:12.5px; font-weight:600; color:var(--ink);
     font-variant-numeric:tabular-nums; text-align:center; min-height:16px;
   }
   .kraw {
-    font-size:9.5px; color:var(--dim); font-variant-numeric:tabular-nums;
+    font-size:9.5px; color:var(--dim); font-variant-numeric:tabular-nums; font-family:var(--mono);
   }
 
   .ports {
     display:none; gap:8px; margin-top:6px; flex-wrap:wrap;
   }
   .ports.show { display:flex; }
-  .ports select { flex:1; min-width:160px; font-size:12px; padding:5px 8px; }
+  .ports select { flex:1; min-width:160px; font-size:12px; font-family:var(--mono); padding:6px 8px; }
 
-  .probe { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin-bottom:8px; display:flex; flex-direction:column; gap:8px; }
+  .probe { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:12px 14px; margin-top:10px; display:flex; flex-direction:column; gap:8px; }
   .probe-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-  .probe-head strong { font-size:14px; letter-spacing:.04em; color:var(--purple); }
-  .probe-hint { font-size:11.5px; color:var(--dim); flex:1; min-width:220px; line-height:1.4; }
-  .probe-toggle { padding:5px 11px; font-size:12px; font-weight:700; }
+  .probe-head strong { font-size:13.5px; letter-spacing:.02em; color:var(--ink); }
+  .probe-hint { font-size:12px; color:var(--dim); flex:1; min-width:220px; line-height:1.4; }
+  .probe-toggle { padding:5px 11px; font-size:12px; font-weight:600; }
   .probe-body { display:none; flex-direction:column; gap:8px; }
   .probe-body.show { display:flex; }
   .probe-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-  .probe-row label { font-size:12px; color:var(--dim); font-weight:700; }
+  .probe-row label { font-size:12px; color:var(--muted); font-weight:600; }
   .probe-row input {
-    width:84px; padding:6px 8px; font-size:13px; font-family:ui-monospace,Menlo,Consolas,monospace;
-    background:#0d1118; color:var(--ink); border:1px solid var(--line); border-radius:8px;
+    width:84px; padding:6px 8px; font-size:13px; font-family:var(--mono);
+    background:var(--well); color:var(--ink); border:1px solid var(--line-hi); border-radius:5px;
     text-transform:uppercase; letter-spacing:.06em;
   }
-  .probe-row input:focus { outline:none; border-color:var(--purple); }
-  .probe-presets button { font-size:11.5px; font-weight:700; padding:5px 9px; }
+  .probe-row input:focus { outline:none; border-color:var(--acc); }
+  .probe-presets button { font-size:11.5px; font-weight:600; padding:5px 9px; }
   .probe-log {
-    background:#0d1118; border:1px solid var(--line); border-radius:8px;
-    font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11.5px; line-height:1.55;
-    color:var(--dim); padding:7px 9px; max-height:140px; overflow-y:auto; white-space:pre-wrap;
+    background:var(--well); border:1px solid var(--line); border-radius:5px;
+    font-family:var(--mono); font-size:11.5px; line-height:1.55;
+    color:var(--muted); padding:8px 10px; max-height:140px; overflow-y:auto; white-space:pre-wrap;
   }
   footer {
-    margin-top:14px; text-align:center; font-size:11.5px; color:var(--dim);
+    margin-top:18px; padding-top:14px; border-top:1px solid var(--line);
+    text-align:center; font-size:12px; color:var(--dim); line-height:1.8;
   }
-  footer a { color:var(--cyan); text-decoration:none; }
+  footer a { color:var(--muted); text-decoration:underline; text-decoration-color:#464c59; text-underline-offset:3px; }
+  footer a:hover { color:#fff; text-decoration-color:var(--acc); }
 </style>
 </head>
 <body>
@@ -215,7 +227,7 @@
   <header class="topbar">
     <div class="brand">
       <span id="connDot" class="dot"></span>
-      <h1>CT Live Monitor <span style="color:var(--cyan)">v5.2.149</span></h1>
+      <h1>CT Live Monitor <span style="color:var(--muted);font-weight:500">v5.2.152</span></h1>
       <span id="connTxt" style="font-size:12px;color:var(--dim)">Disconnected</span>
     </div>
     <div class="conn-row">
@@ -298,7 +310,8 @@
   </section>
 
   <footer>
-    Novation Circuit Tracks v5.2.149 USB-MIDI Live Telemetry ·
+    Novation Circuit Tracks v5.2.152 USB-MIDI Live Telemetry ·
+    <a href="index.html">Home</a> ·
     <a href="manual.html">Mod Manual</a> ·
     <a href="ct_uploader.html">Firmware Patcher</a> ·
     <a href="https://components.novationmusic.com/api/v2/firmwares/168/file" target="_blank" rel="noopener noreferrer">Novation 4486 .syx</a> ·
@@ -532,9 +545,28 @@ function drumKnobMeta(d, k) {
   };
 }
 
+const S1_STOCK_CCS = [80, 81, 82, 83, 84, 85, 86, 87];
+
+function stockS1KnobMeta(k) {
+  return {
+    label: `Macro ${k + 1}`,
+    shiftHint: `Ch ${st.s1Ch + 1} · CC ${S1_STOCK_CCS[k]}`,
+    steps: 0,
+    fmt: v => v,
+    color: "#22d3ee",
+    inactive: false,
+    hwRow: true,
+    kind: "s1cc",
+    cc: S1_STOCK_CCS[k],
+  };
+}
+
 const st = {
-  actTrk: 0, qTrk: 0, hwTrk: 0, s1Pg: 0, s2Pg: 0, s2Vc: 0, s1Pre: 0, s2Pre: 0,
+  actTrk: 0, qTrk: 0, hwTrk: 0, prevHwTrk: -1, s1Pg: 0, s2Pg: 0, s2Vc: 0, s1Pre: 0, s2Pre: 0,
   extSrc: 0, extMode: 0, hwShift: 0, webShift: 0, psaveArm: 0, flags: 0,
+  stockS1: false, webStockS1Pin: false, pendingS1Pin: false,
+  s1Ch: 0, s1StockRaw: new Uint8Array([64, 64, 64, 64, 64, 64, 64, 64]),
+  s1StockTxStamp: new Float64Array(8), s1StockProg: null,
   hwLayout: true, drumCh: 9,
   raw: new Uint8Array(8), shRaw: new Uint8Array(8),
   drumRaw: [
@@ -581,7 +613,7 @@ function buildKnobGrid() {
   grid.innerHTML = "";
   const volGhost = document.createElement("div");
   volGhost.className = "kghost kghost-vol";
-  volGhost.innerHTML = `<svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="26" fill="#0d1118" stroke="#2c3749" stroke-width="2"/><line x1="40" y1="40" x2="40" y2="17" stroke="#64748b" stroke-width="2.5" stroke-linecap="round"/></svg><div class="klbl">Master Vol (Analog)</div>`;
+  volGhost.innerHTML = `<svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="26" fill="#121316" stroke="#262930" stroke-width="2"/><line x1="40" y1="40" x2="40" y2="17" stroke="#525866" stroke-width="2.5" stroke-linecap="round"/></svg><div class="klbl">Master Vol (Analog)</div>`;
   grid.appendChild(volGhost);
 
   for (let k = 0; k < 8; k++) {
@@ -592,10 +624,10 @@ function buildKnobGrid() {
       <span class="knum">K${k + 1}</span>
       <span class="ksh-tag" id="ksh${k}"></span>
       <svg class="ksvg" viewBox="0 0 120 92">
-        <path id="kbg${k}" d="${arcPath(60,52,36,-135,135)}" fill="none" stroke="#242d3b" stroke-width="8" stroke-linecap="round"/>
+        <path id="kbg${k}" d="${arcPath(60,52,36,-135,135)}" fill="none" stroke="#262930" stroke-width="8" stroke-linecap="round"/>
         <path id="kfg${k}" d="" fill="none" stroke="#37d6e0" stroke-width="8" stroke-linecap="round"/>
         <g id="ktk${k}"></g>
-        <circle cx="60" cy="52" r="24" fill="#10151d" stroke="#2b3648" stroke-width="1.5"/>
+        <circle cx="60" cy="52" r="24" fill="#121316" stroke="#343942" stroke-width="1.5"/>
         <line id="kptr${k}" x1="60" y1="52" x2="60" y2="31" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
       </svg>
       <div class="kled" id="kled${k}"></div>
@@ -610,7 +642,7 @@ function buildKnobGrid() {
 
   const fltGhost = document.createElement("div");
   fltGhost.className = "kghost kghost-flt";
-  fltGhost.innerHTML = `<svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="26" fill="#0d1118" stroke="#2c3749" stroke-width="2"/><line x1="40" y1="40" x2="40" y2="17" stroke="#64748b" stroke-width="2.5" stroke-linecap="round"/></svg><div class="klbl">Master Filter (HW)</div>`;
+  fltGhost.innerHTML = `<svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="26" fill="#121316" stroke="#262930" stroke-width="2"/><line x1="40" y1="40" x2="40" y2="17" stroke="#525866" stroke-width="2.5" stroke-linecap="round"/></svg><div class="klbl">Master Filter (HW)</div>`;
   grid.appendChild(fltGhost);
 }
 
@@ -633,7 +665,7 @@ function buildPads() {
 }
 
 function knobMetaFor(trk, k, sh) {
-  if (trk === 0) return warpsKnobMeta(st.s1Pg, k, sh, st.extSrc, trk);
+  if (trk === 0) return st.stockS1 ? stockS1KnobMeta(k) : warpsKnobMeta(st.s1Pg, k, sh, st.extSrc, trk);
   if (trk === 1) return lxrKnobMeta(st.s2Pg, st.s2Vc, k, trk);
   return drumKnobMeta(trk - 4, k);
 }
@@ -650,6 +682,8 @@ function attachKnobDrag(card, k) {
     startY = e.clientY;
     if (trk >= 4) {
       startVal = meta.kind === "se" ? st.drumSE[trk - 4][meta.slot] : st.drumRaw[trk - 4][meta.off];
+    } else if (trk === 0 && st.stockS1) {
+      startVal = st.s1StockRaw[k];
     } else {
       startVal = (trk === 0 && sh) ? st.shRaw[k] : st.raw[k];
     }
@@ -683,6 +717,16 @@ function attachKnobDrag(card, k) {
       }
       return;
     }
+    if (trk === 0 && st.stockS1) {
+      st.s1StockRaw[k] = nv;
+      st.s1StockTxStamp[k] = now;
+      renderKnob(k);
+      if (now - lastSent > 20) {
+        lastSent = now;
+        sendCC(st.s1Ch, meta.cc, nv);
+      }
+      return;
+    }
     if (trk === 0 && sh) st.shRaw[k] = nv;
     else st.raw[k] = nv;
     st.txStamp[k] = now;
@@ -702,6 +746,8 @@ function attachKnobDrag(card, k) {
       const d = trk - 4;
       if (meta.kind === "se") sendDrumSE(d, meta.slot, st.drumSE[d][meta.slot]);
       else sendCC(st.drumCh, meta.cc, st.drumRaw[d][meta.off]);
+    } else if (trk === 0 && st.stockS1) {
+      sendCC(st.s1Ch, meta.cc, st.s1StockRaw[k]);
     } else if (trk <= 1) {
       const val = (trk === 0 && sh) ? st.shRaw[k] : st.raw[k];
       sendKnob(trk, pg, st.s2Vc, k, val, sh);
@@ -713,6 +759,11 @@ function attachKnobDrag(card, k) {
 }
 
 function currentViewTrack() {
+  if (st.stockS1) {
+    if (st.webStockS1Pin) return 0;
+    const webPinned = ((st.flags >> 6) & 1) !== 0;
+    if (!webPinned && st.hwTrk === 0) return 0;
+  }
   if (st.qTrk === 0 || st.qTrk === 1 || (st.qTrk >= 4 && st.qTrk <= 7)) return st.qTrk;
   return (st.flags >> 3) & 7;
 }
@@ -721,7 +772,7 @@ function renderKnob(k) {
   const trk = currentViewTrack();
   const sh = (st.hwShift || st.webShift) ? 1 : 0;
   const meta = knobMetaFor(trk, k, sh);
-  const val = meta.inactive ? 0 : (trk >= 4 ? (meta.kind === "se" ? st.drumSE[trk - 4][meta.slot] : st.drumRaw[trk - 4][meta.off]) : ((trk === 0 && sh) ? st.shRaw[k] : st.raw[k]));
+  const val = meta.inactive ? 0 : (trk >= 4 ? (meta.kind === "se" ? st.drumSE[trk - 4][meta.slot] : st.drumRaw[trk - 4][meta.off]) : (trk === 0 && st.stockS1 ? st.s1StockRaw[k] : ((trk === 0 && sh) ? st.shRaw[k] : st.raw[k])));
   const maxV = meta.steps > 0 ? meta.steps : 127;
   const frac = maxV > 0 ? Math.max(0, Math.min(1, val / maxV)) : 0;
   const deg = -135 + frac * 270;
@@ -768,7 +819,7 @@ function renderKnob(k) {
         const a = -135 + (i / meta.steps) * 270;
         const [x0, y0] = polar(60, 52, 41.5, a);
         const [x1, y1] = polar(60, 52, 44.5, a);
-        s += `<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="#4e5b6e" stroke-width="1.3"/>`;
+        s += `<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="#525866" stroke-width="1.3"/>`;
       }
       tk.innerHTML = s;
     } else {
@@ -792,13 +843,19 @@ function render() {
 
   el("saveBanner").className = "banner banner-save" + (st.psaveArm ? " show" : "");
   const vb = el("viewBanner");
-  const webPinned = ((st.flags >> 6) & 1) !== 0;
+  const fwPinned = ((st.flags >> 6) & 1) !== 0;
+  const webPinned = fwPinned || (st.stockS1 && st.webStockS1Pin);
   const trkLbl = t => t === 0 ? "Synth 1" : (t === 1 ? "Synth 2" : (t >= 4 && t <= 7 ? `Drum ${t - 3}` : "Mixer/FX"));
   if (webPinned) {
     vb.innerHTML = `Web monitor pinned to <b>${trkLbl(trk)}</b> (Hardware on ${trkLbl(st.hwTrk)}) &nbsp;<button id="btnFollowHw" type="button" style="padding:2px 8px;font-size:11px;margin-left:6px">Follow HW</button>`;
     vb.className = "banner banner-info show";
     const fb = document.getElementById("btnFollowHw");
-    if (fb) fb.addEventListener("click", () => { sendTrackSelect(0x7F); });
+    if (fb) fb.addEventListener("click", () => {
+      st.webStockS1Pin = false;
+      st.pendingS1Pin = false;
+      sendTrackSelect(0x7F);
+      render();
+    });
   } else if (st.connected && st.actTrk === 0x7F) {
     vb.textContent = `Hardware in Mixer / MIDI / FX View — showing ${trkLbl(trk)}`;
     vb.className = "banner banner-info show";
@@ -806,6 +863,7 @@ function render() {
     vb.className = "banner banner-info";
   }
 
+  el("tabS1").textContent = st.stockS1 ? "Synth 1 (Stock)" : "Synth 1";
   el("tabS1").className = trk === 0 ? "sel-s1" : "";
   el("tabS2").className = trk === 1 ? "sel-s2" : "";
   el("tabD1").className = trk === 4 ? "sel-d1" : "";
@@ -831,6 +889,16 @@ function render() {
     extPill.textContent = `Top Row (2·4·6·8) = HW Knobs · Ch ${st.drumCh + 1} CC`;
     el("chassisLegend").textContent = `Drum ${d + 1}: Top Row = Pitch · Decay · Dist · EQ  |  Bottom Row = Pad Volume · Sample Start · Sample End · Unused`;
     pr.innerHTML = `<span class="badge" style="color:${DRUM_COLS[d]};border-color:${DRUM_COLS[d]}">Stock PCM Drum · K1 Pad Vol · K3/K5 Sample Start/End (Hardware + Live) · K2/K4/K6/K8 HW Macros</span>`;
+  } else if (trk === 0 && st.stockS1) {
+    hitBtn.style.display = "none";
+    el("chassisLegend").textContent = "Stock Synth 1 (Nova Poly): Top Row K2·K4·K6·K8  |  Bottom Row K1·K3·K5·K7";
+    el("slotBadge").textContent = st.s1StockProg !== null ? ("P#" + String(st.s1StockProg + 1).padStart(2, "0")) : ("CH " + (st.s1Ch + 1));
+    el("presetName").textContent = st.s1StockProg !== null ? `STOCK SYNTH 1 · PATCH #${st.s1StockProg + 1}` : "STOCK SYNTH 1 (NOVA POLY)";
+    el("sdBadge").textContent = "STOCK NOVA";
+    el("sdBadge").className = "badge badge-cyan";
+    extPill.style.display = "inline-block";
+    extPill.textContent = `Macros 1–8 · Ch ${st.s1Ch + 1} CC 80–87`;
+    pr.innerHTML = `<span class="badge badge-cyan">Stock Synth 1 (S6324 detected) · Macros 1–8 · Bidirectional Ch ${st.s1Ch + 1} CC 80–87</span>`;
   } else {
     hitBtn.style.display = "none";
     el("chassisLegend").textContent = "Top Row: K2 · K4 · K6 · K8   |   Bottom Row: K1 · K3 · K5 · K7";
@@ -1031,6 +1099,20 @@ function probeRead() {
 function onMidiMsg(ev) {
   const d = ev.data;
   if (!d || d.length === 0) return;
+  if ((d[0] & 0xF0) === 0xC0 && d.length >= 2 && (d[0] & 15) === st.s1Ch) {
+    st.s1StockProg = d[1] & 127;
+    if (st.stockS1 && currentViewTrack() === 0) render();
+    return;
+  }
+  if ((d[0] & 0xF0) === 0xB0 && d.length >= 3 && (d[0] & 15) === st.s1Ch) {
+    const cc = d[1] & 127, val = d[2] & 127;
+    const idx = S1_STOCK_CCS.indexOf(cc);
+    if (idx >= 0 && performance.now() - st.s1StockTxStamp[idx] > 180) {
+      st.s1StockRaw[idx] = val;
+      if (st.stockS1 && currentViewTrack() === 0) render();
+    }
+    return;
+  }
   if ((d[0] & 0xF0) === 0xB0 && d.length >= 3 && (d[0] & 15) === st.drumCh) {
     const cc = d[1] & 127, val = d[2] & 127;
     const now = performance.now();
@@ -1046,6 +1128,8 @@ function onMidiMsg(ev) {
   }
   if (d.length < 34) return;
   if (d[0] !== 0xF0 || d[1] !== 0x7D || d[2] !== 0x57 || d[3] !== 0x4C || d[4] !== 0x41 || d[5] !== 0x01) return;
+  if (st.prevHwTrk !== -1 && d[6] !== st.prevHwTrk) st.webStockS1Pin = false;
+  st.prevHwTrk = d[6];
   st.hwTrk = d[6];
   st.actTrk = (d[6] <= 1 || (d[6] >= 4 && d[6] <= 7)) ? d[6] : 0x7F;
   st.s1Pg = (d[7] & 7) - 2;
@@ -1059,6 +1143,18 @@ function onMidiMsg(ev) {
   st.psaveArm = d[15] & 1;
   st.flags = d[16] & 127;
   st.qTrk = (st.flags >> 3) & 7;
+  const fwPinned = ((st.flags >> 6) & 1) !== 0;
+  if (st.qTrk === 0) {
+    st.stockS1 = false;
+    st.webStockS1Pin = false;
+    st.pendingS1Pin = false;
+  } else if ((!fwPinned && st.hwTrk === 0) || (st.pendingS1Pin && !fwPinned)) {
+    st.stockS1 = true;
+    if (st.pendingS1Pin) {
+      st.webStockS1Pin = (st.hwTrk !== 0);
+      st.pendingS1Pin = false;
+    }
+  }
   const now = performance.now();
   if (st.qTrk >= 4 && st.qTrk <= 7) {
     const di = st.qTrk - 4;
@@ -1123,6 +1219,10 @@ function populatePorts() {
   if (outPort) { outS.value = outPort.id; }
 
   st.connected = !!(inPort && outPort);
+  st.stockS1 = false;
+  st.webStockS1Pin = false;
+  st.pendingS1Pin = false;
+  st.prevHwTrk = -1;
   el("connDot").className = "dot " + (st.connected ? "ok" : "warn");
   el("connTxt").textContent = st.connected ? outPort.name : "Select Circuit Tracks MIDI port";
   if (st.connected) sendSyncReq();
@@ -1157,6 +1257,25 @@ el("btnPorts").addEventListener("click", () => el("portsPanel").classList.toggle
 el("btnShift").addEventListener("click", () => { st.webShift ^= 1; render(); });
 el("btnDrumHit").addEventListener("click", () => { const t = currentViewTrack(); if (t >= 4 && t <= 7) sendDrumHit(t - 4); });
 function selectWebTrack(t) {
+  if (t === 0) {
+    if (st.stockS1) {
+      st.webStockS1Pin = (st.hwTrk !== 0);
+      if (st.connected && (((st.flags >> 6) & 1) !== 0)) sendTrackSelect(0x7F);
+      render();
+      return;
+    }
+    if (st.connected) {
+      st.pendingS1Pin = true;
+      st.qTrk = 0;
+      st.flags = (st.flags & ~(7 << 3));
+      sendTrackSelect(0);
+      sendSyncReq();
+      render();
+      return;
+    }
+  }
+  st.webStockS1Pin = false;
+  st.pendingS1Pin = false;
   st.qTrk = t;
   st.flags = (st.flags & ~(7 << 3)) | ((t & 7) << 3);
   if (st.connected) sendTrackSelect(t);

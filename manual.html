@@ -3,51 +3,64 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Circuit Tracks Native DSP56300 Mod v5.2.149 — Complete Manual, Knob &amp; MIDI CC Guide</title>
+<title>Circuit Tracks Native DSP56300 Mod v5.2.152 — Complete Manual, Knob &amp; MIDI CC Guide</title>
 <style>
   :root {
-    --bg:#0e1116; --card:#161b22; --card2:#1c222b; --edge:#2b3340; --txt:#e6edf3; --dim:#8b949e;
-    --green:#3ddc84; --green-dim:#1b4d30; --orange:#f39126; --purple:#a866f7; --cyan:#37d6e0;
-    --red:#f85149; --blue:#58a6ff; --yellow:#f2d024;
+    --bg:#111214; --card:#181a1e; --card2:#121316; --edge:#262930; --edge-hi:#343942;
+    --txt:#f4f4f5; --muted:#a1a7b3; --dim:#7c828f;
+    --acc:#ff5500; --acc-hi:#ff6a1f;
+    --green:#34d399; --green-dim:#1b4d30; --orange:#f59e0b; --purple:#a866f7; --cyan:#22d3ee;
+    --red:#f87171; --blue:#60a5fa; --yellow:#fbbf24;
+    --sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
   }
   * { box-sizing:border-box; }
-  body { margin:0; background:var(--bg); color:var(--txt); font:14.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
-  .wrap { max-width:1180px; margin:0 auto; padding:28px 20px 80px; }
-  h1 { font-size:28px; margin:0 0 6px; color:#fff; }
-  h2 { font-size:21px; margin:40px 0 14px; border-bottom:1px solid var(--edge); padding-bottom:8px; color:#fff; }
-  h3 { font-size:16.5px; margin:24px 0 10px; color:var(--yellow); }
+  html { color-scheme:dark; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:15px/1.55 var(--sans); -webkit-font-smoothing:antialiased; }
+  .wrap { max-width:1100px; margin:0 auto; padding:36px 20px 80px; }
+  a { color:var(--txt); text-decoration:underline; text-decoration-color:#464c59; text-underline-offset:3px; }
+  a:hover { color:#fff; text-decoration-color:var(--acc); }
+  header.top { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:18px; }
+  .title-row { display:flex; align-items:center; gap:10px; }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--acc); flex:none; }
+  nav.nav { display:flex; gap:16px; padding-top:4px; font-size:14px; }
+  nav.nav a { color:var(--muted); text-decoration:none; }
+  nav.nav a:hover { color:var(--txt); }
+  h1 { font-size:26px; font-weight:700; letter-spacing:-0.02em; margin:0; color:var(--txt); }
+  h2 { font-size:20px; font-weight:600; letter-spacing:-0.01em; margin:40px 0 14px; border-bottom:1px solid var(--edge); padding-bottom:8px; color:var(--txt); }
+  h3 { font-size:16px; font-weight:600; margin:24px 0 10px; color:var(--txt); }
   p,li { color:var(--txt); }
-  .sub { color:var(--dim); margin:0 0 22px; font-size:15px; }
+  .sub { color:var(--muted); margin:6px 0 0; font-size:14.5px; line-height:1.5; }
   .dim { color:var(--dim); font-size:12.5px; }
-  nav.toc { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0 24px; }
-  nav.toc a { background:var(--card2); border:1px solid var(--edge); color:var(--txt); text-decoration:none; padding:6px 12px; border-radius:8px; font-size:13px; font-weight:600; }
-  nav.toc a:hover { border-color:var(--cyan); color:var(--cyan); }
-  .card { background:var(--card); border:1px solid var(--edge); border-radius:12px; padding:18px; margin:14px 0; }
+  nav.toc { display:flex; flex-wrap:wrap; gap:6px; margin:16px 0 24px; }
+  nav.toc a { background:var(--card); border:1px solid var(--edge); color:var(--muted); text-decoration:none; padding:6px 12px; border-radius:5px; font-size:13px; font-weight:500; }
+  nav.toc a:hover { border-color:var(--acc); color:var(--txt); }
+  .card { background:var(--card); border:1px solid var(--edge); border-radius:6px; padding:20px 22px; margin:14px 0; }
   .card-hd { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:12px; }
   .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
   .grid3 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; }
   @media(max-width:860px) { .grid2,.grid3 { grid-template-columns:1fr; } }
   table { border-collapse:collapse; width:100%; margin:8px 0; font-size:13.5px; }
   th,td { border:1px solid var(--edge); padding:7px 10px; text-align:left; vertical-align:top; }
-  th { background:var(--card2); color:var(--dim); font-weight:600; }
-  code { background:#212733; padding:2px 6px; border-radius:4px; font-size:12.5px; color:var(--cyan); }
-  .boot-hi td { background:#14282f; }
-  .pill { display:inline-block; padding:3px 10px; border-radius:99px; font-size:11.5px; font-weight:700; letter-spacing:.03em; }
+  th { background:var(--card2); color:var(--muted); font-weight:600; }
+  code { font-family:var(--mono); background:rgba(255,255,255,0.06); padding:1px 5px; border-radius:4px; font-size:12.5px; color:var(--txt); }
+  .boot-hi td { background:rgba(255,85,0,0.08); }
+  .pill { display:inline-block; padding:3px 9px; border-radius:4px; font-size:11.5px; font-weight:700; letter-spacing:.03em; }
   .pill-purple { background:#2c1942; color:var(--purple); border:1px solid #59328a; }
   .pill-blue { background:#142947; color:var(--blue); border:1px solid #2b548f; }
   .pill-cyan { background:#11333d; color:var(--cyan); border:1px solid #1d6175; }
   .pill-red { background:#3d181a; color:var(--red); border:1px solid #752b2e; }
   .pill-orange { background:#3d2411; color:var(--orange); border:1px solid #73421b; }
   .pill-green { background:#163824; color:var(--green); border:1px solid #28613d; }
-.pill-yellow { background:#3d3811; color:var(--yellow); border:1px solid #7a641b; }
-  .tag { display:inline-block; padding:1px 7px; border-radius:5px; font-size:11.5px; background:#232a36; border:1px solid var(--edge); font-weight:600; }
-  .callout { background:#141a24; border-left:4px solid var(--cyan); padding:12px 16px; border-radius:0 8px 8px 0; margin:12px 0; }
+  .pill-yellow { background:#3d3811; color:var(--yellow); border:1px solid #7a641b; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:4px; font-size:11.5px; background:var(--card2); border:1px solid var(--edge); font-weight:600; }
+  .callout { background:var(--card2); border:1px solid var(--edge); border-left:3px solid var(--acc); padding:12px 16px; border-radius:5px; margin:12px 0; }
   .pad-grid { display:grid; grid-template-columns:repeat(8,1fr); gap:6px; margin:12px 0; }
-  .pad { border-radius:6px; padding:8px 6px; text-align:center; font-size:11.5px; font-weight:700; border:1px solid var(--edge); }
+  .pad { border-radius:5px; padding:8px 6px; text-align:center; font-size:11.5px; font-weight:700; border:1px solid var(--edge); }
   .pad-on { background:#195932; border-color:var(--green); color:#fff; }
   .pad-play { background:#4a5568; border-color:#fff; color:#fff; }
-  .pad-off { background:#12161d; color:var(--dim); }
-  .pad-sel { background:#e6edf3; color:#0e1116; border-color:#fff; }
+  .pad-off { background:var(--card2); color:var(--dim); }
+  .pad-sel { background:#f4f4f5; color:#111214; border-color:#fff; }
   .pad-drm { background:#122e1d; border-color:#265b3b; color:#9ce8bc; }
   .pad-cyan { background:#104652; border-color:var(--cyan); color:#fff; }
   .pad-orange { background:#593010; border-color:var(--orange); color:#fff; }
@@ -60,16 +73,31 @@
   .pad-sky  { background:#124463; border-color:#38bdf8; color:#fff; }
   .pad-cor  { background:#5c2018; border-color:#fb7185; color:#fff; }
   .pad-red  { background:#591418; border-color:#ef4444; color:#fff; }
-  .scroll-tbl { max-height:420px; overflow:auto; border:1px solid var(--edge); border-radius:8px; }
-  .btn { display:inline-block; background:#2b6cb0; color:#fff; text-decoration:none; padding:9px 16px; border-radius:8px; font-weight:600; }
+  .scroll-tbl { max-height:420px; overflow:auto; border:1px solid var(--edge); border-radius:5px; }
+  .btn { display:inline-block; background:var(--acc); color:#0e0f11; border:1px solid transparent; text-decoration:none; padding:9px 16px; border-radius:5px; font-weight:600; font-size:13.5px; }
+  .btn:hover { background:var(--acc-hi); color:#0e0f11; text-decoration:none; }
+  .btn.sec { background:transparent; color:var(--txt); border-color:var(--edge-hi); }
+  .btn.sec:hover { background:#23262d; color:var(--txt); }
   .mach-wrap { overflow-x:auto; }
 </style>
 </head>
 <body>
 <div class="wrap">
 
-<h1>Novation Circuit Tracks — Custom Dual Engine v5.2.149</h1>
-<p class="sub">Complete User Guide, Knob &amp; MIDI Reference · <strong>Synth 1: Warps (Parasites Firmware) — or Stock Synth 1 Build Option</strong> · <strong>Synth 2: 16-Pad LXR-02 (1:1 Grid &amp; Ratcheting)</strong> · <strong>FX Page One-Pad Master FX</strong> · <strong>Pack Preset &amp; Project Save</strong> · <strong>Live Mobile Web Monitor</strong></p>
+<header class="top">
+  <div>
+    <div class="title-row">
+      <span class="dot" aria-hidden="true"></span>
+      <h1>Circuit Tracks Dual Engine Manual <span style="color:var(--muted);font-weight:500">v5.2.152</span></h1>
+    </div>
+    <p class="sub">Complete User Guide, Knob &amp; MIDI Reference · <strong>Synth 1: Warps (Parasites Firmware) — or Stock Synth 1 Build Option</strong> · <strong>Synth 2: 16-Pad LXR-02 (1:1 Grid &amp; Ratcheting)</strong> · <strong>FX Page One-Pad Master FX</strong> · <strong>Pack Preset &amp; Project Save</strong> · <strong>Live Mobile Web Monitor</strong></p>
+  </div>
+  <nav class="nav" aria-label="Pages">
+    <a href="index.html">Home</a>
+    <a href="ct_uploader.html">Patcher</a>
+    <a href="ct_live.html">Live Control</a>
+  </nav>
+</header>
 
 <nav class="toc">
   <a href="#flash">1. Flash &amp; Overview</a>
@@ -88,28 +116,28 @@
 <section id="flash" class="card">
   <h3 style="margin-top:0">1. Client-Side Patching, Quick Flash &amp; Firmware Identity</h3>
   <p>Built for official Novation firmware <code>1.2.1 (build 4486)</code>. For legal compliance, <b>no Novation code or modified firmware binaries are distributed</b>: download your own unmodified <a href="https://components.novationmusic.com/api/v2/firmwares/168/file" target="_blank" rel="noopener noreferrer"><code>circuittracks-firmware-4486.syx</code></a> from Novation Components, open <code>ct_uploader.html</code> in Chrome or Edge to patch &amp; flash it locally in your browser (or restore stock 4486), and monitor/control knobs live using <code>ct_live.html</code>:</p>
-  <p style="display:flex;gap:10px;flex-wrap:wrap">
-    <a class="btn" href="ct_uploader.html">Open Client-Side Patcher &amp; Flasher (ct_uploader.html)</a>
-    <a class="btn" style="background:#0f766e" href="ct_live.html">Open Live Knob Monitor (ct_live.html)</a>
-    <a class="btn" style="background:#1d4ed8" href="https://components.novationmusic.com/api/v2/firmwares/168/file" target="_blank" rel="noopener noreferrer">Download Official 4486 .syx (Novation)</a>
-    <a class="btn" style="background:#334155" href="https://components.novationmusic.com/" target="_blank" rel="noopener noreferrer">Novation Components</a>
-    <a class="btn" style="background:#334155" href="https://pichenettes.github.io/mutable-instruments-documentation/modules/warps/manual/" target="_blank" rel="noopener noreferrer">Warps Official Manual</a>
-    <a class="btn" style="background:#334155" href="https://mqtthiqs.github.io/parasites/warps.html" target="_blank" rel="noopener noreferrer">Warps Parasites Manual</a>
-    <a class="btn" style="background:#334155" href="https://www.ericasynths.lv/media/LXR_manual.pdf" target="_blank" rel="noopener noreferrer">LXR-02 Manual (PDF)</a>
-    <a class="btn" style="background:#334155" href="https://www.ericasynths.lv/shop/standalone-instruments-1/drum-synthesizer-lxr-02/" target="_blank" rel="noopener noreferrer">LXR-02 Product Page</a>
+  <p style="display:flex;gap:8px;flex-wrap:wrap">
+    <a class="btn" href="ct_uploader.html">Open Client-Side Patcher &amp; Flasher</a>
+    <a class="btn sec" href="ct_live.html">Open Live Knob Monitor</a>
+    <a class="btn sec" href="https://components.novationmusic.com/api/v2/firmwares/168/file" target="_blank" rel="noopener noreferrer">Download Official 4486 .syx</a>
+    <a class="btn sec" href="https://components.novationmusic.com/" target="_blank" rel="noopener noreferrer">Novation Components</a>
+    <a class="btn sec" href="https://pichenettes.github.io/mutable-instruments-documentation/modules/warps/manual/" target="_blank" rel="noopener noreferrer">Warps Official Manual</a>
+    <a class="btn sec" href="https://mqtthiqs.github.io/parasites/warps.html" target="_blank" rel="noopener noreferrer">Warps Parasites Manual</a>
+    <a class="btn sec" href="https://www.ericasynths.lv/media/LXR_manual.pdf" target="_blank" rel="noopener noreferrer">LXR-02 Manual (PDF)</a>
+    <a class="btn sec" href="https://www.ericasynths.lv/shop/standalone-instruments-1/drum-synthesizer-lxr-02/" target="_blank" rel="noopener noreferrer">LXR-02 Product Page</a>
   </p>
   <div class="callout">
     <strong>Bootloader Mode:</strong> Hold <strong>Scales + Preset + Note</strong> while powering on Circuit Tracks.<br>
     <strong>Stock Input Required:</strong> Unmodified <code>circuittracks-firmware-4486.syx</code> (<code>432,961 bytes</code>, SHA-256 <code>bd2d294bafa88fdec7ae1f5fcaaa13158323969c5a40f83405a72e4ad329a0bd</code>)<br>
-    <strong>Verified Locally-Patched Output (v5.2.149 — two variants, both in the patcher):</strong>
-    <strong>WAFFF</strong> (Warps S1, recommended) — bin <code>453,288 B</code> (CRC32 <code>0xf0a1e65d</code>) · syx SHA-256 <code>d8649c7ac0ea3cf32164ca12b3d5fa6787fd7c2042e08a3587dc687787310209</code>.<br>
-    <strong>S4B4C</strong> (Stock Synth 1) — bin <code>448,416 B</code> (CRC32 <code>0x9307064f</code>) · syx SHA-256 <code>1374e48cf6f492860e60d6bce07269af80dc3847ca62964586c60ef2388be2f5</code>.<br>
-    <strong>Native DSP56300 Footprint:</strong> Warps Parasites <code>2,333 words</code> + LXR-02 <code>1,618 words</code> + Perf FX <code>815 words</code> (reclaimed <code>P:$22A3..$25D1</code>, Dub Echo <code>X:$74000..$77FFF</code>) + Drum SE hook <code>76 words</code> (<code>P:$20D7</code>, <code>X:$3730..$3737</code>) + USB Audio capture <code>1,379 words</code> (<code>X:$3740..$3B43</code> &amp; <code>X:$3C10..$3CEB</code>) = <code>16,313 / 16,384 words</code> Core 0 P-RAM on the <code>WAFFF</code> Warps build · the <code>S4B4C</code> Stock S1 build drops Warps (<code>0 words</code>) for <code>14,634 / 16,384</code> (Nova wavetables <code>X:$72000..$7BBFF</code> untouched) · <strong>STM32 ARM:</strong> USB Audio A36 (48 kHz stereo input, MSD default-OFF) + Drum 1–4 Bottom-Row Hardware Controls (K1/K3/K5) + FX Page Row 4 Performance FX + Native Pack Presets + Per-Project <code>WL51</code> Snapshot + USB-MIDI Telemetry
+    <strong>Verified Locally-Patched Output (v5.2.152 — two variants, both in the patcher):</strong>
+    <strong>WB52B</strong> (Warps S1, recommended) — bin <code>432,056 B</code> (CRC32 <code>0xbd3ca26d</code>) · syx SHA-256 <code>6085bbdea6798170c0ed7b8af23c490b0b56227a9ec67a06dbdfaee7d006bb52</code>.<br>
+    <strong>S6324</strong> (Stock Synth 1) — bin <code>427,184 B</code> (CRC32 <code>0xa74d8673</code>) · syx SHA-256 <code>c334a7f68d0df950d428f31d2a9e08352b57ac22e4ac5a91a3f0f9720fc6c64d</code>.<br>
+    <strong>Native DSP56300 Footprint:</strong> Warps Parasites <code>2,333 words</code> + LXR-02 <code>1,618 words</code> + Perf FX <code>815 words</code> (reclaimed <code>P:$22A3..$25D1</code>, Dub Echo <code>X:$74000..$77FFF</code>) + Drum SE hook <code>76 words</code> (<code>P:$20D7</code>, <code>X:$3730..$3737</code>) + compact USB Audio capture <code>324 words</code> (<code>X:$3740..$3B43</code> &amp; <code>X:$3C10..$3CEB</code>) = <code>15,258 / 16,384 words</code> Core 0 P-RAM (<code>1,126 w</code> free) on the <code>WB52B</code> Warps build · the <code>S6324</code> Stock S1 build drops Warps (<code>0 words</code>) for <code>13,579 / 16,384</code> (<code>2,805 w</code> free; Nova wavetables <code>X:$72000..$7BBFF</code> untouched) · <strong>STM32 ARM:</strong> USB Audio A36 relocated into dead stock DSP0 hole (<code>0x080101F0..0x08018110</code>, <code>14,480 B</code> free in hole + <code>26,184 B</code> free at tail on <code>WB52B</code>) + Drum 1–4 Bottom-Row Hardware Controls (K1/K3/K5) + FX Page Row 4 Performance FX + Native Pack Presets + Per-Project <code>WL51</code> Snapshot + USB-MIDI Telemetry
   </div>
-  <p style="margin:14px 0 6px"><span class="pill pill-purple">UPDATED IN v5.2.149</span> <strong>Two firmware variants — one patcher, pick either when flashing:</strong>
+  <p style="margin:14px 0 6px"><span class="pill pill-purple">UPDATED IN v5.2.152</span> <strong>Two firmware variants — one patcher, pick either when flashing:</strong>
     <ul style="margin:6px 0 0; padding-left:22px">
-      <li><strong><code>WAFFF</code> — Warps Parasites + LXR-02 + Perf FX + USB Audio (Recommended)</strong> — the build described throughout this manual: Synth 1 is the native Warps engine (Sections 3–4), Stock Drums 1–4 gain bottom-row K1/K3/K5 hardware controls, FX Pad 31 is a built-in dotted-1/8 Tape Dub Echo Throw, and 48 kHz stereo USB Audio out (<code>Circuit Trk</code>, MSD default-OFF) runs alongside MIDI. Output file <code>circuittracks-4486-WARPS-LXR-NATIVE.syx</code>.</li>
-      <li><strong><code>S4B4C</code> — Stock Synth 1 + LXR-02 + Perf FX + USB Audio</strong> — Synth 1 stays <strong>100% stock Novation Nova Poly</strong>: unchanged DSP, wavetables, knobs, octave buttons, Note View, factory/user packs, presets, MIDI CC &amp; mixer. Synth 2 (16-Pad LXR-02, 85 factory kits + 11 native pack slots), Stock Drum 1–4 bottom-row K1/K3/K5 controls, the 7 FX Page Performance FX (with Pad 31 driving a Stock Delay Send Throw), 48 kHz stereo USB Audio out (<code>Circuit Trk</code>, MSD default-OFF), WL51 project save, 4-Mode MIDI Thru, Ch16 CC27 fix, and USB telemetry are included. Output file <code>circuittracks-4486-STOCK-S1-LXR.syx</code>. Sections 3–4 (Warps knobs &amp; algorithms) do not apply to this variant — Synth 1 keeps its stock controls.</li>
+      <li><strong><code>WB52B</code> — Warps Parasites + LXR-02 + Perf FX + USB Audio (Recommended)</strong> — the build described throughout this manual: Synth 1 is the native Warps engine (Sections 3–4), Stock Drums 1–4 gain bottom-row K1/K3/K5 hardware controls, FX Pad 31 is a built-in dotted-1/8 Tape Dub Echo Throw, and 48 kHz stereo USB Audio out (<code>Circuit Trk</code>, MSD default-OFF) runs alongside MIDI. Output file <code>circuittracks-4486-WARPS-LXR-NATIVE.syx</code>.</li>
+      <li><strong><code>S6324</code> — Stock Synth 1 + LXR-02 + Perf FX + USB Audio</strong> — Synth 1 stays <strong>100% stock Novation Nova Poly</strong>: unchanged DSP, wavetables, knobs, octave buttons, Note View, factory/user packs, presets, MIDI CC &amp; mixer. Synth 2 (16-Pad LXR-02, 85 factory kits + 11 native pack slots), Stock Drum 1–4 bottom-row K1/K3/K5 controls, the 7 FX Page Performance FX (with Pad 31 driving a Stock Delay Send Throw), 48 kHz stereo USB Audio out (<code>Circuit Trk</code>, MSD default-OFF), WL51 project save, 4-Mode MIDI Thru, Ch16 CC27 fix, and USB telemetry are included. Output file <code>circuittracks-4486-STOCK-S1-LXR.syx</code>. Sections 3–4 (Warps knobs &amp; algorithms) do not apply to this variant — Synth 1 keeps its stock controls.</li>
     </ul>
   </p>
   <div class="grid2">
@@ -241,10 +269,11 @@
 </div>
 
 <div class="card" id="saving">
-  <div class="card-hd"><span class="pill pill-cyan">NEW IN v5.2.149, v5.2.148, v5.2.147, v5.2.138, v5.2.137, v5.2.136, v5.2.126, v5.2.124, v5.2.123, v5.2.122, v5.2.121, v5.2.116, v5.2.115, v5.2.114, v5.2.109–113, v5.2.43, v5.2.42, v5.2.39, v5.2.6, v5.2.5, v5.2.4, v5.2.3, v5.2.2, v5.2.0, v5.1.9, v5.1.8, v5.1.7, v5.1.6, v5.1.5 &amp; v5.1.4</span><h3 style="margin:0">USB Audio Out, Motion Sequencing, Performance FX, Encoder Ring LEDs, Octave Position, Pack Presets &amp; Project Save</h3></div>
+  <div class="card-hd"><span class="pill pill-cyan">NEW IN v5.2.152, v5.2.149, v5.2.148, v5.2.147, v5.2.138, v5.2.137, v5.2.136, v5.2.126, v5.2.124, v5.2.123, v5.2.122, v5.2.121, v5.2.116, v5.2.115, v5.2.114, v5.2.109–113, v5.2.43, v5.2.42, v5.2.39, v5.2.6, v5.2.5, v5.2.4, v5.2.3, v5.2.2, v5.2.0, v5.1.9, v5.1.8, v5.1.7, v5.1.6, v5.1.5 &amp; v5.1.4</span><h3 style="margin:0">USB Audio Out, Motion Sequencing, Performance FX, Encoder Ring LEDs, Octave Position, Pack Presets &amp; Project Save</h3></div>
   <div class="callout" style="margin-bottom:12px">
+    <strong>v5.2.152 DSP &amp; Flash Space Optimization (Both Builds):</strong> Loopified the Core 0 USB Audio stereo packer (<code>1,374 w</code> &rarr; <code>319 w</code>, saving <strong>1,055 DSP56300 P-RAM words</strong> and <strong>3,165 B Flash</strong>, bit-exact across all 28 slots) and relocated USB Audio A36 (<code>17,773 B</code> + <code>288 B</code> diag) into the dead stock DSP0 ROM hole (<code>0x080101F0..0x08018110</code>), freeing <strong>21,232 B</strong> at the flash tail plus <strong>14,480 B</strong> remaining in the hole.<br><br>
     <strong>v5.2.149 MSD / Easy Start Default OFF:</strong> Moves the MSD setting flag from stock <code>SetupStore</code> word 2 bit 17 to unused bit 19 (<code>0x80000</code>) in both builds so MIDI + USB Audio work immediately after flashing without needing to touch Advanced Setup. Hold <strong>Shift + Power &rarr; Note</strong> to toggle MSD ON (green) / OFF (dim red) anytime; stock bit 17 stays untouched.<br><br>
-    <strong>v5.2.148 A36 48 kHz Stereo USB Audio Out (Both Builds):</strong> Integrates MIT-licensed <code>CIRCUIT-AUDIO-HACKS</code> A36 UAC1 stereo audio capture alongside USB-MIDI (<code>Circuit Trk</code>, 48 kHz 16-bit stereo input in DAWs). Core 0 capture ring relocated to <code>X:$3740..$3B43</code> &amp; <code>X:$3C10..$3CEB</code> (<code>1,379 w</code>) with clean bulk-transfer yielding.<br><br>
+    <strong>v5.2.148 A36 48 kHz Stereo USB Audio Out (Both Builds):</strong> Integrates MIT-licensed <code>CIRCUIT-AUDIO-HACKS</code> A36 UAC1 stereo audio capture alongside USB-MIDI (<code>Circuit Trk</code>, 48 kHz 16-bit stereo input in DAWs). Core 0 capture ring relocated to <code>X:$3740..$3B43</code> &amp; <code>X:$3C10..$3CEB</code> with clean bulk-transfer yielding.<br><br>
     <strong>v5.2.147 Motion Recording Fix &amp; DSP/RAM Optimization:</strong> Fixes Synth 1 &amp; Synth 2 <code>Rec + Play</code> knob automation recording and Step-Hold Parameter Locks to match stock <code>SynthMacroView</code> / <code>AutomationManager</code> routing cleanly, and trims Core 0 DSP / C engine footprint to fit USB Audio.<br><br>
     <strong>v5.2.138 Stock-Style Motion Sequencing (Rec + Play, Step-Hold Locks &amp; Clear + Knob):</strong> Restores native pattern automation recording, playback, and 40-tick Clear+Knob erasing for Warps (<code>W2F47</code>) and LXR-02 (both builds; Stock Synth 1 stays 100% stock in <code>S73A2</code>). Each of the 8 stock automation lanes binds to its recorded <code>(page, voice, shift)</code> target, stores raw 7-bit values, replays cleanly after switching knob pages or drum pads, and persists in <code>WL51</code> projects (<code>'AM'</code> tail).<br><br>
     <strong>v5.2.137 Chopper Gate 1/16 Hardware Fix &amp; Stock Drum 1–4 K1/K3/K5 Hardware Controls:</strong> Fixed Chopper Gate 1/16 on hardware by moving the loop-wrap branch off <code>LA-1</code> (removing the DSP56300 <code>Tcc</code> hazard), replacing all 10 <code>mpysu</code> opcodes with signed <code>mpy y0,x0,a</code>, and using explicit 24-bit <code>and #&gt;$20/$10/$07,a</code> masks. Added hardware bottom-row encoders on Stock Drum 1–4 Track View (both builds): <strong>K1 Pad Volume</strong> (Orange LED, stock Drum Level), <strong>K3 Sample Start</strong> (Cyan LED), and <strong>K5 Sample End</strong> (Purple LED) driven by a non-destructive Core 0 DSP hook at <code>P:$20D7</code> (<code>X:$3730..$3737</code>, leaving stock <code>X:$00A3</code>/<code>X:$1D8D</code> sample tables untouched across all 64 samples and Sample Flip), with Shift fine-stepping, <code>ct_live.html</code> sync, and <code>WL51</code> project persistence.<br><br>
@@ -309,7 +338,7 @@
       <ul>
         <li>Synth 1 Preset View pages are dedicated cleanly to presets (no bottom Matrix blocks). Select <code>EXT SRC</code> (<code>0..9</code>), <code>EXT ROLE</code> (<code>Mod/Car</code>), and <code>EXT GATE</code> (<code>Keyed/LiveFX</code>) on <strong>Page -1 Knobs K1–K3</strong> (or MIDI CCs <code>30/31/33</code>).</li>
         <li>Muting any selected <code>EXT SRC</code> track in the <strong>Mixer</strong> still silences its dry audio &amp; sends while keeping its pre-fader audio feeding into Warps!</li>
-        <li>Open <a href="ct_live.html" style="color:var(--cyan)"><strong>ct_live.html</strong></a> on Android/macOS/Windows/Linux (Chrome/Edge Web MIDI) for real-time mobile SVG rotary knobs, live Shift/Pad preview, and touch control.</li>
+        <li>Open <a href="ct_live.html"><strong>ct_live.html</strong></a> on Android/macOS/Windows/Linux (Chrome/Edge Web MIDI) for real-time mobile SVG rotary knobs, live Shift/Pad preview, and touch control.</li>
       </ul>
     </div>
   </div>
@@ -545,7 +574,7 @@
       <tr><td><strong>Col 5 (28)</strong></td><td><span class="pill pill-red">Red</span></td><td><strong>Tape Stop</strong></td><td>Smooth 400 ms vinyl platter deceleration from <code>1.0x &rarr; 0.0x</code> with fractional linear interpolation down to silence; releasing fades cleanly back to the live groove.</td></tr>
       <tr><td><strong>Col 6 (29)</strong></td><td><span class="pill pill-orange">Orange</span></td><td><strong>Filter Sweep</strong></td><td>Resonant stereo Cytomic ZDF <code>HP12</code> build-up riser sweeping from <code>41 Hz &rarr; 2.8 kHz</code> over ~800 ms, then slamming cleanly back to full bass on release (~120 ms).</td></tr>
       <tr><td><strong>Col 7 (30)</strong></td><td><span class="pill pill-green">Green</span></td><td><strong>Chopper Gate 1/16</strong></td><td>Tempo-synced <code>1/16</code> stereo 50% duty slicer with ~2.7 ms smoothed attack/release edges (zero clicks).</td></tr>
-      <tr><td><strong>Col 8 (31)</strong></td><td><span class="pill pill-yellow">Yellow</span></td><td><strong>Dub Echo Throw</strong></td><td><strong>Warps (<code>WAFFF</code>):</strong> tempo-synced dotted-1/8 tape echo (24 kHz mono SDRAM <code>X:$74000..$77FFF</code>, 682.67 ms) with warm LP+HP damped feedback and click-free throw gate; release lets echoes trail off naturally. <strong>Stock Synth 1 (<code>S4B4C</code>):</strong> Stock Delay Send Throw across all 8 tracks while held/latched; restores each track's live send on release.</td></tr>
+      <tr><td><strong>Col 8 (31)</strong></td><td><span class="pill pill-yellow">Yellow</span></td><td><strong>Dub Echo Throw</strong></td><td><strong>Warps (<code>WB52B</code>):</strong> tempo-synced dotted-1/8 tape echo (24 kHz mono SDRAM <code>X:$74000..$77FFF</code>, 682.67 ms) with warm LP+HP damped feedback and click-free throw gate; release lets echoes trail off naturally. <strong>Stock Synth 1 (<code>S6324</code>):</strong> Stock Delay Send Throw across all 8 tracks while held/latched; restores each track's live send on release.</td></tr>
     </tbody>
   </table>
 

@@ -7,12 +7,17 @@ MIX = 0x2E10
 SAVE = 0x3740
 NEXT = 0x3741
 OVERRUN = 0x3742
+SAVE_R0 = 0x3743
+SAVE_M0 = 0x3744
+SAVE_N1 = 0x3745
+SAVE_A2 = 0x3746
 TEMP = 0x3747
 SAVE_A1 = 0x3748
 RUN = 0x3749
 IDLE = 0x374A
 SAVE_SR = 0x374B
 SAVE_M1 = 0x374C
+SAVE_A0 = 0x374D
 TOKEN = 0x5A6C
 LATCH = BASE - 1
 PAYLOAD_WORDS = 43
@@ -23,101 +28,165 @@ SLOT = SLOTS
 
 
 def generate(indexed_slots=SLOTS, base: int = BASE):
-    # Indexed slots supply 43 contiguous payload words and one trailing ready flag.
+    """Compact 319-word loopified DSP56300 stereo PCM16 packer for all 28 slots.
+
+    Preserves the exact upstream zero-X-write, zero-SR-touch latch & 24-bit token
+    guard, saves/restores A2:A1:A0, R0, M0, M1, N1, X0, and SR losslessly, never
+    touches R7/N7/M7, and keeps a trailing NOP at every DO-loop LA.
+    """
     slots = SLOT if indexed_slots is None else tuple(indexed_slots)
-    ready = READY if indexed_slots is None else tuple(s + PAYLOAD_WORDS for s in slots)
+    if slots != SLOTS:
+        raise ValueError("compact packer requires the standard 28-slot ring layout")
     latch = base - 1
-    if indexed_slots is not None:
-        if (not 1<=len(slots)<=32 or any(s<MIX+64 or s+PAYLOAD_WORDS>0xffff for s in slots)
-            or any(s<=SAVE_M1 and s+PAYLOAD_WORDS>=SAVE for s in slots)
-            or any(b-a<=PAYLOAD_WORDS for a,b in zip(slots,slots[1:]))):
-            raise ValueError('invalid or overlapping DSP slots')
-    code=[];labels={};refs=[]
+    code = []
+    labels = {}
+    refs = []  # (pos, label, delta)
+
     def emit(*args):
         for x in args:
-            if isinstance(x,str):refs.append((len(code),x));x=0
-            code.append(x)
-    def mark(key):labels[key]=base+len(code)
-    def test(addr,key):emit(0x44f000,addr,0,0xac420,key)
-    def setx(addr,value):emit(0x44f400,value,0x447000,addr)
-    def read_a1(addr):emit(0x54f000,addr)
-    def write_a1(addr):emit(0x547000,addr)
-    def right(n):emit(0xc1ec0+2*n)
-    def left(n):emit(0xc1e80+2*n)
-    def merge(write_word,k):
-        emit(0x44f000,TEMP,0,0x200042)  # MOVE X:TEMP,X0; OR X0,A
-        write_word(k)
-    def pack(write_word):
-        for k in range(21):
-            src=MIX+3*k;dst=2*k
-            read_a1(src+1);right(16);write_a1(TEMP)
-            read_a1(src);right(8);left(8);merge(write_word,dst)
-            read_a1(src+2);right(8);write_a1(TEMP)
-            read_a1(src+1);right(8);left(16);merge(write_word,dst+1)
-        read_a1(MIX+63);right(8);left(8);write_word(42)
-    def dispatch(first,bit):
-        if bit<0:
-            emit(0xaf080,'slot'+str(first) if first<len(slots) else 'busy')
-            return
-        upper=first+(1<<bit)
-        label=f'upper_{first}_{bit}'
-        emit(0xac420+bit,label)
-        dispatch(first,bit-1)
-        mark(label)
-        dispatch(upper,bit-1)
-    # R1 is overwritten at the displaced instruction. No data writes
-    # until the controller requests an idle/stream cycle.
-    # The loader supplies a fresh zero P word before this routine.
-    # Require a zero command in this load before X writes are possible.
-    emit(0x07f091,latch,0,0,0xad120,'armed')
-    emit(0x61f000,RUN,0,0)
+            if isinstance(x, tuple):
+                refs.append((len(code), x[0], x[1]))
+                code.append(0)
+            elif isinstance(x, str):
+                refs.append((len(code), x, 0))
+                code.append(0)
+            else:
+                code.append(x)
+
+    def mark(key):
+        labels[key] = base + len(code)
+
+    # 1. Exact upstream zero-X-write, zero-SR-touch latch & token guard
+    emit(0x07F091, latch, 0, 0, 0x0AD120, "armed")
+    emit(0x61F000, RUN, 0, 0)
     for bit in range(24):
-        emit(0xad120+bit,'resume')
-    emit(0x61f400,1,0,0,0x077091,latch,0,0,0xaf080,'resume')
-    mark('armed')
-    emit(0x61f000,RUN,0,0)
-    for bit in range(1,24):
-        emit((0xad100 if TOKEN&(1<<bit) else 0xad120)+bit,'resume')
-    emit(0x447000,SAVE)
-    test(RUN,'enabled')
-    for addr in (*ready,NEXT,OVERRUN):setx(addr,0)
-    # Publish the arithmetic mode before setting IDLE. The ARM worker must
-    # read this snapshot before it can request a packed block.
-    emit(0x057039,SAVE_SR)
-    setx(IDLE,1);emit(0xaf080,'exit')
-    mark('enabled');setx(IDLE,0)
-    if indexed_slots is None:
-        emit(0x44f000,NEXT,0,0xac421,'upper',0xac420,'slot1',0xaf080,'slot0')
-        mark('upper');emit(0xac420,'slot3',0xaf080,'slot2')
-    else:
-        emit(0x44f000,NEXT,0)
-        dispatch(0,(len(slots)-1).bit_length()-1)
-    for i,slot in enumerate(slots):
-        mark('slot'+str(i));test(ready[i],'busy')
-        if indexed_slots is not None:
-            # NEXT is private to the DSP. The ARM only sees the ready flag,
-            # which is published after the shared body writes the payload.
-            setx(NEXT,(i+1)%len(slots))
-            emit(0x61f400,slot,0xaf080,'pack')
-            continue
-        # Preserve A1 and SR across the logical operations. Using A1 for the
-        # X moves avoids scaling, saturation and changes to A2 or A0.
-        emit(0x057039,SAVE_SR)  # MOVEC SR,X:abs
-        write_a1(SAVE_A1)
-        pack(lambda k:write_a1(slot+k))
-        read_a1(SAVE_A1)
-        emit(0x05f039,SAVE_SR,0,0)  # MOVEC X:abs,SR, then pipeline delay
-        setx(ready[i],1);setx(NEXT,(i+1)%len(slots));emit(0xaf080,'exit')
-    if indexed_slots is not None:
-        mark('pack')
-        emit(0x057039,SAVE_SR,0x057021,SAVE_M1,0x05f421,0xffffff)
-        write_a1(SAVE_A1)
-        pack(lambda _k:emit(0x545900))  # MOVE A1,X:(R1)+
-        emit(0x44f400,1,0,0x446100)    # MOVE X0,X:(R1), the ready flag
-        read_a1(SAVE_A1)
-        emit(0x05f021,SAVE_M1,0x05f039,SAVE_SR,0,0,0xaf080,'exit')
-    mark('busy');setx(OVERRUN,1)
-    mark('exit');emit(0x44f000,SAVE);mark('resume');emit(0x61f400,MIX,12)
-    for pos,label in refs:code[pos]=labels[label]
-    assert base+len(code)<=0x4000
+        emit(0x0AD120 + bit, "resume")
+    emit(0x61F400, 1, 0, 0, 0x077091, latch, 0, 0, 0x0AF080, "resume")
+
+    mark("armed")
+    emit(0x61F000, RUN, 0, 0)
+    for bit in range(1, 24):
+        emit((0x0AD100 if TOKEN & (1 << bit) else 0x0AD120) + bit, "resume")
+
+    emit(0x447000, SAVE)                         # move x0,x:SAVE
+    emit(0x44F000, RUN, 0, 0x0AC420, "enabled")  # move x:RUN,x0; nop; jset #0,x0,enabled
+
+    # 2. Idle handshake: publish SAVE_SR, clear all 28 ready flags, NEXT, OVERRUN, set IDLE=1
+    emit(0x057039, SAVE_SR)                      # movec sr,x:SAVE_SR
+    emit(0x057021, SAVE_M1)                      # move m1,x:SAVE_M1
+    emit(0x717000, SAVE_N1)                      # move n1,x:SAVE_N1
+    emit(0x05F421, 0xFFFFFF)                     # move #>$ffffff,m1
+    emit(0x392C00)                               # move #44,n1
+    emit(0x44F400, 0)                            # move #>0,x0
+    emit(0x61F400, 0x3750 + PAYLOAD_WORDS, 0)    # move #>$3750+43,r1; nop
+    emit(0x061780, ("clr_w0", -1))               # do #23,clr_w0
+    emit(0x444900, 0)                            # move x0,x:(r1)+n1; nop
+    mark("clr_w0")
+    emit(0x61F400, 0x3C10 + PAYLOAD_WORDS, 0)    # move #>$3c10+43,r1; nop
+    emit(0x060580, ("clr_w1", -1))               # do #5,clr_w1
+    emit(0x444900, 0)                            # move x0,x:(r1)+n1; nop
+    mark("clr_w1")
+    emit(0x447000, NEXT)                         # move x0,x:NEXT
+    emit(0x447000, OVERRUN)                      # move x0,x:OVERRUN
+    emit(0x71F000, SAVE_N1)                      # move x:SAVE_N1,n1
+    emit(0x05F021, SAVE_M1)                      # move x:SAVE_M1,m1
+    emit(0x05F039, SAVE_SR, 0, 0)                # movec x:SAVE_SR,sr; nop; nop
+    emit(0x44F400, 1, 0x447000, IDLE)            # move #>1,x0; move x0,x:IDLE
+    emit(0x0AF080, "exit")                       # jmp exit
+
+    # 3. Streaming: IDLE=0, save full caller state, compute slot ptr, check ready, pack via DO #21
+    mark("enabled")
+    emit(0x44F400, 0, 0x447000, IDLE)            # move #>0,x0; move x0,x:IDLE
+    emit(0x057039, SAVE_SR)                      # movec sr,x:SAVE_SR
+    emit(0x527000, SAVE_A2)                      # move a2,x:SAVE_A2
+    emit(0x547000, SAVE_A1)                      # move a1,x:SAVE_A1
+    emit(0x507000, SAVE_A0)                      # move a0,x:SAVE_A0
+    emit(0x607000, SAVE_R0)                      # move r0,x:SAVE_R0
+    emit(0x057020, SAVE_M0)                      # move m0,x:SAVE_M0
+    emit(0x057021, SAVE_M1)                      # move m1,x:SAVE_M1
+    emit(0x717000, SAVE_N1)                      # move n1,x:SAVE_N1
+    emit(0x05F420, 0xFFFFFF)                     # move #>$ffffff,m0
+    emit(0x05F421, 0xFFFFFF)                     # move #>$ffffff,m1
+    emit(0x392C00)                               # move #44,n1
+
+    # Slot base r1 from NEXT (0..22 -> $3750 + next*44; 23..27 -> $3C10 + (next-23)*44)
+    emit(0x56F000, NEXT)                                     # move x:NEXT,a (sign-ext a2, zero a0)
+    emit(0x44F400, 28, 0x200045, 0x0AF0A1, "slot_busy")      # cmp #>28,a; jge slot_busy
+    emit(0x200003, 0x0AF0A9, "slot_busy")                    # tst a; jlt slot_busy
+    emit(0x44F400, 23, 0x200045, 0x0AF0A1, "win1_slot")      # cmp #>23,a; jge win1_slot
+    emit(0x61F400, 0x3750)                                   # move #>$3750,r1
+    emit(0x200003, 0x0AF0AA, "slot_ready")                   # tst a; jeq slot_ready
+    emit(0x06CC00, ("step_w0", -1))                          # do a1,step_w0
+    emit(0x204900, 0)                                        # move (r1)+n1; nop
+    mark("step_w0")
+    emit(0x0AF080, "slot_ready")
+
+    mark("win1_slot")
+    emit(0x200044)                                           # sub x0,a
+    emit(0x61F400, 0x3C10)                                   # move #>$3c10,r1
+    emit(0x200003, 0x0AF0AA, "slot_ready")                   # tst a; jeq slot_ready
+    emit(0x06CC00, ("step_w1", -1))                          # do a1,step_w1
+    emit(0x204900, 0)                                        # move (r1)+n1; nop
+    mark("step_w1")
+
+    mark("slot_ready")
+    emit(0x392B00, 0)                                        # move #43,n1; nop
+    emit(0x44E900, 0, 0x0AC420, "slot_busy")                 # move x:(r1+n1),x0; nop; jset #0,x0,slot_busy
+
+    # Advance NEXT = (NEXT + 1) % 28
+    emit(0x56F000, NEXT)                                     # move x:NEXT,a
+    emit(0x44F400, 1, 0x200040)                              # move #>1,x0; add x0,a
+    emit(0x44F400, 28, 0x200045, 0x0AF0A9, "next_ok")        # move #>28,x0; cmp x0,a; jlt next_ok
+    emit(0x200013)                                           # clr a
+    mark("next_ok")
+    emit(0x547000, NEXT)                                     # move a1,x:NEXT
+
+    # Pack 64 Q23 samples from X:MIX into 43 words at X:(r1)+, then write ready=1 at X:(r1)
+    emit(0x200013)                                           # clr a (zero a2/a0 cleanly)
+    emit(0x60F400, MIX, 0)                                   # move #>MIX,r0; nop
+    emit(0x061580, ("pack_end", -1))                         # do #21,pack_end
+    emit(0x0A70CC, 1)                                        # move x:(r0+1),a1
+    emit(0x0C1EE0)                                           # lsr #16,a
+    emit(0x547000, TEMP)                                     # move a1,x:TEMP
+    emit(0x54D800)                                           # move x:(r0)+,a1
+    emit(0x0C1ED0, 0x0C1E90)                                 # lsr #8,a; lsl #8,a
+    emit(0x44F000, TEMP, 0, 0x200042)                        # move x:TEMP,x0; nop; or x0,a
+    emit(0x545900)                                           # move a1,x:(r1)+
+    emit(0x0A70CC, 1)                                        # move x:(r0+1),a1
+    emit(0x0C1ED0)                                           # lsr #8,a
+    emit(0x547000, TEMP)                                     # move a1,x:TEMP
+    emit(0x54D800)                                           # move x:(r0)+,a1
+    emit(0x0C1ED0, 0x0C1EA0)                                 # lsr #8,a; lsl #16,a
+    emit(0x44F000, TEMP, 0, 0x200042)                        # move x:TEMP,x0; nop; or x0,a
+    emit(0x545900)                                           # move a1,x:(r1)+
+    emit(0x205800, 0)                                        # move (r0)+; nop
+    mark("pack_end")
+    emit(0x54E000)                                           # move x:(r0),a1 (sample 63)
+    emit(0x0C1ED0, 0x0C1E90)                                 # lsr #8,a; lsl #8,a
+    emit(0x545900)                                           # move a1,x:(r1)+
+    emit(0x44F400, 1, 0, 0x446100)                           # move #>1,x0; nop; move x0,x:(r1)
+    emit(0x0AF080, "restore_done")
+
+    mark("slot_busy")
+    emit(0x44F400, 1, 0x447000, OVERRUN)                     # move #>1,x0; move x0,x:OVERRUN
+
+    mark("restore_done")
+    emit(0x71F000, SAVE_N1)                                  # move x:SAVE_N1,n1
+    emit(0x05F021, SAVE_M1)                                  # move x:SAVE_M1,m1
+    emit(0x05F020, SAVE_M0)                                  # move x:SAVE_M0,m0
+    emit(0x60F000, SAVE_R0)                                  # move x:SAVE_R0,r0
+    emit(0x52F000, SAVE_A2)                                  # move x:SAVE_A2,a2
+    emit(0x54F000, SAVE_A1)                                  # move x:SAVE_A1,a1
+    emit(0x50F000, SAVE_A0)                                  # move x:SAVE_A0,a0
+    emit(0x05F039, SAVE_SR, 0, 0)                            # movec x:SAVE_SR,sr; nop; nop
+
+    mark("exit")
+    emit(0x44F000, SAVE)                                     # move x:SAVE,x0
+    mark("resume")
+    emit(0x61F400, MIX, 0x00000C)                            # move #>MIX,r1; rts
+
+    for pos, label, delta in refs:
+        code[pos] = labels[label] + delta
+    assert len(code) == 319, f"Unexpected compact packer size: {len(code)}"
+    assert base + len(code) <= 0x4000
     return code

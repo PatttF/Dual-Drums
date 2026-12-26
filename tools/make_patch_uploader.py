@@ -197,7 +197,11 @@ def make_clean_patch(src: bytes, dst: bytes, min_match: int = 8) -> list[list[An
                     and src[so_] == raw[off_in_raw]
                 )
             else:
-                ok_ = 0 <= so_ < n_src and src[so_] == raw[off_in_raw]
+                ok_ = (
+                    0 <= so_ < n_src
+                    and src[so_] == raw[off_in_raw]
+                    and not (reloc_dsp_active and DSP0_STOCK_OFF <= dp_ < (DSP0_STOCK_OFF + 6 + 3 * DSP0_WORDS))
+                )
                 if ok_ and reloc_dsp_active and reloc_start <= dp_ < reloc_end:
                     ok_ = (DSP0_STOCK_OFF + 6) <= so_ < (DSP0_STOCK_OFF + 6 + 3 * DSP0_WORDS)
             return ok_, so_
@@ -319,7 +323,11 @@ def audit_patch(
                     leaks8 += 1
             for k, bval in enumerate(chunk):
                 dp = p + k
-                if dp < n_src and bval == src[dp]:
+                in_dead_dsp_hole = (
+                    reloc_dsp_active
+                    and DSP0_STOCK_OFF <= dp < (DSP0_STOCK_OFF + 6 + 3 * DSP0_WORDS)
+                )
+                if dp < n_src and not in_dead_dsp_hole and bval == src[dp]:
                     unchanged_in_stock += 1
                 if reloc_dsp_active and (new_dsp_off + 6) <= dp < (new_dsp_off + 6 + 3 * DSP0_WORDS):
                     rel = dp - (new_dsp_off + 6)
@@ -389,7 +397,7 @@ def _extract_version_prefix(manifest: dict[str, Any] | None) -> str:
         m = re.search(r"\bv(\d+\.\d+(?:\.\d+)?)\b", name)
         if m:
             return f"v{m.group(1)}"
-    return "v5.2.149"
+    return "v5.2.152"
 
 
 def build_patch_entry(
@@ -550,122 +558,467 @@ TEMPLATE = r"""<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Circuit Tracks Native Dual Engine — Patcher &amp; Uploader</title>
 <style>
-  :root { --bg:#111317; --panel:#1a1d23; --line:#2b2f38; --ink:#e8e9ec; --dim:#9aa0ab; --ok:#7ee787; --warn:#ffb86b; --bad:#ff7b72; --acc:#79c0ff; }
-  * { box-sizing:border-box; }
-  body { margin:0; padding:24px 16px 64px; background:var(--bg); color:var(--ink); font:15px/1.55 system-ui,"Segoe UI",sans-serif; }
-  main { max-width:780px; margin:0 auto; }
-  h1 { font-size:1.4rem; margin:0 0 4px; }
-  .sub { color:var(--dim); margin:0 0 16px; }
-  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:12px; transition:border-color .15s; }
-  section.drop { border-color:var(--acc); background:#1d222c; }
-  h2 { font-size:.8rem; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); margin:0 0 10px; }
-  button { font:inherit; font-weight:600; background:var(--acc); color:#0b0d10; border:0; border-radius:7px; padding:8px 14px; cursor:pointer; }
-  button.sec { background:#272c36; color:var(--ink); border:1px solid var(--line); }
-  button:disabled { background:#363b45; color:#7c838f; border-color:transparent; cursor:not-allowed; }
-  select, input[type=file] { font:inherit; color:var(--ink); background:#0f1114; border:1px solid var(--line); border-radius:7px; padding:6px; width:100%; }
-  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-  .mono { font-family:ui-monospace,Consolas,monospace; font-size:.82rem; word-break:break-all; }
-  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); } .dim { color:var(--dim); font-size:.88rem; }
-  .legal { border-left:4px solid var(--ok); background:#131b18; padding:10px 12px; border-radius:0 8px 8px 0; margin:0 0 14px; font-size:.92rem; }
-  .note { border-left:4px solid var(--warn); padding-left:10px; }
-  #log { height:240px; overflow:auto; background:#0b0d10; border:1px solid var(--line); border-radius:7px; padding:8px; white-space:pre-wrap; }
-  progress { width:100%; height:14px; }
-  ol { margin:0; padding-left:20px; }
-  a { color:var(--acc); }
-  details { margin-top:10px; border-top:1px solid var(--line); padding-top:8px; }
-  summary { cursor:pointer; color:var(--dim); font-size:.88rem; }
-  code { font-family:ui-monospace,Consolas,monospace; font-size:.88em; background:#0b0d10; padding:1px 5px; border-radius:4px; }
-  .links { display:flex; gap:8px; flex-wrap:wrap; margin-top:6px; }
-  a.lbtn { display:inline-block; background:#272c36; color:var(--ink); border:1px solid var(--line); border-radius:7px; padding:6px 11px; text-decoration:none; font-size:.88rem; font-weight:600; }
-  a.lbtn.pri { background:var(--acc); color:#0b0d10; border-color:transparent; }
-  a.lbtn:hover { border-color:var(--acc); }
+  :root {
+    --bg: #111214;
+    --card: #181a1e;
+    --well: #121316;
+    --line: #262930;
+    --line-hi: #343942;
+    --ink: #f4f4f5;
+    --muted: #a1a7b3;
+    --dim: #7c828f;
+    --acc: #ff5500;
+    --acc-hi: #ff6a1f;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --bad: #f87171;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html { color-scheme: dark; }
+
+  body {
+    margin: 0;
+    padding: 40px 20px 64px;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.55 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  main { max-width: 700px; margin: 0 auto; }
+
+  a { color: var(--ink); text-decoration: underline; text-decoration-color: #464c59; text-underline-offset: 3px; }
+  a:hover { color: #fff; text-decoration-color: var(--acc); }
+
+  code {
+    font-family: var(--mono);
+    font-size: 0.86em;
+    color: var(--ink);
+    background: rgba(255, 255, 255, 0.06);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+
+  /* Quiet Page Header */
+  header.top {
+    margin-bottom: 28px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .title-row { display: flex; align-items: center; gap: 10px; }
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--acc);
+    flex: none;
+  }
+  h1 {
+    margin: 0;
+    font-size: 1.45rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+  }
+  .sub {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 0.94rem;
+    line-height: 1.5;
+  }
+  nav.nav {
+    display: flex;
+    gap: 16px;
+    padding-top: 4px;
+    font-size: 0.88rem;
+  }
+  nav.nav a { color: var(--muted); text-decoration: none; }
+  nav.nav a:hover { color: var(--ink); }
+
+  /* Step Cards */
+  section.step {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 22px 24px;
+    margin-bottom: 16px;
+    transition: border-color 0.15s;
+  }
+  section.step.drop { border-color: var(--acc); }
+
+  h2 {
+    margin: 0 0 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 1rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+  }
+  .num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    background: var(--acc);
+    color: #0e0f11;
+    font-size: 0.78rem;
+    font-weight: 700;
+    flex: none;
+  }
+
+  .help {
+    margin: 10px 0 0;
+    color: var(--muted);
+    font-size: 0.88rem;
+    line-height: 1.5;
+  }
+  .tip {
+    margin: 0 0 14px;
+    color: var(--muted);
+    font-size: 0.9rem;
+    line-height: 1.5;
+  }
+  .desc {
+    margin: 10px 0 0;
+    color: var(--muted);
+    font-size: 0.9rem;
+    line-height: 1.55;
+  }
+
+  /* Dropzone */
+  .drop-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 18px 20px;
+    background: var(--well);
+    border: 1px dashed var(--line-hi);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: border-color 0.15s;
+  }
+  .drop-box:hover { border-color: var(--acc); }
+  section.step.drop .drop-box { border-color: var(--acc); }
+  section.step.locked .drop-box { opacity: 0.5; pointer-events: none; }
+  .drop-input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .drop-text strong { display: block; font-size: 0.95rem; font-weight: 600; color: var(--ink); }
+  .drop-text span { display: block; margin-top: 2px; font-size: 0.84rem; color: var(--dim); }
+  .browse {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--ink);
+    background: #23262d;
+    border: 1px solid var(--line-hi);
+    border-radius: 5px;
+    padding: 7px 13px;
+    white-space: nowrap;
+  }
+
+  /* Readout Wells */
+  .well {
+    margin-top: 14px;
+    padding: 11px 14px;
+    background: var(--well);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    line-height: 1.6;
+    color: var(--muted);
+    word-break: break-all;
+  }
+  .well code { background: none; padding: 0; color: var(--ink); font-size: 1em; }
+  #log {
+    height: 160px;
+    overflow: auto;
+    margin-top: 0;
+    white-space: pre-wrap;
+    color: #9ca3af;
+  }
+  #log div { padding: 1px 0; }
+
+  /* Buttons */
+  button {
+    font: 600 0.9rem/1 var(--sans);
+    padding: 10px 18px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: var(--acc);
+    color: #0e0f11;
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+  button:hover:not(:disabled) { background: var(--acc-hi); }
+  button.sec {
+    background: transparent;
+    color: var(--ink);
+    border-color: var(--line-hi);
+  }
+  button.sec:hover:not(:disabled) { background: #23262d; }
+  button:disabled {
+    background: #23262d;
+    color: #636976;
+    border-color: transparent;
+    cursor: not-allowed;
+  }
+  button.sec:disabled { background: transparent; border-color: var(--line); color: #565c68; }
+
+  /* Selects */
+  label.fld {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 0.82rem;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  select {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 100%;
+    font: 500 0.9rem/1.35 var(--sans);
+    color: var(--ink);
+    background-color: var(--well);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.75L6 6.25L10.5 1.75' stroke='%239ca3af' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 12px center;
+    border: 1px solid var(--line-hi);
+    border-radius: 5px;
+    padding: 10px 36px 10px 12px;
+    cursor: pointer;
+  }
+  select:focus { outline: none; border-color: var(--acc); }
+  select:disabled { opacity: 0.55; cursor: not-allowed; }
+  #outSel, #inSel { font-family: var(--mono); font-size: 0.82rem; }
+
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .ports { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
+
+  /* Status text */
+  .status { font-size: 0.86rem; font-weight: 500; }
+  .status:empty { display: none; }
+  .ok { color: var(--ok); }
+  .warn { color: var(--warn); }
+  .bad { color: var(--bad); }
+  .dim { color: var(--dim); font-size: 0.84rem; }
+
+  #modeNote { margin: 0 0 14px; font-size: 0.92rem; font-weight: 500; }
+  #phase { margin: 12px 0 0; font-size: 0.88rem; font-weight: 500; }
+  #phase:empty { display: none; }
+
+  /* Progress */
+  .prog-wrap { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
+  progress {
+    flex: 1;
+    appearance: none;
+    -webkit-appearance: none;
+    height: 6px;
+    border: 0;
+    border-radius: 3px;
+    overflow: hidden;
+    background: #23262d;
+  }
+  progress::-webkit-progress-bar { background: #23262d; }
+  progress::-webkit-progress-value { background: var(--acc); transition: width 0.08s linear; }
+  progress::-moz-progress-bar { background: var(--acc); }
+  #progText {
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    color: var(--muted);
+    min-width: 96px;
+    text-align: right;
+  }
+
+  .chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 14px;
+    font-size: 0.84rem;
+    color: var(--dim);
+    cursor: pointer;
+  }
+  .chk input { accent-color: var(--acc); width: 15px; height: 15px; margin: 0; }
+
+  /* Details */
+  details { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+  details.card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 14px 20px;
+    margin-top: 0;
+    margin-bottom: 12px;
+  }
+  summary {
+    cursor: pointer;
+    font-size: 0.88rem;
+    font-weight: 500;
+    color: var(--muted);
+    list-style-position: inside;
+  }
+  summary:hover { color: var(--ink); }
+  details.card .well { margin-top: 12px; }
+  ol { margin: 12px 0 0; padding-left: 20px; color: var(--muted); font-size: 0.88rem; }
+  ol li { margin-bottom: 6px; }
+
+  /* Quiet bottom links */
+  .links-row {
+    margin: 22px 0 0;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+    font-size: 0.84rem;
+    color: var(--dim);
+    line-height: 1.9;
+  }
+  .links-row a { color: var(--muted); }
+  .links-row a:hover { color: var(--ink); }
+  .links-row .sep { margin: 0 7px; color: #3c424d; }
+
+  .foot {
+    margin: 14px 0 0;
+    font-size: 0.78rem;
+    line-height: 1.55;
+    color: var(--dim);
+  }
+
+  @media (max-width: 600px) {
+    body { padding: 24px 14px 48px; }
+    section.step { padding: 18px 16px; }
+    .ports { grid-template-columns: 1fr; }
+    #progText { min-width: 72px; }
+  }
 </style>
 </head>
 <body>
 <main>
-  <h1>Circuit Tracks Native Dual Engine — Patcher &amp; Uploader</h1>
-  <p class="sub">Locally patches your own official Novation Circuit Tracks <code>1.2.1 (build 4486)</code> firmware in the browser and flashes it via the official Novation Components Web-MIDI protocol.</p>
+  <header class="top">
+    <div>
+      <div class="title-row">
+        <span class="dot" aria-hidden="true"></span>
+        <h1>Circuit Tracks Firmware Patcher</h1>
+      </div>
+      <p class="sub">Patches official <code>1.2.1 (4486)</code> firmware locally in your browser — no Novation code distributed.</p>
+    </div>
+    <nav class="nav" aria-label="Pages">
+      <a href="index.html">Home</a>
+      <a href="manual.html">Manual</a>
+      <a href="ct_live.html">Live Control</a>
+    </nav>
+  </header>
 
-  <div class="legal">
-    <b>Zero Novation code distributed:</b> This page contains only copy references into your official file, erased-flash fill ops, and original mod code. All patching and SHA-256 verification happen 100% locally in your browser (works offline via <code>file://</code>) — your firmware file is never uploaded anywhere.
-  </div>
+  <section class="step" id="dropZone">
+    <h2><span class="num">1</span>Official Stock Firmware</h2>
+    <label class="drop-box" for="file">
+      <input class="drop-input" type="file" id="file" accept=".syx,.bin">
+      <span class="drop-text">
+        <strong>Drop <code>circuittracks-firmware-4486.syx</code> or click to browse</strong>
+        <span>Verified locally via SHA-256 — your file never leaves this browser</span>
+      </span>
+      <span class="browse">Choose file</span>
+    </label>
+    <p class="help">Need the file? <a href="https://components.novationmusic.com/api/v2/firmwares/168/file" target="_blank" rel="noopener noreferrer">Download official 4486 .syx</a> · <a href="https://components.novationmusic.com/" target="_blank" rel="noopener noreferrer">Novation Components</a></p>
+    <div id="fileInfo" class="well">Waiting for unmodified <code>circuittracks-firmware-4486.syx</code> (expected SHA-256 <code>__STOCK_SYX__</code>).</div>
+  </section>
 
-  <section>
-    <h2>Downloads &amp; Reference Manuals</h2>
-    <div class="links">
-      <a class="lbtn pri" href="https://components.novationmusic.com/api/v2/firmwares/168/file" target="_blank" rel="noopener noreferrer">Download Official 4486 .syx (Novation)</a>
-      <a class="lbtn" href="https://components.novationmusic.com/" target="_blank" rel="noopener noreferrer">Novation Components</a>
-      <a class="lbtn" href="https://pichenettes.github.io/mutable-instruments-documentation/modules/warps/manual/" target="_blank" rel="noopener noreferrer">Warps Official Manual</a>
-      <a class="lbtn" href="https://mqtthiqs.github.io/parasites/warps.html" target="_blank" rel="noopener noreferrer">Warps Parasites Manual</a>
-      <a class="lbtn" href="https://www.ericasynths.lv/media/LXR_manual.pdf" target="_blank" rel="noopener noreferrer">LXR-02 Manual (PDF)</a>
-      <a class="lbtn" href="https://www.ericasynths.lv/shop/standalone-instruments-1/drum-synthesizer-lxr-02/" target="_blank" rel="noopener noreferrer">LXR-02 Product Page</a>
-      <a class="lbtn" href="manual.html">Mod User Manual</a>
-      <a class="lbtn" href="ct_live.html">Live Knob Monitor</a>
+  <section class="step">
+    <h2><span class="num">2</span>Choose Firmware</h2>
+    <label class="fld" for="ver">Target build</label>
+    <select id="ver"></select>
+    <p id="verDesc" class="desc"></p>
+    <div id="verInfo" class="well"></div>
+    <div class="row" style="margin-top:14px">
+      <button type="button" id="btnDownload" class="sec" disabled>Save Patched .syx</button>
+      <span class="dim">Personal backup only — do not redistribute modified firmware.</span>
+    </div>
+    <details>
+      <summary>Patch &amp; audit details</summary>
+      <div id="auditInfo" class="well"></div>
+    </details>
+  </section>
+
+  <section class="step">
+    <h2><span class="num">3</span>Connect Circuit Tracks</h2>
+    <p class="tip">Turn on the unit while holding <b>Scales + Preset + Note</b> for bootloader mode.</p>
+    <div class="row">
+      <button id="btnMidi">Allow MIDI Access</button>
+      <span id="midiState" class="status warn">no access</span>
+      <span id="idState" class="status dim"></span>
+    </div>
+    <div class="ports">
+      <div>
+        <label class="fld" for="outSel">Output to Circuit Tracks</label>
+        <select id="outSel"></select>
+      </div>
+      <div>
+        <label class="fld" for="inSel">Input from Circuit Tracks</label>
+        <select id="inSel"></select>
+      </div>
     </div>
   </section>
 
-  <section>
-    <h2>Before You Begin</h2>
+  <section class="step">
+    <h2><span class="num">4</span>Flash Firmware</h2>
+    <p id="modeNote" class="warn">Click "Allow MIDI Access": firmware is only sent when the device is in bootloader mode.</p>
+    <div class="row">
+      <button id="btnSend" disabled>Send Firmware</button>
+      <button id="btnAbort" class="sec" disabled>Cancel</button>
+    </div>
+    <div class="prog-wrap">
+      <progress id="prog" value="0" max="100"></progress>
+      <span id="progText">0%</span>
+    </div>
+    <p id="phase" class="warn"></p>
+    <label class="chk"><input type="checkbox" id="anyMode"> Send even if the device is running normal firmware (not recommended)</label>
+    <p class="help">Press <b>Play</b> on the unit when prompted. After reboot, open <a href="ct_live.html">ct_live.html</a> for live control or <a href="manual.html">manual.html</a> for reference.</p>
+  </section>
+
+  <details class="card" open>
+    <summary>Transfer Log</summary>
+    <div id="log" class="well"></div>
+  </details>
+
+  <details class="card">
+    <summary>Setup &amp; Recovery Guide</summary>
     <ol>
-      <li class="note"><b>Back up your microSD card</b> (projects, packs, and samples) before flashing.</li>
       <li>Download the official unmodified <b>Circuit Tracks 1.2.1 (build 4486)</b> firmware from Novation: <a href="https://components.novationmusic.com/api/v2/firmwares/168/file" target="_blank" rel="noopener noreferrer">circuittracks-firmware-4486.syx</a> (direct Novation Components link, <code>432,961 bytes</code>) or via <a href="https://components.novationmusic.com/" target="_blank" rel="noopener noreferrer">Novation Components</a>.</li>
       <li>Close Novation Components and any DAW or MIDI application (on Windows, a MIDI port can only be opened by one app at a time).</li>
       <li>Connect the Circuit Tracks directly via USB and <b>power it on in bootloader mode: hold Scales + Preset + Note while turning it on</b>. Do not unplug power or USB during transfer.</li>
       <li>Use Chrome or Edge (Web MIDI with SysEx support).</li>
-      <li><b>Recovery / Revert to Stock:</b> If needed, unplug USB, hold Power for 15–30 s, hold <b>Scales + Preset + Note</b> while turning it on, then choose <b>Official Stock 1.2.1</b> in Step 2 below (or use Novation Components).</li>
+      <li><b>Recovery / Revert to Stock:</b> If needed, unplug USB, hold Power for 15–30 s, hold <b>Scales + Preset + Note</b> while turning it on, then choose <b>Official Stock 1.2.1</b> in Step 2 above (or use Novation Components).</li>
     </ol>
-  </section>
+  </details>
 
-  <section id="dropZone">
-    <h2>1 · Select Official Novation Firmware (1.2.1 build 4486)</h2>
-    <div class="links" style="margin:0 0 10px">
-      <a class="lbtn pri" href="https://components.novationmusic.com/api/v2/firmwares/168/file" target="_blank" rel="noopener noreferrer">Download circuittracks-firmware-4486.syx (Novation)</a>
-      <a class="lbtn" href="https://components.novationmusic.com/" target="_blank" rel="noopener noreferrer">Open Novation Components</a>
-    </div>
-    <input type="file" id="file" accept=".syx,.bin">
-    <div id="fileInfo" class="mono" style="margin-top:8px">Waiting for unmodified <code>circuittracks-firmware-4486.syx</code> (expected SHA-256 <code>__STOCK_SYX__</code>).</div>
-  </section>
+  <div class="links-row">
+    <a href="https://components.novationmusic.com/api/v2/firmwares/168/file" target="_blank" rel="noopener noreferrer">Download Official 4486 .syx</a><span class="sep">·</span>
+    <a href="https://components.novationmusic.com/" target="_blank" rel="noopener noreferrer">Novation Components</a><span class="sep">·</span>
+    <a href="https://pichenettes.github.io/mutable-instruments-documentation/modules/warps/manual/" target="_blank" rel="noopener noreferrer">Warps Official Manual</a><span class="sep">·</span>
+    <a href="https://mqtthiqs.github.io/parasites/warps.html" target="_blank" rel="noopener noreferrer">Warps Parasites Manual</a><span class="sep">·</span>
+    <a href="https://www.ericasynths.lv/media/LXR_manual.pdf" target="_blank" rel="noopener noreferrer">LXR-02 Manual (PDF)</a><span class="sep">·</span>
+    <a href="https://www.ericasynths.lv/shop/standalone-instruments-1/drum-synthesizer-lxr-02/" target="_blank" rel="noopener noreferrer">LXR-02 Product Page</a><span class="sep">·</span>
+    <a href="manual.html">Mod User Manual</a><span class="sep">·</span>
+    <a href="ct_live.html">Live Knob Monitor</a>
+  </div>
 
-  <section>
-    <h2>2 · Target Firmware &amp; Local Patch Verification</h2>
-    <select id="ver"></select>
-    <p id="verDesc" class="dim" style="margin:8px 0 6px"></p>
-    <div id="verInfo" class="mono" style="margin-top:6px"></div>
-    <div class="row" style="margin-top:10px">
-      <button type="button" id="btnDownload" class="sec" disabled>Save Patched .syx (Personal Backup)</button>
-      <span class="dim">For personal backup only — do not redistribute modified Novation firmware.</span>
-    </div>
-    <label id="ackRow" class="row" style="margin-top:10px;align-items:flex-start"><input type="checkbox" id="ack" style="margin-top:3px"><span>I have backed up my microSD card (projects, packs, and samples).</span></label>
-    <details>
-      <summary>Patch format &amp; legal audit details</summary>
-      <div id="auditInfo" class="mono" style="margin-top:6px"></div>
-    </details>
-  </section>
-
-  <section>
-    <h2>3 · MIDI Connection</h2>
-    <div class="row"><button id="btnMidi">Allow MIDI Access</button><span id="midiState" class="warn">no access</span></div>
-    <p>Output to Circuit Tracks</p><select id="outSel"></select>
-    <p>Input from Circuit Tracks</p><select id="inSel"></select>
-    <div class="row" style="margin-top:10px"><button id="btnId" disabled>Identify Device</button><span id="idState"></span></div>
-  </section>
-
-  <section>
-    <h2>4 · Flash Firmware</h2>
-    <p id="modeNote" class="warn">Click "Identify Device": firmware is only sent when the device is in bootloader mode.</p>
-    <label><input type="checkbox" id="anyMode"> Send even if the device is running normal firmware (not recommended: update may not install)</label>
-    <div class="row" style="margin-top:8px"><button id="btnSend" disabled>Send Firmware</button><button id="btnAbort" disabled>Cancel</button></div>
-    <div class="row" style="margin-top:8px"><progress id="prog" value="0" max="100" style="flex:1"></progress><span id="progText" class="mono">0%</span></div>
-    <p id="phase" class="warn"></p>
-    <p class="dim" style="margin:6px 0 0">While sending, the Circuit Tracks asks for confirmation: press <b>Play</b> on the unit. After flashing &amp; rebooting, open <a href="ct_live.html"><b>ct_live.html</b></a> for live SVG knob telemetry &amp; touch control, or check <a href="manual.html"><b>manual.html</b></a>.</p>
-  </section>
-
-  <section>
-    <h2>Transfer Log</h2>
-    <div id="log" class="mono"></div>
-  </section>
-
-  <p class="dim">Not affiliated with Novation. Circuit Tracks, Components, and Novation are trademarks of Focusrite Audio Engineering Ltd. Synth 1 incorporates Mutable Instruments Warps (Parasites / MIT). MIDI Thru routing, Ch16 CC27 fix, Web-MIDI pull protocol, and client-side patcher design follow Circuit Hacks.</p>
+  <p class="foot">Not affiliated with Novation. Circuit Tracks, Components, and Novation are trademarks of Focusrite Audio Engineering Ltd. Synth 1 incorporates Mutable Instruments Warps (Parasites / MIT). MIDI Thru routing, Ch16 CC27 fix, Web-MIDI pull protocol, and client-side patcher design follow Circuit Hacks.</p>
 </main>
 <script>
 "use strict";
@@ -947,12 +1300,6 @@ function refreshAuditDetails() {
 }
 refreshAuditDetails();
 
-function needsAck() { return $("ver").value !== "STOCK"; }
-function updateAckVisibility() {
-  const show = needsAck();
-  $("ackRow").style.display = show ? "flex" : "none";
-}
-
 function updateDownloadBtn() {
   $("btnDownload").disabled = !(preparedSyx && preparedName && !xfer && $("ver").value !== "STOCK");
 }
@@ -961,16 +1308,14 @@ function modeOk() { return devMode === "bootloader" || $("anyMode").checked; }
 function showMode() {
   const n = $("modeNote");
   if (devMode === "bootloader") { n.textContent = "Device in bootloader mode: ready to send."; n.className = "ok"; }
-  else if (devMode) { n.textContent = `Device is in ${devMode} mode: power it off and turn it back on while holding Scales + Preset + Note, then click "Identify Device".`; n.className = "warn"; }
-  else { n.textContent = "Click \"Identify Device\": firmware is only sent when the device is in bootloader mode."; n.className = "warn"; }
+  else if (devMode) { n.textContent = `Device is in ${devMode} mode: power it off and turn it back on while holding Scales + Preset + Note, then click "Allow MIDI Access".`; n.className = "warn"; }
+  else { n.textContent = "Click \"Allow MIDI Access\": firmware is only sent when the device is in bootloader mode."; n.className = "warn"; }
   updateSend();
 }
 
 function updateSend() {
-  updateAckVisibility();
   updateDownloadBtn();
-  const ackOk = !needsAck() || $("ack").checked;
-  $("btnSend").disabled = !(packets && outPort() && inPort() && !xfer && !idPending && modeOk() && ackOk);
+  $("btnSend").disabled = !(packets && outPort() && inPort() && !xfer && !idPending && modeOk());
 }
 
 function renderTargetPreview() {
@@ -1092,10 +1437,8 @@ $("file").onchange = () => { void handleStockFile($("file").files[0]); };
 }
 
 $("ver").onchange = () => {
-  $("ack").checked = false;
   void prepare();
 };
-$("ack").onchange = updateSend;
 $("anyMode").onchange = updateSend;
 
 $("btnDownload").onclick = () => {
@@ -1133,9 +1476,10 @@ function dropMidi(msg) {
   midi = null;
   devMode = null;
   for (const id of ["outSel", "inSel"]) $(id).innerHTML = "";
-  $("btnId").disabled = true;
+  $("idState").textContent = "";
+  $("idState").className = "status dim";
   $("midiState").textContent = msg;
-  $("midiState").className = "warn";
+  $("midiState").className = "status warn";
   $("btnMidi").disabled = false;
   showMode();
 }
@@ -1157,14 +1501,21 @@ window.addEventListener("beforeunload", e => {
 
 $("btnMidi").onclick = async () => {
   if (midi) releaseAll();
+  devMode = null;
+  $("idState").textContent = "";
   try { midi = await navigator.requestMIDIAccess({ sysex: true }); }
-  catch (e) { $("midiState").textContent = "access denied: " + e.message; $("midiState").className = "bad"; return; }
-  $("midiState").textContent = "access granted"; $("midiState").className = "ok";
+  catch (e) { $("midiState").textContent = "access denied: " + e.message; $("midiState").className = "status bad"; showMode(); return; }
+  $("midiState").textContent = "access granted"; $("midiState").className = "status ok";
   log(`MIDI: access granted, ${midi.inputs.size} inputs and ${midi.outputs.size} outputs: ` + [...midi.inputs.values(), ...midi.outputs.values()].map(p => `"${p.name}"`).join(", "));
   midi.onstatechange = onState;
   fillPorts();
-  $("btnId").disabled = false;
-  updateSend();
+  showMode();
+  if (outPort() && inPort()) {
+    identifyDevice();
+  } else {
+    $("idState").textContent = "no MIDI ports found";
+    $("idState").className = "status warn";
+  }
 };
 
 let portsTimer = null;
@@ -1221,25 +1572,25 @@ function idDone(msg, cls) {
   inp.removeEventListener("midimessage", h);
   closePort(inp);
   closePort(out);
-  if (msg) { $("idState").textContent = msg; $("idState").className = cls; }
+  if (msg) { $("idState").textContent = msg; $("idState").className = cls ? "status " + cls : "status dim"; }
   updateSend();
 }
 
-$("btnId").onclick = () => {
+function identifyDevice() {
   const out = outPort(), inp = inPort();
   if (!out || !inp || idPending || xfer) return;
-  $("idState").textContent = "waiting for reply…";
-  $("idState").className = "";
+  $("idState").textContent = "identifying…";
+  $("idState").className = "status warn";
   function h(ev) {
     const d = ev.data;
     if (d.length === 17 && d[0] === 0xF0 && d[1] === 0x7E && d[3] === 0x06 && d[4] === 0x02) {
-      const mode = d[8] === 1 ? "firmware" : d[8] === 17 ? "bootloader" : "mode " + d[8];
-      const build = (d[8] === 1 && d[14] === 0x23 && d[15] === 0x78) ? "4486 (A36 USB Audio)" : (d[14] * 128 + d[15]);
-      const isTracks = d[5] === 0x00 && d[6] === 0x20 && d[7] === 0x29;
+      const isTracks = d[5] === 0x00 && d[6] === 0x20 && d[7] === 0x29 && d[9] === 0x64;
+      const mode = !isTracks ? "not Circuit Tracks" : d[8] === 1 ? "firmware" : d[8] === 17 ? "bootloader" : "mode " + d[8];
+      const build = (isTracks && d[8] === 1 && d[14] === 0x23 && d[15] === 0x78) ? "4486 (A36 USB Audio)" : (d[14] * 128 + d[15]);
       log("Identity: " + hex(d));
       devMode = mode;
       showMode();
-      idDone(`${isTracks ? "Novation" : "Unknown"} · pid ${hex(d.slice(8, 10))} · ${mode} · build ${build}`, isTracks ? "ok" : "warn");
+      idDone(`${isTracks ? "Novation" : "Unknown"} · pid ${hex(d.slice(8, 10))} · ${mode} · build ${build}`, isTracks && mode === "bootloader" ? "ok" : "warn");
     }
   }
   idPending = { inp, out, h, t: setTimeout(() => idDone("no response", "bad"), 2000) };
@@ -1247,7 +1598,7 @@ $("btnId").onclick = () => {
   openPorts(inp, out)
     .then(() => { if (idPending && idPending.h === h) out.send([0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]); })
     .catch(e => idDone("could not open port: " + e.message, "bad"));
-};
+}
 
 // ---------- Pull-protocol Web-MIDI Firmware Transfer (Novation Components protocol)
 const STATUS = {
@@ -1274,8 +1625,10 @@ $("btnAbort").onclick = () => finish("cancelled by user (device will discard inc
 function setUiLocked(locked) {
   $("btnAbort").disabled = !locked;
   $("file").disabled = locked;
+  const dz = $("dropZone");
+  if (dz && dz.classList) dz.classList.toggle("locked", locked);
   $("ver").disabled = locked;
-  $("ack").disabled = locked;
+  $("btnMidi").disabled = locked;
   $("anyMode").disabled = locked;
 }
 
@@ -1362,10 +1715,16 @@ function finish(msg, cls) {
   showMode();
 }
 
-$("outSel").onchange = $("inSel").onchange = () => { devMode = null; showMode(); };
+$("outSel").onchange = $("inSel").onchange = () => {
+  if (idPending) idDone("", "");
+  devMode = null;
+  $("idState").textContent = "";
+  showMode();
+  if (outPort() && inPort() && !xfer) identifyDevice();
+};
 if (!navigator.requestMIDIAccess) {
   $("midiState").textContent = "this browser does not support Web MIDI: please use Chrome or Edge";
-  $("midiState").className = "bad";
+  $("midiState").className = "status bad";
 }
 renderTargetPreview();
 updateSend();

@@ -6,66 +6,63 @@
   <title>Dual-Drums — Native DSP56300 Dual Engine Mod for Circuit Tracks</title>
   <style>
     :root {
-      --bg: #07090d;
-      --bg-elev: #0d1118;
-      --surface: rgba(18, 24, 35, 0.72);
-      --surface-solid: #121823;
-      --surface-hover: #182030;
-      --border: rgba(148, 163, 184, 0.14);
-      --border-strong: rgba(148, 163, 184, 0.28);
-      --text: #f1f5f9;
-      --text-soft: #cbd5e1;
-      --muted: #8b9bb4;
+      --bg: #111214;
+      --bg-elev: #121316;
+      --surface: #181a1e;
+      --surface-solid: #181a1e;
+      --surface-hover: #1f2228;
+      --border: #262930;
+      --border-strong: #343942;
+      --text: #f4f4f5;
+      --text-soft: #d4d7de;
+      --muted: #a1a7b3;
+      --dim: #7c828f;
+      --acc: #ff5500;
+      --acc-hi: #ff6a1f;
+      --acc-dim: rgba(255, 85, 0, 0.12);
       --cyan: #22d3ee;
-      --cyan-dim: rgba(34, 211, 238, 0.12);
-      --amber: #f59e0b;
-      --amber-dim: rgba(245, 158, 11, 0.12);
+      --cyan-dim: rgba(34, 211, 238, 0.10);
+      --amber: #fbbf24;
+      --amber-dim: rgba(251, 191, 36, 0.10);
       --green: #34d399;
-      --green-dim: rgba(52, 211, 153, 0.12);
-      --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
-      --sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      --radius: 14px;
-      --radius-sm: 8px;
+      --green-dim: rgba(52, 211, 153, 0.10);
+      --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --radius: 6px;
+      --radius-sm: 5px;
     }
 
     * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
+    html { scroll-behavior: smooth; color-scheme: dark; }
 
     body {
       margin: 0;
       font-family: var(--sans);
+      font-size: 15px;
       color: var(--text);
       background-color: var(--bg);
-      background-image:
-        radial-gradient(ellipse 80% 50% at 50% -15%, rgba(34, 211, 238, 0.14), transparent 70%),
-        radial-gradient(ellipse 55% 40% at 88% 12%, rgba(245, 158, 11, 0.09), transparent 65%),
-        linear-gradient(rgba(148, 163, 184, 0.03) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(148, 163, 184, 0.03) 1px, transparent 1px);
-      background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
       line-height: 1.6;
       -webkit-font-smoothing: antialiased;
     }
 
-    a { color: var(--cyan); text-decoration: none; }
-    a:hover { text-decoration: underline; }
+    a { color: var(--text); text-decoration: underline; text-decoration-color: #464c59; text-underline-offset: 3px; }
+    a:hover { color: #fff; text-decoration-color: var(--acc); }
 
     code, pre { font-family: var(--mono); }
     code {
       font-size: 0.86em;
-      background: rgba(148, 163, 184, 0.12);
-      color: #e2e8f0;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
       padding: 0.15em 0.42em;
-      border-radius: 5px;
+      border-radius: 4px;
     }
 
-    /* Sticky Top Nav */
+    /* Clean Solid Top Nav */
     .topbar {
       position: sticky;
       top: 0;
       z-index: 50;
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-      background: rgba(7, 9, 13, 0.78);
+      background: var(--bg);
       border-bottom: 1px solid var(--border);
     }
 
@@ -93,8 +90,7 @@
       width: 10px;
       height: 10px;
       border-radius: 50%;
-      background: linear-gradient(135deg, var(--cyan), var(--amber));
-      box-shadow: 0 0 12px rgba(34, 211, 238, 0.7);
+      background: var(--acc);
     }
 
     .nav-links {
@@ -104,7 +100,7 @@
       font-size: 0.9rem;
     }
 
-    .nav-links a { color: var(--muted); transition: color 0.15s; }
+    .nav-links a { color: var(--muted); text-decoration: none; transition: color 0.15s; }
     .nav-links a:hover { color: var(--text); text-decoration: none; }
 
     .btn {
@@ -112,36 +108,33 @@
       align-items: center;
       justify-content: center;
       gap: 0.5rem;
-      padding: 0.68rem 1.2rem;
-      border-radius: 9px;
-      font-size: 0.92rem;
+      padding: 0.65rem 1.15rem;
+      border-radius: var(--radius-sm);
+      font-size: 0.9rem;
       font-weight: 600;
       border: 1px solid transparent;
       cursor: pointer;
-      transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+      transition: background 0.12s ease, border-color 0.12s ease;
       text-decoration: none !important;
     }
 
-    .btn:active { transform: translateY(1px); }
-
     .btn-primary {
-      background: linear-gradient(135deg, #06b6d4, #22d3ee);
-      color: #041218;
-      box-shadow: 0 0 24px rgba(34, 211, 238, 0.25);
+      background: var(--acc);
+      color: #0e0f11;
     }
     .btn-primary:hover {
-      box-shadow: 0 0 30px rgba(34, 211, 238, 0.42);
-      filter: brightness(1.05);
+      background: var(--acc-hi);
+      color: #0e0f11;
     }
 
     .btn-secondary {
-      background: var(--surface-solid);
+      background: transparent;
       color: var(--text);
       border-color: var(--border-strong);
     }
     .btn-secondary:hover {
-      background: var(--surface-hover);
-      border-color: rgba(148, 163, 184, 0.45);
+      background: #23262d;
+      border-color: #464c59;
     }
 
     .btn-sm { padding: 0.45rem 0.9rem; font-size: 0.84rem; }
@@ -170,16 +163,16 @@
       align-items: center;
       gap: 0.4rem;
       font-family: var(--mono);
-      font-size: 0.76rem;
-      padding: 0.28rem 0.68rem;
-      border-radius: 999px;
+      font-size: 0.75rem;
+      padding: 0.25rem 0.62rem;
+      border-radius: 4px;
       border: 1px solid var(--border);
-      background: rgba(18, 24, 35, 0.85);
-      color: var(--text-soft);
+      background: var(--bg-elev);
+      color: var(--muted);
     }
 
     .pill.cyan { border-color: rgba(34, 211, 238, 0.35); color: var(--cyan); background: var(--cyan-dim); }
-    .pill.amber { border-color: rgba(245, 158, 11, 0.35); color: var(--amber); background: var(--amber-dim); }
+    .pill.amber { border-color: rgba(251, 191, 36, 0.35); color: var(--amber); background: var(--amber-dim); }
     .pill.green { border-color: rgba(52, 211, 153, 0.35); color: var(--green); background: var(--green-dim); }
 
     h1 {
@@ -188,13 +181,11 @@
       line-height: 1.08;
       letter-spacing: -0.03em;
       max-width: 18ch;
+      color: var(--text);
     }
 
     .gradient-text {
-      background: linear-gradient(110deg, #ffffff 15%, #67e8f9 62%, #fbbf24 100%);
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
+      color: var(--text);
     }
 
     .hero-lead {
@@ -257,10 +248,10 @@
 
     .eyebrow {
       font-family: var(--mono);
-      font-size: 0.76rem;
+      font-size: 0.75rem;
       text-transform: uppercase;
-      letter-spacing: 0.1em;
-      color: var(--cyan);
+      letter-spacing: 0.08em;
+      color: var(--acc);
       margin-bottom: 0.35rem;
     }
 
@@ -295,17 +286,16 @@
       padding: 1.4rem;
       color: inherit;
       text-decoration: none !important;
-      transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+      transition: border-color 0.14s ease, background 0.14s ease;
     }
 
     .tool-card:hover {
-      transform: translateY(-2px);
-      border-color: rgba(34, 211, 238, 0.45);
+      border-color: var(--acc);
       background: var(--surface-hover);
     }
 
-    .tool-card.amber:hover { border-color: rgba(245, 158, 11, 0.45); }
-    .tool-card.green:hover { border-color: rgba(52, 211, 153, 0.45); }
+    .tool-card.amber:hover { border-color: var(--amber); }
+    .tool-card.green:hover { border-color: var(--green); }
 
     .tool-top {
       display: flex;
@@ -315,28 +305,28 @@
     }
 
     .tool-icon {
-      width: 38px;
-      height: 38px;
-      border-radius: 10px;
+      width: 36px;
+      height: 36px;
+      border-radius: 5px;
       display: grid;
       place-items: center;
       font-family: var(--mono);
-      font-size: 1.05rem;
-      background: var(--cyan-dim);
-      color: var(--cyan);
-      border: 1px solid rgba(34, 211, 238, 0.25);
+      font-size: 1rem;
+      background: var(--bg-elev);
+      color: var(--acc);
+      border: 1px solid var(--border);
     }
 
     .tool-card.amber .tool-icon {
-      background: var(--amber-dim);
+      background: var(--bg-elev);
       color: var(--amber);
-      border-color: rgba(245, 158, 11, 0.25);
+      border-color: var(--border);
     }
 
     .tool-card.green .tool-icon {
-      background: var(--green-dim);
+      background: var(--bg-elev);
       color: var(--green);
-      border-color: rgba(52, 211, 153, 0.25);
+      border-color: var(--border);
     }
 
     .tool-card h3 {
@@ -354,7 +344,7 @@
     .tool-cta {
       font-size: 0.86rem;
       font-weight: 600;
-      color: var(--cyan);
+      color: var(--acc);
       display: inline-flex;
       align-items: center;
       gap: 0.35rem;
@@ -383,12 +373,12 @@
       content: "";
       position: absolute;
       inset: 0 0 auto 0;
-      height: 3px;
-      background: linear-gradient(90deg, var(--cyan), transparent);
+      height: 2px;
+      background: var(--cyan);
     }
 
     .engine-card.lxr::before {
-      background: linear-gradient(90deg, var(--amber), transparent);
+      background: var(--amber);
     }
 
     .engine-tag {
@@ -425,8 +415,8 @@
       font-family: var(--mono);
       font-size: 0.74rem;
       padding: 0.22rem 0.55rem;
-      border-radius: 6px;
-      background: rgba(148, 163, 184, 0.08);
+      border-radius: 4px;
+      background: var(--bg-elev);
       border: 1px solid var(--border);
       color: var(--text-soft);
     }
@@ -458,15 +448,15 @@
     }
 
     .step-num {
-      font-family: var(--mono);
-      font-size: 0.78rem;
+      font-family: var(--sans);
+      font-size: 0.8rem;
       font-weight: 700;
-      color: var(--cyan);
-      background: var(--cyan-dim);
-      border: 1px solid rgba(34, 211, 238, 0.25);
-      width: 28px;
-      height: 28px;
-      border-radius: 8px;
+      color: #0e0f11;
+      background: var(--acc);
+      border: 0;
+      width: 24px;
+      height: 24px;
+      border-radius: 4px;
       display: grid;
       place-items: center;
       margin-bottom: 0.85rem;
@@ -523,7 +513,7 @@
     }
 
     th {
-      background: rgba(148, 163, 184, 0.06);
+      background: var(--bg-elev);
       color: var(--muted);
       font-size: 0.78rem;
       text-transform: uppercase;
@@ -538,8 +528,9 @@
       font-family: var(--mono);
       font-size: 0.76rem;
       padding: 0.14rem 0.45rem;
-      border-radius: 5px;
-      background: rgba(148, 163, 184, 0.12);
+      border-radius: 4px;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
       color: var(--text);
       margin-right: 0.25rem;
     }
@@ -593,7 +584,7 @@
     summary::after {
       content: "+";
       font-family: var(--mono);
-      color: var(--cyan);
+      color: var(--acc);
       font-size: 1.15rem;
     }
     details[open] summary::after { content: "−"; }
@@ -646,9 +637,9 @@
       overflow-x: auto;
     }
     .fx-pad {
-      background: rgba(15, 23, 42, 0.72);
+      background: var(--bg-elev);
       border: 1px solid var(--border);
-      border-radius: 9px;
+      border-radius: 5px;
       padding: 0.65rem 0.5rem;
       text-align: center;
       font-size: 0.78rem;
@@ -689,31 +680,31 @@
 
     pre {
       margin: 0;
-      background: #05070b;
+      background: var(--bg-elev);
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 1.15rem 1.25rem;
       overflow-x: auto;
       font-size: 0.83rem;
       line-height: 1.55;
-      color: #cfe0f5;
+      color: var(--text-soft);
     }
 
     .copy-btn {
       position: absolute;
       top: 0.65rem;
       right: 0.65rem;
-      background: rgba(30, 41, 59, 0.85);
+      background: #23262d;
       border: 1px solid var(--border-strong);
       color: var(--text-soft);
       font-family: var(--mono);
       font-size: 0.74rem;
       padding: 0.28rem 0.6rem;
-      border-radius: 6px;
+      border-radius: 4px;
       cursor: pointer;
     }
 
-    .copy-btn:hover { color: var(--text); border-color: var(--cyan); }
+    .copy-btn:hover { color: var(--text); border-color: var(--acc); }
 
     .hash-inline {
       display: inline-flex;
@@ -729,10 +720,10 @@
       font-family: var(--mono);
       font-size: 0.72rem;
       padding: 0.14rem 0.45rem;
-      border-radius: 5px;
+      border-radius: 4px;
       cursor: pointer;
     }
-    .hash-copy:hover { color: var(--cyan); border-color: var(--cyan); }
+    .hash-copy:hover { color: var(--acc); border-color: var(--acc); }
 
     /* Footer */
     footer {
@@ -803,14 +794,14 @@
     <!-- HERO -->
     <section class="hero">
       <div class="pill-row">
-        <span class="pill cyan">v5.2.149 · WAFFF / S4B4C</span>
+        <span class="pill cyan">v5.2.152 · WB52B / S6324</span>
         <span class="pill">Novation Circuit Tracks 1.2.1 (build 4486)</span>
         <span class="pill green">Zero Stock Firmware Bytes</span>
       </div>
       <h1><span class="gradient-text">Dual Native DSP Engines</span> + Master FX.</h1>
       <p class="hero-lead">
         Run <strong>Mutable Instruments Warps (Parasites)</strong>, <strong>Erica Synths LXR-02</strong>, and <strong>7 One-Pad Master Performance FX</strong> directly inside Core 0 DSP56300 P-RAM—while preserving stock <strong>PCM Drums 1–4</strong>, <strong>MIDI Tracks 1–2</strong>, sequences, stock Master Reverb/Delay, and factory packs.
-        Prefer the original synth? The patcher also offers a <strong>Stock Synth 1</strong> build (<code>S4B4C</code>): Synth 1 stays <strong>100% stock Novation Nova Poly</strong> while Synth 2 LXR-02 and the Master FX are unchanged.
+        Prefer the original synth? The patcher also offers a <strong>Stock Synth 1</strong> build (<code>S6324</code>): Synth 1 stays <strong>100% stock Novation Nova Poly</strong> while Synth 2 LXR-02 and the Master FX are unchanged.
       </p>
 
       <div class="hero-actions">
@@ -943,7 +934,7 @@
         </article>
       </div>
 
-      <p class="section-sub" style="margin-top:1.1rem">Prefer original Synths? The patcher also builds a <strong>Stock Synth 1</strong> variant (marker <code>S4B4C</code>, file <code>circuittracks-4486-STOCK-S1-LXR.syx</code>): Synth 1 stays <strong>100% stock Novation Nova Poly</strong> — unchanged DSP, wavetables, knobs, octave buttons, Note View, factory/user packs, presets, MIDI CC &amp; mixer — while Synth 2 LXR-02, the Stock Drum 1–4 bottom-row controls (K1/K3/K5), and the 7 Master Performance FX are identical in workflow to the recommended Warps build (<code>WAFFF</code>), with Pad 31 driving Circuit Tracks' own stock Delay send throw.</p>
+      <p class="section-sub" style="margin-top:1.1rem">Prefer original Synths? The patcher also builds a <strong>Stock Synth 1</strong> variant (marker <code>S6324</code>, file <code>circuittracks-4486-STOCK-S1-LXR.syx</code>): Synth 1 stays <strong>100% stock Novation Nova Poly</strong> — unchanged DSP, wavetables, knobs, octave buttons, Note View, factory/user packs, presets, MIDI CC &amp; mixer — while Synth 2 LXR-02, the Stock Drum 1–4 bottom-row controls (K1/K3/K5), and the 7 Master Performance FX are identical in workflow to the recommended Warps build (<code>WB52B</code>), with Pad 31 driving Circuit Tracks' own stock Delay send throw.</p>
     </section>
 
     <!-- MASTER PERFORMANCE FX -->
@@ -974,7 +965,7 @@
         </div>
         <div class="mini-card">
           <h4>Series Filter, Gate &amp; Dub Echo (29–31)</h4>
-          <p>Stack <strong>Resonant HP12 Sweep</strong> (Orange, <code>41 Hz → 2.8 kHz</code>), <strong>Chopper Gate 1/16</strong> (Green), and <strong>Dub Echo Throw</strong> (Yellow): a tempo-synced dotted-1/8 tape echo (<code>X:$74000..$77FFF</code>, 682.67 ms, LP/HP feedback) on <code>WAFFF</code>, or a <strong>Stock Delay Send Throw</strong> across all 8 tracks on <code>S4B4C</code>.</p>
+          <p>Stack <strong>Resonant HP12 Sweep</strong> (Orange, <code>41 Hz → 2.8 kHz</code>), <strong>Chopper Gate 1/16</strong> (Green), and <strong>Dub Echo Throw</strong> (Yellow): a tempo-synced dotted-1/8 tape echo (<code>X:$74000..$77FFF</code>, 682.67 ms, LP/HP feedback) on <code>WB52B</code>, or a <strong>Stock Delay Send Throw</strong> across all 8 tracks on <code>S6324</code>.</p>
         </div>
         <div class="mini-card">
           <h4>Momentary, Shift-Latch &amp; LED Key</h4>
@@ -1001,7 +992,7 @@
         <div class="step-card">
           <div class="step-num">02</div>
           <h3>Patch Locally</h3>
-          <p>Open the <a href="ct_uploader.html">Firmware Patcher &amp; Flasher</a> in Chrome or Edge, load your stock file, and select <strong>v5.2.149</strong> — either <strong>Warps Parasites + LXR-02</strong> (<code>WAFFF</code>, recommended) or <strong>Stock Synth 1 + LXR-02</strong> (<code>S4B4C</code>) — or <strong>STOCK</strong> to revert.</p>
+          <p>Open the <a href="ct_uploader.html">Firmware Patcher &amp; Flasher</a> in Chrome or Edge, load your stock file, and select <strong>v5.2.152</strong> — either <strong>Warps Parasites + LXR-02</strong> (<code>WB52B</code>, recommended) or <strong>Stock Synth 1 + LXR-02</strong> (<code>S6324</code>) — or <strong>STOCK</strong> to revert.</p>
         </div>
         <div class="step-card">
           <div class="step-num">03</div>
@@ -1128,10 +1119,11 @@
       </div>
 
       <details>
-        <summary>View Engineering Changelog (v5.1.5 – v5.2.149)</summary>
+        <summary>View Engineering Changelog (v5.1.5 – v5.2.152)</summary>
         <ul class="changelog-list">
+          <li><strong>v5.2.152 — DSP &amp; Flash Space Optimization (both builds):</strong> Loopified the Core 0 USB Audio stereo packer (<code>1,374 w</code> → <code>319 w</code>, saving <strong>1,055 DSP56300 P-RAM words</strong> and <strong>3,165 B Flash</strong>, bit-exact across all 28 slots) and relocated USB Audio A36 (<code>17,773 B</code> + <code>288 B</code> diag) into the dead stock DSP0 ROM hole (<code>0x080101F0..0x08018110</code>), freeing <strong>21,232 B</strong> at the flash tail plus <strong>14,480 B</strong> remaining in the hole.</li>
           <li><strong>v5.2.149 — MSD / Easy Start OFF by default (both builds):</strong> Moves the MSD setting flag from stock <code>SetupStore</code> word 2 bit 17 to unused bit 19 (<code>0x80000</code>), so MIDI + USB Audio work immediately after flashing without touching Advanced Setup. <code>Shift + Power → Note</code> still toggles MSD ON/OFF normally and leaves stock bit 17 untouched.</li>
-          <li><strong>v5.2.148 — A36 48 kHz Stereo USB Audio Out (both builds):</strong> Integrates MIT-licensed <code>CIRCUIT-AUDIO-HACKS</code> A36 UAC1 stereo audio capture alongside USB-MIDI (<code>Circuit Trk</code>, 48 kHz 16-bit stereo input in DAWs). Core 0 capture ring relocated to <code>X:$3740..$3B43</code> &amp; <code>X:$3C10..$3CEB</code> (<code>1,379 w</code>) with clean bulk-transfer yielding.</li>
+          <li><strong>v5.2.148 — A36 48 kHz Stereo USB Audio Out (both builds):</strong> Integrates MIT-licensed <code>CIRCUIT-AUDIO-HACKS</code> A36 UAC1 stereo audio capture alongside USB-MIDI (<code>Circuit Trk</code>, 48 kHz 16-bit stereo input in DAWs). Core 0 capture ring relocated to <code>X:$3740..$3B43</code> &amp; <code>X:$3C10..$3CEB</code> with clean bulk-transfer yielding.</li>
           <li><strong>v5.2.147 — Motion Recording fix &amp; DSP/RAM optimization:</strong> Fixes Synth 1 &amp; Synth 2 <code>Rec + Play</code> knob automation recording and Step-Hold Parameter Locks to match stock <code>SynthMacroView</code> / <code>AutomationManager</code> routing cleanly, and trims Core 0 DSP / C engine footprint to fit USB Audio.</li>
           <li><strong>v5.2.138 — Stock-style Motion Sequencing (Rec + Play, Step-Hold Parameter Locks &amp; Clear + Knob) on Synth 1 &amp; Synth 2:</strong> Restores native pattern automation recording, playback, and 40-tick Clear+Knob erasing for Warps (<code>W2F47</code>) and LXR-02 (both builds; Stock Synth 1 remains untouched in <code>S73A2</code>) via <code>c_knob_drum</code> and the <code>0x0805C120</code> playback router hook. Each of the 8 stock automation lanes binds to its recorded <code>(page, voice, shift)</code> target, stores raw 7-bit values, replays smoothly even after changing pages or drum pads, and persists in <code>WL51</code> projects (<code>'AM'</code> tail).</li>
           <li><strong>v5.2.137 — Chopper Gate 1/16 hardware fix &amp; Drum 1–4 K1/K3/K5 hardware controls:</strong> Fixes Chopper Gate 1/16 on hardware by removing <code>Tcc</code> (<code>tge</code>) from <code>LA-1</code> of the <code>DO</code> loop, replacing all 10 <code>mpysu</code> opcodes with signed <code>mpy y0,x0,a</code>, and using explicit 24-bit <code>and #&gt;$20/$10/$07,a</code>. Adds bottom-row hardware controls on Stock Drum 1–4 Track View (both builds): <strong>K1 Pad Volume</strong> (Orange LED, stock Drum Level), <strong>K3 Sample Start</strong> (Cyan LED), and <strong>K5 Sample End</strong> (Purple LED) via a non-destructive Core 0 DSP hook at <code>P:$20D7</code> (<code>X:$3730..$3737</code>, leaving stock <code>X:$00A3</code>/<code>X:$1D8D</code> sample tables untouched across all 64 samples and Sample Flip), with Shift fine-stepping, <code>ct_live.html</code> sync, and <code>WL51</code> persistence.</li>
@@ -1159,29 +1151,29 @@
       <div class="section-head">
         <div>
           <div class="eyebrow">Verification &amp; Source</div>
-          <h2>Build Metadata (<code>v5.2.149</code> / <code>WAFFF</code> + <code>S4B4C</code>) &amp; Source Audit</h2>
+          <h2>Build Metadata (<code>v5.2.152</code> / <code>WB52B</code> + <code>S6324</code>) &amp; Source Audit</h2>
         </div>
       </div>
 
       <div class="meter-card">
         <div class="meter-head">
-          <strong>Core 0 DSP56300 P-RAM Utilization — Warps Build (WAFFF)</strong>
-          <code>16,313 / 16,384 words (99.6% · +815 w Perf FX @ P:$22A3..$25D1 · +76 w Drum SE · +1,379 w USB Audio)</code>
+          <strong>Core 0 DSP56300 P-RAM Utilization — Warps Build (WB52B)</strong>
+          <code>15,258 / 16,384 words (93.1% · +815 w Perf FX @ P:$22A3..$25D1 · +76 w Drum SE · +324 w USB Audio)</code>
         </div>
         <div class="meter-bar" role="img" aria-label="DSP56300 P-RAM usage bar">
           <div class="meter-seg-stock" title="Stock DSP56300 Core (~10,092 w)"></div>
-          <div class="meter-seg-pfx" title="Master Performance FX + Drum SE + USB Audio: 2,270 words"></div>
+          <div class="meter-seg-pfx" title="Master Performance FX + Drum SE + USB Audio: 1,215 words"></div>
           <div class="meter-seg-warps" title="Warps: 2,333 words"></div>
           <div class="meter-seg-lxr" title="LXR-02: 1,618 words"></div>
         </div>
         <div class="meter-legend">
           <span><span class="dot" style="background:#475569"></span>Stock Core (10,092 w)</span>
-          <span><span class="dot" style="background:#a855f7"></span>Perf FX (815 w) + Drum SE (76 w) + USB Audio (1,379 w)</span>
+          <span><span class="dot" style="background:#a855f7"></span>Perf FX (815 w) + Drum SE (76 w) + USB Audio (324 w)</span>
           <span><span class="dot" style="background:var(--cyan)"></span>Warps (2,333 w)</span>
           <span><span class="dot" style="background:var(--amber)"></span>LXR-02 (1,618 w)</span>
-          <span><span class="dot" style="background:rgba(148,163,184,0.3)"></span>Free (71 w)</span>
+          <span><span class="dot" style="background:rgba(148,163,184,0.3)"></span>Free (1,126 w)</span>
         </div>
-        <div style="padding:0 1rem 0.9rem;color:var(--muted);font-size:0.85rem;">Stock Synth 1 variant (<code>S4B4C</code>): Warps removed, Perf FX 684 w + Drum SE 76 w + USB Audio 1,379 w → <strong>14,634 / 16,384 words</strong> used (89.3%, 1,750 w free); Nova wavetables <code>X:$72000..$7BBFF</code> untouched.</div>
+        <div style="padding:0 1rem 0.9rem;color:var(--muted);font-size:0.85rem;">Stock Synth 1 variant (<code>S6324</code>): Warps removed, Perf FX 684 w + Drum SE 76 w + USB Audio 324 w → <strong>13,579 / 16,384 words</strong> used (82.9%, 2,805 w free); Nova wavetables <code>X:$72000..$7BBFF</code> untouched.</div>
       </div>
 
       <div class="panel" style="margin-bottom: 1.25rem;">
@@ -1198,60 +1190,60 @@
                 </td>
               </tr>
               <tr>
-                <th>Patched Binary (Local) — WAFFF</th>
+                <th>Patched Binary (Local) — WB52B</th>
                 <td>
-                  <code>453,288 B</code> (<code>0x6eaa8</code>, end <code>0x0807EAA8</code>) · CRC32 <code>0xf0a1e65d</code><br />
+                  <code>432,056 B</code> (<code>0x697b8</code>, end <code>0x080797B8</code>) · CRC32 <code>0xbd3ca26d</code><br />
                   <span class="hash-inline" style="margin-top:0.3rem;">
-                    <code>720ee681fb1b275db84a0509eccd5f58429b8149570e167e9dd860197d1d211b</code>
-                    <button class="hash-copy" data-copy="720ee681fb1b275db84a0509eccd5f58429b8149570e167e9dd860197d1d211b">Copy</button>
+                    <code>bb92944d1a77a3f9a2896a79d8f36ccbea233aff6491cfd76302125642e4f8ac</code>
+                    <button class="hash-copy" data-copy="bb92944d1a77a3f9a2896a79d8f36ccbea233aff6491cfd76302125642e4f8ac">Copy</button>
                   </span>
                 </td>
               </tr>
               <tr>
-                <th>Patched Binary (Local) — S4B4C</th>
+                <th>Patched Binary (Local) — S6324</th>
                 <td>
-                  <code>448,416 B</code> (<code>0x6d7a0</code>, end <code>0x0807D7A0</code>) · CRC32 <code>0x9307064f</code><br />
+                  <code>427,184 B</code> (<code>0x684b0</code>, end <code>0x080784B0</code>) · CRC32 <code>0xa74d8673</code><br />
                   <span class="hash-inline" style="margin-top:0.3rem;">
-                    <code>5c6c595c5de6310dad312b567fde6e351db8523bc6d0cea6da64208f8d282362</code>
-                    <button class="hash-copy" data-copy="5c6c595c5de6310dad312b567fde6e351db8523bc6d0cea6da64208f8d282362">Copy</button>
+                    <code>3f1a45fd00f2bf3347479ccbddb350e31ab3aea4ed01221b7219b34e5bf40528</code>
+                    <button class="hash-copy" data-copy="3f1a45fd00f2bf3347479ccbddb350e31ab3aea4ed01221b7219b34e5bf40528">Copy</button>
                   </span>
                 </td>
               </tr>
               <tr>
-                <th>Patched SysEx (Local) — WAFFF</th>
+                <th>Patched SysEx (Local) — WB52B</th>
                 <td>
-                  <code>623,349 B</code><br />
+                  <code>594,133 B</code><br />
                   <span class="hash-inline" style="margin-top:0.3rem;">
-                    <code>d8649c7ac0ea3cf32164ca12b3d5fa6787fd7c2042e08a3587dc687787310209</code>
-                    <button class="hash-copy" data-copy="d8649c7ac0ea3cf32164ca12b3d5fa6787fd7c2042e08a3587dc687787310209">Copy</button>
+                    <code>6085bbdea6798170c0ed7b8af23c490b0b56227a9ec67a06dbdfaee7d006bb52</code>
+                    <button class="hash-copy" data-copy="6085bbdea6798170c0ed7b8af23c490b0b56227a9ec67a06dbdfaee7d006bb52">Copy</button>
                   </span>
                 </td>
               </tr>
               <tr>
-                <th>Patched SysEx (Local) — S4B4C</th>
+                <th>Patched SysEx (Local) — S6324</th>
                 <td>
-                  <code>616,617 B</code><br />
+                  <code>587,445 B</code><br />
                   <span class="hash-inline" style="margin-top:0.3rem;">
-                    <code>1374e48cf6f492860e60d6bce07269af80dc3847ca62964586c60ef2388be2f5</code>
-                    <button class="hash-copy" data-copy="1374e48cf6f492860e60d6bce07269af80dc3847ca62964586c60ef2388be2f5">Copy</button>
+                    <code>c334a7f68d0df950d428f31d2a9e08352b57ac22e4ac5a91a3f0f9720fc6c64d</code>
+                    <button class="hash-copy" data-copy="c334a7f68d0df950d428f31d2a9e08352b57ac22e4ac5a91a3f0f9720fc6c64d">Copy</button>
                   </span>
                 </td>
               </tr>
               <tr>
-                <th>STM32 Flash Layout (WAFFF)</th>
-                <td>ARM Hooks <code>4,094 B</code> (<code>0x0805D000</code>) · C Engine <code>63,364 B</code> (<code>0x0805E000</code>) · M7 Reset/ICache <code>82 B</code> (<code>0x080796B8</code>) · Ext Hooks <code>3,340 B</code> (<code>0x0807970C</code>) · USB Audio A36 <code>17,773 B</code> (<code>0x0807A418</code>) + Diag <code>288 B</code> (<code>0x0807E988..0x0807EAA8</code>)</td>
+                <th>STM32 Flash Layout (WB52B)</th>
+                <td>USB Audio A36 <code>17,773 B</code> (<code>0x080101F0</code>) + Diag <code>288 B</code> (<code>0x08014760..0x08014880</code>, <code>14,480 B</code> free in hole) · ARM Hooks <code>4,094 B</code> (<code>0x0805D000</code>) · C Engine <code>63,364 B</code> (<code>0x0805E000</code>) · M7 Reset/ICache <code>82 B</code> (<code>0x08078A58</code>) · Ext Hooks <code>3,340 B</code> (<code>0x08078AAC..0x080797B8</code>, <code>26,184 B</code> free)</td>
               </tr>
               <tr>
-                <th>STM32 Flash Layout (S4B4C)</th>
-                <td>ARM Hooks <code>3,970 B</code> (<code>0x0805D000</code>) · C Engine <code>63,364 B</code> (<code>0x0805E000</code>) · M7 Reset/ICache <code>82 B</code> (<code>0x08078308</code>) · Ext Hooks <code>3,502 B</code> (<code>0x0807835C</code>) · USB Audio A36 <code>17,777 B</code> (<code>0x0807910C</code>) + Diag <code>288 B</code> (<code>0x0807D680..0x0807D7A0</code>)</td>
+                <th>STM32 Flash Layout (S6324)</th>
+                <td>USB Audio A36 <code>17,773 B</code> (<code>0x080101F0</code>) + Diag <code>288 B</code> (<code>0x08014760..0x08014880</code>, <code>14,480 B</code> free in hole) · ARM Hooks <code>3,970 B</code> (<code>0x0805D000</code>) · C Engine <code>63,364 B</code> (<code>0x0805E000</code>) · M7 Reset/ICache <code>82 B</code> (<code>0x080776AC</code>) · Ext Hooks <code>3,502 B</code> (<code>0x08077700..0x080784B0</code>, <code>31,056 B</code> free)</td>
               </tr>
               <tr>
-                <th>Patcher Delta Audit (WAFFF)</th>
-                <td><code>copy=346,294 B</code> · <code>fill=570 B</code> · <code>add=106,424 B</code> · <code>ops=1065</code> · <code>leaks8=0</code> · <code>unchanged_stock=0</code> · <code>unchanged_dsp=0</code></td>
+                <th>Patcher Delta Audit (WB52B)</th>
+                <td><code>copy=313,752 B</code> · <code>fill=15,050 B</code> · <code>add=103,254 B</code> · <code>ops=1053</code> · <code>leaks8=0</code> · <code>unchanged_stock=0</code> · <code>unchanged_dsp=0</code></td>
               </tr>
               <tr>
-                <th>Patcher Delta Audit (S4B4C)</th>
-                <td><code>copy=348,365 B</code> · <code>fill=696 B</code> · <code>add=99,355 B</code> · <code>ops=473</code> · <code>leaks8=0</code> · <code>unchanged_stock=0</code> · <code>unchanged_dsp=0</code></td>
+                <th>Patcher Delta Audit (S6324)</th>
+                <td><code>copy=315,819 B</code> · <code>fill=15,176 B</code> · <code>add=96,189 B</code> · <code>ops=457</code> · <code>leaks8=0</code> · <code>unchanged_stock=0</code> · <code>unchanged_dsp=0</code></td>
               </tr>
             </tbody>
           </table>
