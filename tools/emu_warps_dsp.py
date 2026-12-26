@@ -645,6 +645,47 @@ def main():
         assert 0 < ins_cnt <= 34_500, f"PB {pb_names[al]} ({mv}v) exceeded cycle budget: {ins_cnt} > 34500 ins"
         print(f"  [cyc] algo {al:2d} ({pb_names[al]:8s}) {mv}v: {ins_cnt} ins/block")
     print("[ok] 12. Plaits/Braids native engines (ALGO 8..13, 11 chord voicings, CZ/PD extremes, Ext->Car/Mod Live FX, cycle budget, note-off) verified")
+
+    # 13. v5.2.161 Live FX regressions: Dry/Wet=0 stereo ext passthrough, osc2_mix=0 Live FX Open, drone crossfade, Keyed levels
+    st_lxr = []
+    for i in range(32):
+        st_lxr.append(int(0.45 * 0x0FFFFF * math.sin(2.0 * math.pi * (i + 1) / 16.0)) & 0xFFFFFF)
+        st_lxr.append(int(0.40 * 0x0FFFFF * math.cos(2.0 * math.pi * (i + 1) / 13.0)) & 0xFFFFFF)
+    # 13a. Role 0 + Open + 0v + Dry/Wet=0 passes stereo ext input (not mono drone) on RING/TZFM/VOC/BITCMP
+    for al in (1, 2, 3, 7):
+        m_dw0 = base_mailbox(algo=al, ext_src=1, ext_role=0, ext_gate=1, ext_gain=0x200000, drywet=0, osc2_mix=0x600000, cut_semi=115<<15) + [
+            ("y", W.Y_S2_OUT, st_lxr),
+        ]
+        Ld0, Rd0 = run_blocks(pwords, labels, m_dw0, nblk=10)
+        assert rms(Ld0) > 0.1 and rms(Rd0) > 0.1 and Ld0[-128:] != Rd0[-128:], (
+            f"LiveFX Role0 Open Dry/Wet=0 algo={al} leaked mono drone: rmsL={rms(Ld0):.4f} rmsR={rms(Rd0):.4f}"
+        )
+    # 13b. Role 0 + Open + 0v + osc2_mix=0 stays audible on ALGO 0, 5, 8
+    for al in (0, 5, 8):
+        m_o2z = base_mailbox(algo=al, ext_src=1, ext_role=0, ext_gate=1, ext_gain=0x200000, osc2_mix=0, drywet=0x7FFFFF, cut_semi=115<<15) + [
+            ("y", W.Y_S2_OUT, st_lxr),
+        ]
+        Lo0, _ = run_blocks(pwords, labels, m_o2z, nblk=10)
+        assert rms(Lo0) > 0.05, f"LiveFX Role0 Open osc2_mix=0 algo={al} silent: rms={rms(Lo0):.4f}"
+    # 13c. Role 0 + Open + partial release crossfade on RING stays bounded & non-zero
+    m_xf = base_mailbox(algo=1, ext_src=1, ext_role=0, ext_gate=1, ext_gain=0x200000, osc2_mix=0x600000, rel=0x700000, cut_semi=115<<15) + [
+        ("y", W.Y_S2_OUT, st_lxr),
+        voice_mem(0, trig=1, gate=0),
+        ("x", W.WARPS_VOICES_BASE + W.WV_AE_STG, [W.AE_R, 0x400000, 0x400000, 0x400000]),
+        ("x", W.WARPS_VOICES_BASE + W.WV_SEEN, [1]),
+    ]
+    Lxf, Rxf = run_blocks(pwords, labels, m_xf, nblk=12)
+    assert rms(Lxf) > 0.05 and peak(Lxf) <= 1.0 and peak(Rxf) <= 1.0, (
+        f"LiveFX Role0 Open crossfade bad: rms={rms(Lxf):.4f} pL={peak(Lxf):.4f} pR={peak(Rxf):.4f}"
+    )
+    # 13d. Role 0 + Keyed (1v) healthy output on RING, VOC, SWARM
+    for al in (1, 3, 8):
+        m_rk = base_mailbox(algo=al, ext_src=1, ext_role=0, ext_gate=0, ext_gain=0x200000, osc2_mix=0x600000, cut_semi=115<<15) + [
+            ("y", W.Y_S2_OUT, st_lxr), voice_mem(0),
+        ]
+        Lrk, _ = run_blocks(pwords, labels, m_rk, nblk=12)
+        assert rms(Lrk) > 0.12 and peak(Lrk) <= 1.0, f"LiveFX Role0 Keyed algo={al} too quiet/clipped: rms={rms(Lrk):.4f} pk={peak(Lrk):.4f}"
+    print("[ok] 13. Live FX v5.2.161 regressions (Dry/Wet=0 stereo ext, osc2_mix=0 Open, drone crossfade, Keyed balance) OK")
     print("[PASS] ALL warps_dsp DSP56300 verification tests passed!")
 
 
