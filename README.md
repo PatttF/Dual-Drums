@@ -2,7 +2,7 @@
 
 Custom firmware modification for **Novation Circuit Tracks** (`1.2.1 build 4486`) that ships **two selectable builds** in [`ct_uploader.html`](ct_uploader.html) while keeping stock **PCM Drums 1–4**, **MIDI Tracks 1–2**, **sequences**, **Master FX**, and sample data intact. User synth records live in unused patch-bank padding inside the current native pack:
 
-- **Synth 1 → Mutable Instruments Warps (Parasites Firmware)** *(`WB52B`, recommended)*: 4-voice poly/mono/legato/unison synthesizer & live audio processor with 8 algorithms, post-shaper Cytomic ZDF filters (`LP12 / BP12 / HP12 / Ladder 24 dB`), 1 ms HAL-clocked LFO, 10-source Audio Input Matrix, 64 factory presets, and 96 native-pack user slots. Or pick the **Stock Synth 1** build (`S6324`) to keep Synth 1 **100% stock Novation Nova Poly** (unchanged DSP, wavetables, knobs, octave buttons, Note View, factory/user packs, presets, MIDI CC & mixer).
+- **Synth 1 → Mutable Instruments Warps (Parasites Firmware) + 6 Plaits/Braids Engines** *(`WB*`, recommended)*: 4-voice poly/mono/legato/unison synthesizer & live audio processor with **14 engines** (8 Warps + 6 Plaits/Braids: `Swarm`, `Hard Sync`, `Chord`, `Harmonic`, `CZ / PD`, `Metallic`), post-shaper Cytomic ZDF filters (`LP12 / BP12 / HP12 / Ladder 24 dB`), 1 ms HAL-clocked LFO, 10-source Audio Input Matrix, **96 factory presets** (Pages 1–3), and **64 native-pack user slots** (Pages 4–5). Or pick the **Stock Synth 1** build to keep Synth 1 **100% stock Novation Nova Poly** (unchanged DSP, wavetables, knobs, octave buttons, Note View, factory/user packs, presets, MIDI CC & mixer).
 - **Synth 2 → Erica Synths LXR-02 (16-Pad Drum Machine)** *(both builds)*: 16 independent drum pads pooled across 6 universal DSP56300 voices with atomic zero-split slot flushing, per-pad editing + Shift Control-All, 1:1 sequencer scale/root bypass, 6-microstep ratchets, 85 factory kits, and 11 native-pack user slots.
 
 > **Legal Notice — Zero Novation Firmware Distributed**
@@ -35,11 +35,11 @@ Custom firmware modification for **Novation Circuit Tracks** (`1.2.1 build 4486`
 
 ## Key Features
 
-### Synth 1 — Warps Parasites (4-Voice + Live Audio FX)
-- **8 Native DSP56300 Algorithms**: `Cross-Fold`, `Ring Mod`, `TZ-FM`, `Vocoder` (±16 semi formant shift), `Chebyshev` (with unconditional 37 Hz post-shaper DC blocker), `Freq Shifter` (deadbanded quadratic rate + Hilbert SSB), `Binaural Doppler` (`FB/WIDTH` ITD control), and `Bit / Cmp`.
+### Synth 1 — Warps Parasites + 6 Plaits/Braids Engines (4-Voice + Live Audio FX)
+- **14 Native DSP56300 Engines**: 8 Warps algorithms (`Cross-Fold`, `Ring Mod`, `TZ-FM`, `Vocoder` ±16 semi formant shift, `Chebyshev` with unconditional 37 Hz post-shaper DC blocker, `Freq Shifter` deadbanded quadratic rate + Hilbert SSB, `Binaural Doppler` with `FB/WIDTH` ITD control, `Bit / Cmp`) + **6 Plaits/Braids synth engines** (`P: Swarm` 7-osc stereo SuperSaw, `B: Hard Sync` master/slave VA, `P: Chord` 4-note chord osc with 11 voicings, `P: Harmonic` 6-harmonic additive organ, `B: CZ / PD` Casio CZ phase distortion, `P: Metallic` 4 inharmonic partials + sparse grains).
 - **Post-Shaper ZDF Filter**: Cytomic SVF `LP12 / BP12 / HP12` and bass-compensated self-oscillating `Ladder 24 dB` filter, keytracking, ADSR + split mod envelope, glide, stereo pan, pitch bend (`0xE0` + `CC 42`), and 1 ms HAL-clocked LFO.
 - **10-Source Audio Input Matrix (Page `-1`)**: Feed Internal, `LXR-02` (`EXT SRC = 1`), Codec `Audio In 1 / 2 / 1+2`, pre-fader `Drum 1–4`, or `All Drums` into Warps as Carrier or Modulator, with Mixer-Mute Wet-Only Pre-Fader routing and Live FX Open vs Keyed Gate.
-- **160 Preset Slots**: 64 factory presets (Pages 1–2) + 96 native-pack user slots (Pages 3–5).
+- **160 Preset Slots**: 96 factory presets (Pages 1–3: `0..63` Warps + `64..95` Plaits/Braids) + 64 native-pack user slots (Pages 4–5).
 
 ### Synth 2 — Erica Synths LXR-02 (16-Pad Pooled Drum Engine)
 - **16 Independent Pads, 6 Pooled DSP Voices**: Bottom grid pads 17–32 (MIDI notes 36–51) dynamically allocate 6 universal DSP56300 slots with quietest-slot anchor protection, smooth `0.66 ms` anti-click ramps, inline C¹ soft-saturation (`0` inner-loop `rep #24` IRQ blackouts), and 8:1 master polyphonic limiting.

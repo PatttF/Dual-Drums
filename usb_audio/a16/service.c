@@ -147,8 +147,10 @@ int service(Worker *s){
    s->phase=STREAM;return 0;
  }
  if(!active||s->epoch!=epoch)return stop_producer(s);
+ unsigned qic=f->engine->ep.g.a.board.ctl.dev.q.ic;
+ int limit=qic<AUDIO_LOW_WATERMARK?6:(qic<AUDIO_PRIME_FRAMES-64?3:1);
  int done=0;
- while(done<2){
+ while(done<limit){
    int result=service_capture_block(s);
    if(result<0){
      s->late++;

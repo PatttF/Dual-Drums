@@ -48,6 +48,42 @@ static uint32_t last_ms;
 static uint8_t  has_tick;
 static uint8_t  half_blk;
 static int16_t  warps_kacc[8];
+
+/* Backwards-compatible algo encoding:
+ *   raw & 1 == 0 -> legacy Warps ALGO 0..7   ((alg << 4) + 8)
+ *   raw & 1 == 1 -> Plaits/Braids ALGO 8..13 (((alg - 8) << 4) + 1) */
+static inline uint8_t warps_decode_algo(uint8_t raw)
+{
+    uint8_t a = (uint8_t)((raw >> 4) & 7u);
+    if (raw & 1u) {
+        a = (uint8_t)(a + 8u);
+        if (a >= WARPS_NALGOS) a = WARPS_NALGOS - 1u;
+    }
+    return a;
+}
+
+static inline uint8_t warps_encode_algo(uint8_t alg)
+{
+    if (alg >= WARPS_NALGOS) alg = WARPS_NALGOS - 1u;
+    return (alg < 8u) ? (uint8_t)((alg << 4) + 8u) : (uint8_t)(((alg - 8u) << 4) + 1u);
+}
+
+/* Cap heavy multi-oscillator Plaits/Braids engines (Swarm, Chord, Harmonic, CZ/PD, Metallic)
+ * to 3 voices so worst-case Warps + 6-voice LXR-02 stays safely inside Core 0 DMA budget. */
+static inline uint32_t warps_max_voices(void)
+{
+    uint8_t alg = warps_decode_algo(wp.algo);
+    return (alg >= 8u && alg != 9u) ? 3u : NV;
+}
+
+static inline void warps_trim_voices(void)
+{
+    uint32_t i, mv = warps_max_voices();
+    for (i = mv; i < NV; i++) {
+        voices[i].gate = 0u;
+        voices[i].held_pedal = 0u;
+    }
+}
 static uint16_t warps_kkey[8];
 
 void warps_note_off(uint8_t note);
@@ -186,6 +222,7 @@ void warps_load_preset(uint32_t idx)
         cur_preset = (uint8_t)idx;
         osc1_drv = (uint8_t)(16u + (wp.shape1 >> 3));
         reset_voice_stack_on_mode(wp.vmode);
+        warps_trim_voices();
         S1_PRESET_REG = (uint8_t)idx;
         sync_ext_regs();
         retune_active_voices();
@@ -210,7 +247,7 @@ void warps_get_state(uint8_t *out52)
 void warps_set_state(const uint8_t *in52)
 {
     uint32_t i;
-    cur_preset = (in52[0] < 96u) ? in52[0] : 0u;
+    cur_preset = (in52[0] < 160u) ? in52[0] : 0u;
     for (i = 0u; i < (uint32_t)sizeof(wp); i++)
         ((uint8_t *)&wp)[i] = in52[13u + i] & 127u;
     wp.ftype &= 3u;
@@ -226,6 +263,7 @@ void warps_set_state(const uint8_t *in52)
         pb_range = (pbr < 1u) ? 2u : (pbr > 24u ? 24u : pbr);
     }
     reset_voice_stack_on_mode(wp.vmode);
+    warps_trim_voices();
 #ifndef HOST_TEST
     S1_PRESET_REG = cur_preset;
 #endif
@@ -235,7 +273,7 @@ void warps_set_state(const uint8_t *in52)
 
 void warps_set_preset_idx(uint8_t idx)
 {
-    if (idx < 96u) {
+    if (idx < 160u) {
         cur_preset = idx;
 #ifndef HOST_TEST
         S1_PRESET_REG = idx;
@@ -305,13 +343,20 @@ void warps_note_on(uint8_t note, uint8_t vel)
         return;
     }
     if (vmode == 3u) {
-        static const int8_t UNISON_SPREAD[4] = { -3, -1, 1, 3 };
+        static const int8_t US4[4] = { -3, -1, 1, 3 };
+        static const int8_t US3[3] = { -2, 0, 2 };
+        uint32_t mv = warps_max_voices();
         int32_t spread = ((int32_t)wp.fb_width + 8) * 64;
         uint8_t re = (legato_n == 0u) ? 1u : 0u;
         leg_push(note);
-        for (i = 0u; i < NV; i++) {
-            voice_trigger(i, note, vel, re, UNISON_SPREAD[i] * spread);
+        for (i = 0u; i < mv; i++) {
+            int32_t det = (mv == 3u) ? (int32_t)US3[i] : (int32_t)US4[i];
+            voice_trigger(i, note, vel, re, det * spread);
             voices[i].vel_q23 = (voices[i].vel_q23 * 9u) >> 4;
+        }
+        for (i = mv; i < NV; i++) {
+            voices[i].gate = 0u;
+            voices[i].held_pedal = 0u;
         }
         return;
     }
@@ -324,9 +369,14 @@ void warps_note_on(uint8_t note, uint8_t vel)
         for (i = 1u; i < NV; i++) voices[i].gate = 0u;
         return;
     }
+    uint32_t mv = warps_max_voices();
     uint32_t pick = 0u;
     uint32_t best_score = 0xFFFFFFFFu;
-    for (i = 0u; i < NV; i++) {
+    for (i = mv; i < NV; i++) {
+        voices[i].gate = 0u;
+        voices[i].held_pedal = 0u;
+    }
+    for (i = 0u; i < mv; i++) {
         if (voices[i].note == note && voices[i].gate) {
             voice_trigger(i, note, vel, 1u, 0);
             return;
@@ -351,11 +401,18 @@ void warps_note_off(uint8_t note)
         if (prev != 0xFFu) {
             if (!was_top) return;
             if (vmode == 3u) {
-                static const int8_t UNISON_SPREAD[4] = { -3, -1, 1, 3 };
+                static const int8_t US4[4] = { -3, -1, 1, 3 };
+                static const int8_t US3[3] = { -2, 0, 2 };
+                uint32_t mv = warps_max_voices();
                 int32_t spread = ((int32_t)wp.fb_width + 8) * 64;
-                for (i = 0u; i < NV; i++) {
-                    voice_trigger(i, prev, voices[0].vel, 0u, UNISON_SPREAD[i] * spread);
+                for (i = 0u; i < mv; i++) {
+                    int32_t det = (mv == 3u) ? (int32_t)US3[i] : (int32_t)US4[i];
+                    voice_trigger(i, prev, voices[0].vel, 0u, det * spread);
                     voices[i].vel_q23 = (voices[i].vel_q23 * 9u) >> 4;
+                }
+                for (i = mv; i < NV; i++) {
+                    voices[i].gate = 0u;
+                    voices[i].held_pedal = 0u;
                 }
             } else {
                 voice_trigger(0u, prev, voices[0].vel, 0u, 0);
@@ -452,16 +509,17 @@ uint8_t warps_knob(int8_t page, uint8_t knob, int32_t delta, uint8_t shift)
                 if (delta) wp.bias = step_u8(wp.bias, delta * 2, 127u);
                 return wp.bias;
             } else {
-                uint8_t alg = (uint8_t)((wp.algo >> 4) & 7u);
-                int32_t st = warps_div_step(1u, 0x0021u, delta, 6);
+                uint8_t alg = warps_decode_algo(wp.algo);
+                int32_t st = warps_div_step(1u, 0x0021u, delta, 5);
                 if (st != 0) {
                     int32_t na = (int32_t)alg + st;
                     if (na < 0) na = 0;
                     if (na >= (int32_t)WARPS_NALGOS) na = (int32_t)WARPS_NALGOS - 1;
                     alg = (uint8_t)na;
-                    wp.algo = (uint8_t)((alg << 4) + 8u);
+                    wp.algo = warps_encode_algo(alg);
+                    warps_trim_voices();
                 }
-                return step_led_u8(alg, 7u);
+                return step_led_u8(alg, WARPS_NALGOS - 1u);
             }
         case 2u: if (delta) wp.decay   = step_u8(wp.decay, step, 127u);   return wp.decay;
         case 3u: if (delta) wp.env_mod = step_u8(wp.env_mod, step, 127u); return wp.env_mod;
@@ -598,7 +656,7 @@ uint8_t warps_get_knob_raw(int8_t page, uint8_t knob, uint8_t shift)
     if (page == 0) {
         switch (knob) {
         case 0u: return shift ? osc1_drv : wp.shape1;
-        case 1u: return shift ? wp.bias : (uint8_t)((wp.algo >> 4) & 7u);
+        case 1u: return shift ? wp.bias : warps_decode_algo(wp.algo);
         case 2u: return wp.decay;
         case 3u: return wp.env_mod;
         case 4u: return shift ? (uint8_t)(wp.ftype & 3u) : wp.cutoff;
@@ -652,7 +710,7 @@ void warps_set_knob_raw(int8_t page, uint8_t knob, uint8_t val, uint8_t shift)
         case 0u: if (shift) osc1_drv = v; else wp.shape1 = v; return;
         case 1u:
             if (shift) wp.bias = v;
-            else wp.algo = (uint8_t)(((v < WARPS_NALGOS ? v : (WARPS_NALGOS - 1u)) << 4) + 8u);
+            else { wp.algo = warps_encode_algo(v); warps_trim_voices(); }
             return;
         case 2u: wp.decay = v; return;
         case 3u: wp.env_mod = v; return;
@@ -715,7 +773,7 @@ uint32_t warps_midi_cc(uint8_t cc, uint8_t val, int8_t cur_page)
     uint8_t v7 = val & 127u;
     (void)cur_page;
     switch (cc) {
-    case 80u: wp.algo = (uint8_t)(((v7 >> 4) << 4) + 8); return 1u;
+    case 80u: wp.algo = warps_encode_algo((uint8_t)(((uint32_t)v7 * WARPS_NALGOS) >> 7)); warps_trim_voices(); return 1u;
     case 81u: wp.timbre = v7; return 1u;
     case 82u: wp.shape1 = v7; return 1u;
     case 83u: wp.osc2_mix = v7; return 1u;
@@ -882,7 +940,7 @@ void warps_fill_dsp_state(uint32_t *dst58)
 {
     uint32_t i;
     int32_t lfo = step_lfo_q23();
-    uint32_t algo = (uint32_t)(wp.algo >> 4) & 7u;
+    uint32_t algo = (uint32_t)warps_decode_algo(wp.algo);
 
     dst58[0] = algo;
     dst58[2] = (wp.shape1 * 0x7FFFFFu) / 127u;

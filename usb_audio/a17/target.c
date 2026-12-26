@@ -2,9 +2,9 @@
 #define TARGET_4486
 #define A17_CAPTURE_TARGET
 #define AUDIO_QUEUE_FRAMES 1152
-#define AUDIO_PRIME_FRAMES 1088
-#define AUDIO_LOW_WATERMARK 1056
-#define AUDIO_HIGH_WATERMARK 1120
+#define AUDIO_PRIME_FRAMES 1056
+#define AUDIO_LOW_WATERMARK 960
+#define AUDIO_HIGH_WATERMARK 1104
 #include "../a16/runtime.c"
 #include "checkpoint_route.h"
 
@@ -53,7 +53,7 @@ __attribute__((used,noinline)) static void checkpoint4486(ARG33){
 #ifdef AUDIO_CATCHUP
  /* Reacquire the DSP semaphore for the retry. Never loop on busy or empty. */
  if(attempt||result!=1||worker->timing.burst!=1||worker->timing.fault||
-    worker->feed.engine->ep.g.a.board.ctl.dev.q.ic>=AUDIO_HIGH_WATERMARK-16)break;
+    worker->feed.engine->ep.g.a.board.ctl.dev.q.ic>=AUDIO_PRIME_FRAMES-64)break;
  uint32_t period=CAPTURE_SYSTICK_RELOAD+1u;
  uint32_t elapsed=capture_tick_delta(start,read_capture_tick(),period);
  if(!elapsed||elapsed>period/2)break;

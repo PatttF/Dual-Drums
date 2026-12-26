@@ -322,10 +322,10 @@
       <ul>
         <li>Open <strong>Synth 1 (Warps)</strong> or <strong>Synth 2 (LXR-02)</strong> <strong>Preset View</strong> (S1: Pages 1–5 = <code>160</code> total slots, <code>0..63</code> ROM + <code>64..159</code> user; S2: Pages 1–3 = <code>96</code> total slots, <code>0..84</code> ROM + <code>85..95</code> user).</li>
         <li>Load/select a writable user pack with Novation Components, then hold <strong>Shift</strong> and press <strong>Save</strong> (Button 25) to arm a preset save. Plain <strong>Save</strong> starts Project Save. Press <strong>Octave &#9660;/&#9650;</strong> if needed to switch Preset Pages (S1 Pages 1–5, S2 Pages 1–3).</li>
-        <li>Tap a user slot to save it into the selected user pack, replacing that slot’s custom record: Warps slots <code>64..159</code>, or LXR kits <code>85..95</code>. Since v5.2.113 this also works for packs added through Novation Components; saves that would collide with a host pack's 16-bank limit are refused instead of corrupting the pack.</li>
+        <li>Tap a user slot to save it into the selected user pack, replacing that slot’s custom record: Warps slots <code>96..159</code> (Pages 4–5), or LXR kits <code>85..95</code>. Since v5.2.113 this also works for packs added through Novation Components; saves that would collide with a host pack's 16-bank limit are refused instead of corrupting the pack.</li>
         <li>Saving requires a writable user pack to be selected. The built-in pack is read-only for these custom records; a failed save is indicated on the device. On earlier builds, saving into packs added through Components made the slot pads flash white without saving anything — fixed in v5.2.109–113.</li>
         <li>Preset data uses unused padding in the selected pack’s stock synth patch records. The stock pack reader/writer handles the pack files, and Components transfer hooks preserve these custom records when banks are rewritten. Older <code>CT_WARPS.BIN</code> and <code>CT_LXR.BIN</code> sidecar presets remain readable, but new saves go to the selected pack.</li>
-        <li><strong>Delete a user preset:</strong> in Preset View, hold <strong>Clear</strong> and tap the user slot (<code>64..159</code> on S1, <code>85..95</code> on S2) to permanently erase its record from the pack — the pad flashes <strong>red</strong> on success. Factory slots (and failed deletes) ignore Clear and load normally. Fixed in <code>v5.2.123</code>; on <code>v5.2.122</code> pad presses could delete the preset even without Clear held (misrouted Clear-flag read), and on <code>v5.2.116–121</code> every Clear+pad press just loaded the preset instead.</li>
+        <li><strong>Delete a user preset:</strong> in Preset View, hold <strong>Clear</strong> and tap the user slot (<code>96..159</code> on S1, <code>85..95</code> on S2) to permanently erase its record from the pack — the pad flashes <strong>red</strong> on success. Factory slots (and failed deletes) ignore Clear and load normally. Fixed in <code>v5.2.123</code>; on <code>v5.2.122</code> pad presses could delete the preset even without Clear held (misrouted Clear-flag read), and on <code>v5.2.116–121</code> every Clear+pad press just loaded the preset instead.</li>
       </ul>
     </div>
     <div>
@@ -347,7 +347,7 @@
 <h2 id="s1-algos">4. Warps Parasites 8 Algorithms &amp; Post-Shaper ZDF Filters</h2>
 <div class="grid2">
   <div class="card">
-    <h3 style="margin-top:0">Warps 8 Parasites Algorithms (Page 0 K1)</h3>
+    <h3 style="margin-top:0">Synth 1 — 14 Native Engines: 8 Warps Parasites + 6 Plaits/Braids (Page 0 K2)</h3>
     <table>
       <thead><tr><th>#</th><th>Algorithm</th><th>Sonic Character &amp; Timbre / Feedback Roles</th></tr></thead>
       <tbody>
@@ -359,6 +359,12 @@
         <tr><td><code>5</code></td><td><strong>Freq Shifter</strong></td><td>Parasites Hilbert SSB single-sideband frequency shifter; creates inharmonic bells, barberpole phasers &amp; feedback cascades.</td></tr>
         <tr><td><code>6</code></td><td><strong>Doppler</strong></td><td>Smooth fractional-interpolated binaural spatial X/Y Doppler orbit simulator; stereo panning swept via Timbre &amp; LFO.</td></tr>
         <tr><td><code>7</code></td><td><strong>Bit / Cmp</strong></td><td>Clean-decaying magnitude bitwise XOR / comparator waveshaper &amp; sub-harmonic crunch generator.</td></tr>
+        <tr><td><code>8</code></td><td><strong>P: Swarm</strong></td><td>7-oscillator stereo detuned SuperSaw. K1 Wave (Saw&rarr;Tri), K7 Detune Mix, K8 Detune, Pg+2 K7 Stereo Width.</td></tr>
+        <tr><td><code>9</code></td><td><strong>B: Hard Sync</strong></td><td>Master/Slave stereo hard-synced VA. K1 Slave Wave, K7 Master Mix, K8 Sync Ratio, Pg+2 K7 Slave Detune.</td></tr>
+        <tr><td><code>10</code></td><td><strong>P: Chord</strong></td><td>4-note chord oscillator with 11 voicings (Oct, 5th, sus4, min, m7, m9, Maj, M7, M9, dim, aug). K1 Chord, K7 Chord Mix, K8 Brightness.</td></tr>
+        <tr><td><code>11</code></td><td><strong>P: Harmonic</strong></td><td>6-harmonic additive organ / spectral tilt. K1 Odd/Even, K7 Tilt/Mix, K8 Harmonic, Pg+2 K7 Stereo Width.</td></tr>
+        <tr><td><code>12</code></td><td><strong>B: CZ / PD</strong></td><td>Casio CZ Phase Distortion + resonant window. K1 PD Wave, K7 Osc2 Mix, K8 Distortion, Pg+2 K7 Stereo Spread.</td></tr>
+        <tr><td><code>13</code></td><td><strong>P: Metallic</strong></td><td>4 inharmonic partials + cross-ring + sparse filtered grains. K1 Grains, K7 Cross-Ring, K8 Inharmonic, Pg+2 K7 Stereo Width.</td></tr>
       </tbody>
     </table>
   </div>
@@ -644,7 +650,7 @@
 <h2 id="presets">9. Factory Preset &amp; Kit Directories</h2>
 <div class="grid2">
   <div class="card">
-    <h3 style="margin-top:0">Synth 1 — 64 Warps Parasites Presets (&#9733; Boot Default = Preset 0 · Page 3 = Audio Input Matrix)</h3>
+    <h3 style="margin-top:0">Synth 1 — 96 Factory Presets (&#9733; Boot Default = Preset 0 · Page 3 = Plaits/Braids · Pages 4–5 = User Pack Slots)</h3>
     <div class="scroll-tbl">
       <table>
         <thead><tr><th>#</th><th>Preset View Location</th><th>Name</th><th>Algorithm &amp; Input Routing</th></tr></thead>
@@ -713,6 +719,38 @@
           <tr><td>61</td><td><code>Page 2 · Pad 30</code></td><td><strong>DRM_SMASH</strong></td><td>0 · Cross-Fold (Ext: All Drums &rarr; Car, Live FX)</td></tr>
           <tr><td>62</td><td><code>Page 2 · Pad 31</code></td><td><strong>IN1_FLDFX</strong></td><td>0 · Cross-Fold (Ext: Audio In 1 &rarr; Car, Live FX)</td></tr>
           <tr><td>63</td><td><code>Page 2 · Pad 32</code></td><td><strong>DRY_FILTR</strong></td><td>0 · Cross-Fold (Ext: Audio In 1+2 &rarr; Car, Live FX)</td></tr>
+          <tr><td>64</td><td><code>Page 3 · Pad 1</code></td><td><strong>SUPERSAW</strong></td><td>8 · P: Swarm (Trance SuperSaw)</td></tr>
+          <tr><td>65</td><td><code>Page 3 · Pad 2</code></td><td><strong>LUSH_PAD</strong></td><td>8 · P: Swarm (Lush Pad)</td></tr>
+          <tr><td>66</td><td><code>Page 3 · Pad 3</code></td><td><strong>SUB_SWARM</strong></td><td>8 · P: Swarm (Sub Swarm Bass)</td></tr>
+          <tr><td>67</td><td><code>Page 3 · Pad 4</code></td><td><strong>DETN_BRSS</strong></td><td>8 · P: Swarm (Detuned Brass)</td></tr>
+          <tr><td>68</td><td><code>Page 3 · Pad 5</code></td><td><strong>UNIS_RAVE</strong></td><td>8 · P: Swarm (Unison Rave)</td></tr>
+          <tr><td>69</td><td><code>Page 3 · Pad 6</code></td><td><strong>SOFT_STR</strong></td><td>8 · P: Swarm (Soft Strings)</td></tr>
+          <tr><td>70</td><td><code>Page 3 · Pad 7</code></td><td><strong>ACID_SYNC</strong></td><td>9 · B: Hard Sync (Acid Sync Lead)</td></tr>
+          <tr><td>71</td><td><code>Page 3 · Pad 8</code></td><td><strong>RIP_BASS</strong></td><td>9 · B: Hard Sync (Ripping Bass)</td></tr>
+          <tr><td>72</td><td><code>Page 3 · Pad 9</code></td><td><strong>WAVE_SYNC</strong></td><td>9 · B: Hard Sync (Synthwave Sync)</td></tr>
+          <tr><td>73</td><td><code>Page 3 · Pad 10</code></td><td><strong>PLK_SYNC</strong></td><td>9 · B: Hard Sync (Pluck Sync)</td></tr>
+          <tr><td>74</td><td><code>Page 3 · Pad 11</code></td><td><strong>SCRM_SYNC</strong></td><td>9 · B: Hard Sync (Screaming Ladder)</td></tr>
+          <tr><td>75</td><td><code>Page 3 · Pad 12</code></td><td><strong>DUB_M7</strong></td><td>10 · P: Chord (Dub Minor 7)</td></tr>
+          <tr><td>76</td><td><code>Page 3 · Pad 13</code></td><td><strong>HOUSE_STB</strong></td><td>10 · P: Chord (House Stab)</td></tr>
+          <tr><td>77</td><td><code>Page 3 · Pad 14</code></td><td><strong>NEO_M9</strong></td><td>10 · P: Chord (Neo-Soul m9)</td></tr>
+          <tr><td>78</td><td><code>Page 3 · Pad 15</code></td><td><strong>MAJ9_PAD</strong></td><td>10 · P: Chord (Lush Maj9 Pad)</td></tr>
+          <tr><td>79</td><td><code>Page 3 · Pad 16</code></td><td><strong>5TH_DRONE</strong></td><td>10 · P: Chord (Fifth Drone)</td></tr>
+          <tr><td>80</td><td><code>Page 3 · Pad 17</code></td><td><strong>DIM_TENS</strong></td><td>10 · P: Chord (Dim Tension)</td></tr>
+          <tr><td>81</td><td><code>Page 3 · Pad 18</code></td><td><strong>DRAW_ORGN</strong></td><td>11 · P: Harmonic (Drawbar Organ)</td></tr>
+          <tr><td>82</td><td><code>Page 3 · Pad 19</code></td><td><strong>GLASS_BEL</strong></td><td>11 · P: Harmonic (Glass Bell)</td></tr>
+          <tr><td>83</td><td><code>Page 3 · Pad 20</code></td><td><strong>HOLW_WOOD</strong></td><td>11 · P: Harmonic (Hollow Wood)</td></tr>
+          <tr><td>84</td><td><code>Page 3 · Pad 21</code></td><td><strong>ELEC_KEYS</strong></td><td>11 · P: Harmonic (Electric Keys)</td></tr>
+          <tr><td>85</td><td><code>Page 3 · Pad 22</code></td><td><strong>SPEC_SWP</strong></td><td>11 · P: Harmonic (Spectral Sweep)</td></tr>
+          <tr><td>86</td><td><code>Page 3 · Pad 23</code></td><td><strong>CZ_BRASS</strong></td><td>12 · B: CZ / PD (CZ Brass)</td></tr>
+          <tr><td>87</td><td><code>Page 3 · Pad 24</code></td><td><strong>SLAP_PD</strong></td><td>12 · B: CZ / PD (Slap PD Bass)</td></tr>
+          <tr><td>88</td><td><code>Page 3 · Pad 25</code></td><td><strong>RES_SWEEP</strong></td><td>12 · B: CZ / PD (Resonant Sweep)</td></tr>
+          <tr><td>89</td><td><code>Page 3 · Pad 26</code></td><td><strong>DIGI_HARP</strong></td><td>12 · B: CZ / PD (Digital Harp)</td></tr>
+          <tr><td>90</td><td><code>Page 3 · Pad 27</code></td><td><strong>GLOS_LEAD</strong></td><td>12 · B: CZ / PD (Glossy Lead)</td></tr>
+          <tr><td>91</td><td><code>Page 3 · Pad 28</code></td><td><strong>FM_CHIME</strong></td><td>13 · P: Metallic (FM Chime Bell)</td></tr>
+          <tr><td>92</td><td><code>Page 3 · Pad 29</code></td><td><strong>PART_MIST</strong></td><td>13 · P: Metallic (Particle Mist)</td></tr>
+          <tr><td>93</td><td><code>Page 3 · Pad 30</code></td><td><strong>IND_CLANG</strong></td><td>13 · P: Metallic (Industrial Clang)</td></tr>
+          <tr><td>94</td><td><code>Page 3 · Pad 31</code></td><td><strong>GLAS_RAIN</strong></td><td>13 · P: Metallic (Glass Rain)</td></tr>
+          <tr><td>95</td><td><code>Page 3 · Pad 32</code></td><td><strong>DARK_GONG</strong></td><td>13 · P: Metallic (Dark Gong)</td></tr>
         </tbody>
       </table>
     </div>

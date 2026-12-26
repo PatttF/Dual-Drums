@@ -1,4 +1,4 @@
-"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.152 (dual_drum.py).
+"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.160 (dual_drum.py).
 
 Synth 1 Engine: Native DSP56300 Mutable Instruments Warps (Parasites Firmware) + ZDF Filter
                 (8 algorithms, 4-voice + Mono/Legato/Unison4, 64 presets, 10-source Audio Input Matrix).
@@ -109,7 +109,7 @@ SP_PG_DN_TBB      = 0x0804F850          # tbb table for Preset View DOWN LED (pa
 SP_PG_MAX         = 0x0804F8C0          # cmp r1, #3 (max preset page)
 SP_PG_DN_B1       = 0x0804F8EA          # bpl.n 0x804f8f6 (SD pack bit-1 gate on page DOWN)
 SP_PG_UP_B1       = 0x0804F908          # bpl.n 0x804f914 (SD pack bit-1 gate on page UP)
-WARPS_NPRESETS    = 64                  # Warps Parasites factory preset count (0..63 on Pages 0..1)
+WARPS_NPRESETS    = 96                  # Warps + Plaits/Braids factory preset count (0..95 on Pages 0..2)
 WARPS_BOOT_PRESET = 0                   # Default Warps boot preset (XFOLDINIT)
 LXR_NKITS         = 85                  # LXR-02 factory kit count (0..84)
 
@@ -3519,7 +3519,7 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(movs_imm, 1, 85)                       # S2 user slots start at 85
     E(cmp_imm, 6, 0)                         # track (0=S1, 1=S2)
     E(it, "eq")
-    E(movs_imm, 1, 64)                       # S1 user slots start at 64
+    E(movs_imm, 1, WARPS_NPRESETS)           # S1 user slots start at 96
     E(cmp_reg, 5, 1)
     E(b_cond, "ppe_load", "lo")              # factory slot -> stock load path
     E(mov_reg, 1, 6)                         # r1 = track (v5.2.122: the range

@@ -945,10 +945,10 @@ void de_project_save(uint8_t *tail1000)
 }
 
 static uint8_t last_synth_trk;
-static uint32_t sd_mask_w[3];
-static uint32_t sd_mask_l[3];
-static uint32_t pack_mask_w[3];
-static uint32_t pack_mask_l[3];
+static uint32_t sd_mask_w[5];
+static uint32_t sd_mask_l[5];
+static uint32_t pack_mask_w[5];
+static uint32_t pack_mask_l[5];
 static uint8_t sd_scanned;
 static uint8_t sd_present;
 static uint32_t sd_fil[0x1028u / 4u];
@@ -967,9 +967,9 @@ static uint8_t pack_keep_bank;
 #define PACK_PATCH_BANK_SIZE (8u * PACK_PATCH_STRIDE)
 #define PACK_PAD_OFFSET PACK_PATCH_SIZE
 #define PACK_PAD_SIZE (PACK_PATCH_STRIDE - PACK_PATCH_SIZE)
-#define PACK_WARPS_FIRST 64u
+#define PACK_WARPS_FIRST 96u
 #define PACK_LXR_FIRST 85u
-#define PACK_WARPS_BANKS 12u                  /* v5.2.43: expanded from 4 to 12 (slots 64-159) */
+#define PACK_WARPS_BANKS 8u                   /* 96 + 8*8 = 160 user slots (Pages 3-4) */
 #define PACK_LXR_BANK_FIRST 4u
 #define PACK_LXR_BANKS 11u
 #define PACK_CUR_PACK_PTR 0x20006914u
@@ -1220,8 +1220,8 @@ static void pack_scan_current(void)
 {
     uint8_t pack_id = pack_current_id();
     uint32_t bank, size;
-    pack_mask_w[0] = pack_mask_w[1] = pack_mask_w[2] = 0u;
-    pack_mask_l[0] = pack_mask_l[1] = pack_mask_l[2] = 0u;
+    memset(pack_mask_w, 0, sizeof(pack_mask_w));
+    memset(pack_mask_l, 0, sizeof(pack_mask_l));
     pack_scanned_id = pack_id;
     pack_scanned = 1u;
     if (pack_id == 0u || pack_id >= 32u) return;
@@ -1486,8 +1486,8 @@ static void sd_scan_locked(void)
     uint32_t nio = 0u, s;
     int res;
 
-    sd_mask_w[0] = sd_mask_w[1] = sd_mask_w[2] = 0u;
-    sd_mask_l[0] = sd_mask_l[1] = sd_mask_l[2] = 0u;
+    memset(sd_mask_w, 0, sizeof(sd_mask_w));
+    memset(sd_mask_l, 0, sizeof(sd_mask_l));
     sd_present = 0u;
     memset(sd_fil, 0, sizeof(sd_fil));
     res = F_OPEN(sd_fil, SD_WARPS_PATH, 0x01u);
@@ -1760,7 +1760,7 @@ uint32_t de_sd_preset_op(uint32_t op, uint32_t track, uint32_t slot)
                 return 0u;
             }
         }
-        if (track == 0u && slot < 64u) {
+        if (track == 0u && slot < 96u) {
             warps_load_preset(slot);
             warps_dirty = 1u;
             telem_force = 1u;
@@ -1779,7 +1779,7 @@ uint32_t de_sd_preset_op(uint32_t op, uint32_t track, uint32_t slot)
          * not deletable. Zero the active-pack bank record and the sidecar
          * file record (if any), clear both masks, and report success so the
          * UI can flash the slot. Idempotent: an already-empty slot returns 0. */
-        if (track == 0u && slot < 64u) return 1u;
+        if (track == 0u && slot < 96u) return 1u;
         if (track == 1u && slot < 85u) return 1u;
         {
             uint32_t failed = 0u;

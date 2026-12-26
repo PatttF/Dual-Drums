@@ -41,6 +41,7 @@ A36_FLAGS = (
     "-DAUDIO_PACE30",
     "-DAUDIO_YIELD32",
     "-DAUDIO_PRIORITY33",
+    "-DAUDIO_CATCHUP",
     "-DAUDIO_DIRECT36",
 )
 USB_PRODUCT_NAME = b"Circuit Trk".ljust(15, b"\x00")

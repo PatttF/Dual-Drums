@@ -325,7 +325,7 @@
 <script>
 "use strict";
 
-const WARPS_NAMES = ["XFOLDINIT", "BUCHLA_LD", "SERGE_BS", "RUBBERFLD", "HOLLOWKEY", "WARPFANG", "GLASSFOLD", "SUBSMASH", "RINGBELL", "DALEKMOR", "IRONCLAD", "CHIMERNG", "ANALOG_RM", "GONG_ZDF", "ACIDRING", "WOODPERC", "TZFM_EP", "TZ_BASS", "FM_PLUCK", "MARIMBAFM", "CRYSTALPD", "METALZFM", "UNISONFM", "CYBERLEAD", "VOCODER_0", "TALKCHORD", "ROBOT_VX", "FEM_CHOIR", "DEEP_BASS", "S2_VOCOD", "IN1_VOCOD", "DRUM_VOCO", "CHEB_WAVE", "ORGN_CHEB", "HARMONIX", "BRASS_CHB", "TUBULAR_T", "GROWLPOLY", "VOWEL_CHB", "SLAP_CHEB", "FREQSH_0", "SHFT_BELL", "BARBER_FB", "DOWNSHFT", "ALIEN_SSB", "PHAS_DRFT", "METALKICK", "EXT_SHFT", "DOPPLER_0", "ORBIT_PAD", "JET_PLANE", "DOPPL_KEY", "WHIRL_BS", "RADAR_3D", "S2_ORBIT", "IN12_3D", "BITMANGLE", "COMPARATOR", "XOR_CYBER", "LADDER_SC", "S2_CRUSH", "DRM_SMASH", "IN1_FLDFX", "DRY_FILTR"];
+const WARPS_NAMES = ["XFOLDINIT", "BUCHLA_LD", "SERGE_BS", "RUBBERFLD", "HOLLOWKEY", "WARPFANG", "GLASSFOLD", "SUBSMASH", "RINGBELL", "DALEKMOR", "IRONCLAD", "CHIMERNG", "ANALOG_RM", "GONG_ZDF", "ACIDRING", "WOODPERC", "TZFM_EP", "TZ_BASS", "FM_PLUCK", "MARIMBAFM", "CRYSTALPD", "METALZFM", "UNISONFM", "CYBERLEAD", "VOCODER_0", "TALKCHORD", "ROBOT_VX", "FEM_CHOIR", "DEEP_BASS", "S2_VOCOD", "IN1_VOCOD", "DRUM_VOCO", "CHEB_WAVE", "ORGN_CHEB", "HARMONIX", "BRASS_CHB", "TUBULAR_T", "GROWLPOLY", "VOWEL_CHB", "SLAP_CHEB", "FREQSH_0", "SHFT_BELL", "BARBER_FB", "DOWNSHFT", "ALIEN_SSB", "PHAS_DRFT", "METALKICK", "EXT_SHFT", "DOPPLER_0", "ORBIT_PAD", "JET_PLANE", "DOPPL_KEY", "WHIRL_BS", "RADAR_3D", "S2_ORBIT", "IN12_3D", "BITMANGLE", "COMPARATOR", "XOR_CYBER", "LADDER_SC", "S2_CRUSH", "DRM_SMASH", "IN1_FLDFX", "DRY_FILTR", "SUPERSAW", "LUSH_PAD", "SUB_SWARM", "DETN_BRSS", "UNIS_RAVE", "SOFT_STR", "ACID_SYNC", "RIP_BASS", "WAVE_SYNC", "PLK_SYNC", "SCRM_SYNC", "DUB_M7", "HOUSE_STB", "NEO_M9", "MAJ9_PAD", "5TH_DRONE", "DIM_TENS", "DRAW_ORGN", "GLASS_BEL", "HOLW_WOOD", "ELEC_KEYS", "SPEC_SWP", "CZ_BRASS", "SLAP_PD", "RES_SWEEP", "DIGI_HARP", "GLOS_LEAD", "FM_CHIME", "PART_MIST", "IND_CLANG", "GLAS_RAIN", "DARK_GONG"];
 const LXR_NAMES = ["Badonka", "Shortcir", "Dubees", "Metroid", "BLUMP404", "Woodstyk", "BOW", "Karpcore", "String", "Zartan", "Polydrum", "Dirtbag", "Broke", "Nervous", "Slapper", "Hacked", "Udusmack", "Robowasp", "NuYork", "8-bit", "Warmtube", "Clickity", "VHS", "MillsBel", "FreakUFO", "Brownie", "Clunk", "Atarist", "Napalm", "Steelbar", "Sawer", "Junglist", "Faxmach", "Sizzurp", "Liu Dang", "Replicnt", "JuraPark", "Tetrix", "Drumtrix", "Submarin", "Autobot", "FlipPhon", "BitJazz", "Zubat", "Nightcit", "Simmoner", "Roterdam", "Amazona", "Errorcod", "Banzaii", "Tanker", "Loadin", "Railgun", "DynaSnr", "Berliner", "MegaDriv", "Delorean", "Burner", "Robokop", "LinnKrak", "Assembly", "Octopus", "Brownie", "Brownie2", "Brownie3", "VHS", "Faxmach", "Simmoner", "Robowasp", "pa:", "Railgun", "Zubat", "Loadin", "JuraPark", "Dubees", "Dubees2", "BakedOne", "Schiebt", "Lectro", "Lyserg", "Acid", "Chimeson", "Boom !", "Stomp", "Kraftwok"];
 
 const LXR_PAD_LABELS = [
@@ -340,7 +340,8 @@ const EXT_COLS = ["#e879f9","#3ddc84","#58a6ff","#a866f7","#38bdf8","#f39126","#
 const S1_PAGE_COLS = { "-1":"#a866f7", "0":"#37d6e0", "1":"#3ddc84", "2":"#f39126" };
 const S2_PAGE_COLS = { "-2":"#a866f7", "-1":"#58a6ff", "0":"#f2d024", "1":"#37d6e0", "2":"#f39126" };
 
-const W_ALGOS = ["Cross-Fold","Ring Mod","TZ-FM","Vocoder","Chebyshev","Freq Shift","Doppler","Bit / Cmp"];
+const W_ALGOS = ["Cross-Fold","Ring Mod","TZ-FM","Vocoder","Chebyshev","Freq Shift","Doppler","Bit / Cmp","P: Swarm","B: Hard Sync","P: Chord","P: Harmonic","B: CZ / PD","P: Metallic"];
+const W_CHORDS = ["Oct","5th","sus4","min","m7","m9","Maj","M7","M9","dim","aug"];
 const W_FILT = ["LP 12dB","BP 12dB","HP 12dB","Ladder 24"];
 const W_RATIO = ["0.25x","0.50x","0.75x","1.00x","1.25x","1.33x","1.50x","2.00x","2.50x","3.00x","4.00x","5.00x","6.00x","7.00x","8.00x","1.41x (√2)"];
 const W_LFO_W = ["Sine","Triangle","Saw","S&H"];
@@ -381,16 +382,42 @@ function fmtNote(v) { return NOTE_NAMES[v % 12] + (Math.floor(v / 12) - 1) + " (
 function fmtList(arr, v) { return arr[Math.max(0, Math.min(arr.length - 1, v))]; }
 
 function warpsKnobMeta(page, k, sh, extSrc, trk) {
+  const alg = (typeof st !== "undefined" ? (st.s1Algo || 0) : 0);
+  const pbK0 = {
+    8:  { l:"Wave",       fmt:v=>fmtPct(v)+" Tri" },
+    9:  { l:"Slave Wave", fmt:v=>fmtPct(v)+" Tri" },
+    10: { l:"Chord",      fmt:v=>fmtList(W_CHORDS, Math.min(10, Math.floor(v * 11 / 128))) },
+    11: { l:"Odd / Even", fmt:fmtPct },
+    12: { l:"PD Wave",    fmt:v=>fmtPct(v)+" Res" },
+    13: { l:"Grains",     fmt:fmtPct }
+  };
+  const pbK6 = {
+    8:  { l:"Detune Mix" },
+    9:  { l:"Master Mix" },
+    10: { l:"Chord Mix" },
+    11: { l:"Tilt / Mix" },
+    12: { l:"Osc2 Mix" },
+    13: { l:"Cross-Ring" }
+  };
+  const pbK7 = {
+    8:  { l:"Detune" },
+    9:  { l:"Sync Ratio" },
+    10: { l:"Brightness" },
+    11: { l:"Harmonic" },
+    12: { l:"Distortion" },
+    13: { l:"Inharmonic" }
+  };
+  const pbP2K6 = { 9:"Slave Detune", 12:"Stereo Spread" };
   const specs = {
     "0": [
-      { l:"Carr Shape", sl:"Osc1 Drive", s:0, fmt:v=>v, sfmt:v=>(1 + (v*3/127)).toFixed(2)+"x" },
-      { l:"Algorithm", sl:"Bias", s:7, fmt:v=>fmtList(W_ALGOS,v), sfmt:fmtBi64 },
+      { l:(pbK0[alg]?.l || "Carr Shape"), sl:"Osc1 Drive", s:0, fmt:(pbK0[alg]?.fmt || (v=>v)), sfmt:v=>(1 + (v*3/127)).toFixed(2)+"x" },
+      { l:"Algorithm", sl:"Bias", s:13, fmt:v=>fmtList(W_ALGOS,v), sfmt:fmtBi64 },
       { l:"Decay / Rel", s:0, fmt:v=>v },
       { l:"Env > Mod", s:0, fmt:fmtBi64 },
       { l:"Cutoff", sl:"Filter Type", s:0, ss:3, fmt:v=>v, sfmt:v=>fmtList(W_FILT,v) },
       { l:"Resonance", sl:"Keytrack", s:0, fmt:fmtPct, sfmt:fmtPct },
-      { l:"Mod Level", sl:"Sub / Noise", s:0, fmt:fmtPct, sfmt:v=>v===64?"Off":(v<64?"Sub "+(64-v):"Nse "+(v-64)) },
-      { l:"Timbre", s:0, fmt:v=>v }
+      { l:(pbK6[alg]?.l || "Mod Level"), sl:"Sub / Noise", s:0, fmt:fmtPct, sfmt:v=>v===64?"Off":(v<64?"Sub "+(64-v):"Nse "+(v-64)) },
+      { l:(pbK7[alg]?.l || "Timbre"), s:0, fmt:v=>v }
     ],
     "1": [
       { l:"Osc2 Ratio", s:15, fmt:v=>fmtList(W_RATIO,v) },
@@ -409,7 +436,7 @@ function warpsKnobMeta(page, k, sh, extSrc, trk) {
       { l:"LFO Wave", s:3, fmt:v=>fmtList(W_LFO_W,v) },
       { l:"LFO > Cutoff", s:0, fmt:fmtBi64 },
       { l:"LFO > Timbre", s:0, fmt:fmtBi64 },
-      { l:"FB / Width", sl:"LFO > Pitch", s:0, fmt:v=>v, sfmt:fmtBi64 },
+      { l:(pbP2K6[alg] || (alg >= 8 ? "Stereo Width" : "FB / Width")), sl:"LFO > Pitch", s:0, fmt:v=>v, sfmt:fmtBi64 },
       { l:"Patch Vol", s:0, fmt:fmtPct }
     ],
     "-1": [
@@ -562,7 +589,7 @@ function stockS1KnobMeta(k) {
 }
 
 const st = {
-  actTrk: 0, qTrk: 0, hwTrk: 0, prevHwTrk: -1, s1Pg: 0, s2Pg: 0, s2Vc: 0, s1Pre: 0, s2Pre: 0,
+  actTrk: 0, qTrk: 0, hwTrk: 0, prevHwTrk: -1, s1Pg: 0, s2Pg: 0, s2Vc: 0, s1Pre: 0, s2Pre: 0, s1Algo: 0,
   extSrc: 0, extMode: 0, hwShift: 0, webShift: 0, psaveArm: 0, flags: 0,
   stockS1: false, webStockS1Pin: false, pendingS1Pin: false,
   s1Ch: 0, s1StockRaw: new Uint8Array([64, 64, 64, 64, 64, 64, 64, 64]),
@@ -728,7 +755,10 @@ function attachKnobDrag(card, k) {
       return;
     }
     if (trk === 0 && sh) st.shRaw[k] = nv;
-    else st.raw[k] = nv;
+    else {
+      st.raw[k] = nv;
+      if (trk === 0 && !st.stockS1 && pg === 0 && k === 1) st.s1Algo = nv & 15;
+    }
     st.txStamp[k] = now;
     renderKnob(k);
     if (now - lastSent > 28) {
@@ -903,7 +933,7 @@ function render() {
     hitBtn.style.display = "none";
     el("chassisLegend").textContent = "Top Row: K2 · K4 · K6 · K8   |   Bottom Row: K1 · K3 · K5 · K7";
     const slot = trk === 0 ? st.s1Pre : st.s2Pre;
-    const romCnt = trk === 0 ? 64 : 85;
+    const romCnt = trk === 0 ? 96 : 85;
     const userBit = trk === 0 ? ((st.flags >> 1) & 1) : ((st.flags >> 2) & 1);
     const pgPos = Math.floor(slot / 32) + 1;
     const padPos = (slot % 32) + 1;
@@ -1196,6 +1226,7 @@ function onMidiMsg(ev) {
         st.shRaw[k] = d[25 + k] & 127;
       }
     }
+    if (!st.stockS1 && st.qTrk === 0 && st.s1Pg === 0) st.s1Algo = st.raw[1] & 15;
   }
   render();
 }

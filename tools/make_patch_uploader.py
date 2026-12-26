@@ -397,7 +397,7 @@ def _extract_version_prefix(manifest: dict[str, Any] | None) -> str:
         m = re.search(r"\bv(\d+\.\d+(?:\.\d+)?)\b", name)
         if m:
             return f"v{m.group(1)}"
-    return "v5.2.152"
+    return "v5.2.160"
 
 
 def build_patch_entry(
@@ -457,7 +457,7 @@ def collect_patches(
             marker,
             primary_bin_data,
             f"{ver} [{marker}] — Warps Parasites + 16-Pad LXR-02 + Perf FX (Recommended)",
-            "Synth 1: Warps Parasites + ZDF Filter (64 factory + 32 native pack slots, Mixer Mute) · Synth 2: 16-Pad LXR-02 Drum Machine (85 factory + 11 native pack slots, 1:1 grid, ratchets) · FX Page: 7 One-Pad Master Performance FX (Pads 25–31) · Components-safe custom patch tails · Fixed stock project save with WL51 synth state · 4-Mode MIDI Thru · USB live telemetry (ct_live.html)",
+            "Synth 1: Warps Parasites + 6 Plaits/Braids Engines + ZDF Filter (14 engines · 96 factory + 64 user pack slots, Mixer Mute) · Synth 2: 16-Pad LXR-02 Drum Machine (85 factory + 11 native pack slots, 1:1 grid, ratchets) · FX Page: 7 One-Pad Master Performance FX (Pads 25–31) · Components-safe custom patch tails · Fixed stock project save with WL51 synth state · 4-Mode MIDI Thru · USB live telemetry (ct_live.html)",
             "circuittracks-4486-WARPS-LXR-NATIVE.syx",
         )
     ]

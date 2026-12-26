@@ -63,8 +63,29 @@ ALGO_TZFM   = 2
 ALGO_VOC    = 3
 ALGO_CHEB   = 4
 ALGO_SHIFT  = 5
-ALGO_DOP    = 6
-ALGO_BITCMP = 7
+ALGO_DOP      = 6
+ALGO_BITCMP   = 7
+ALGO_SWARM    = 8   # Plaits Swarm (7-osc stereo SuperSaw)
+ALGO_SYNC     = 9   # Braids Hard Sync VA (master/slave stereo)
+ALGO_CHORD    = 10  # Plaits Chord (4-note polyphonic chord osc, 11 voicings)
+ALGO_HARMONIC = 11  # Plaits Harmonic (6-harmonic additive organ / spectral tilt)
+ALGO_CZPD     = 12  # Braids CZ / Phase Distortion
+ALGO_METALLIC = 13  # Plaits Metallic / Particle cluster
+
+# 11-chord x 3-interval Q19 ratio table (0.5x = $040000, 1.0x = $080000, 2.0x = $100000)
+CHORD_RATIOS_Q19 = (
+    0x080000, 0x100000, 0x040000,  # 0: Oct (1, 2, 0.5)
+    0x0C0000, 0x100000, 0x180000,  # 1: 5th (1.5, 2, 3)
+    0x0AAD55, 0x0C0000, 0x100000,  # 2: sus4 (1.335, 1.5, 2)
+    0x09837F, 0x0BFBA1, 0x100000,  # 3: min (1.189, 1.498, 2)
+    0x09837F, 0x0BFBA1, 0x0E411F,  # 4: m7 (1.189, 1.498, 1.782)
+    0x09837F, 0x0BFBA1, 0x11F59A,  # 5: m9 (1.189, 1.498, 2.245)
+    0x0A1451, 0x0BFBA1, 0x100000,  # 6: Maj (1.260, 1.498, 2)
+    0x0A1451, 0x0BFBA1, 0x0F1A1C,  # 7: M7 (1.260, 1.498, 1.888)
+    0x0A1451, 0x0BFBA1, 0x11F59A,  # 8: M9 (1.260, 1.498, 2.245)
+    0x09837F, 0x0B504F, 0x0D744F,  # 9: dim (1.189, 1.414, 1.682)
+    0x0A1451, 0x0CB2FF, 0x100000,  # 10: aug (1.260, 1.587, 2)
+)
 
 # Filter Modes
 FLT_LP12  = 0
@@ -168,6 +189,15 @@ WV_AE_VAL   = 12
 WV_ME_VAL   = 13
 WV_GAIN_PRV = 14
 WV_PREV_FB  = 15
+# Plaits / Braids per-voice oscillator phases & filter states (+16..+23 inside WV_STRIDE=32)
+WV_PH2      = 16
+WV_PH3      = 17
+WV_PH4      = 18
+WV_PH5      = 19
+WV_PH6      = 20
+WV_PH7      = 21
+WV_PB_ST0   = 22
+WV_PB_ST1   = 23
 
 # FX Persistent States X:$3400..$34DF
 WX_FLT_F1L  = 0x3400
@@ -217,6 +247,14 @@ WX_SH_SEG   = 0x347A  # Osc 1 precomputed shape segment (0=Sin..Tri, 1=Tri..Saw,
 WX_SH_FRAC  = 0x347B  # Osc 1 precomputed morph fraction Q23
 WX_PW_THR   = 0x347C  # Seg 2 precomputed PWM threshold (0.75 * frac)
 WX_PW_DC    = 0x347D  # Seg 2 precomputed PWM zero-DC offset ((0.75 * thr) >> 3)
+
+# Dead-register r6+ short-offset aliases during Section 2 (w_vloop / w_pb_*)
+W_MOD_MODE_S = W_DRY_MOD_FLG  # $3343: 0=sum/ext, 1=RING, 2=TZFM (cleared after w_vloop)
+W_VTMB_S     = W_TIMB_EFF     # $3358: per-voice modulated timbre
+W_POLY_NRM_S = W_FLT_A1       # $3359: polyphony norm Q20
+W_SH_SEG_S   = W_FLT_A2       # $335A: Osc 1 shape segment
+W_SH_FRAC_S  = W_FLT_A3       # $335B: Osc 1 morph frac Q23
+W_VCAR_S     = W_FLT_KH       # $335C: per-sample carrier/dry scratch
 
 # Drum tap buffer & shared Warps X scratch
 X_DRUM_TAP  = 0x3680  # 32 words Q23 pre-fader Drum 1..4 / All-Drums tap buffer
@@ -397,11 +435,6 @@ def _build(a: D.Asm):
     e(f"move #>${W_DOP_POS:x},r6", "nop")
     r6_live[0] = True
 
-    # Zero ONLY Synth 1 Y:$0840..$087F
-    e(f"move #>${Y_S1_OUT:x},r0", "clr a")
-    a.emit(do_imm(64), "w_zout")
-    L("w_zout"); e("move a,y:(r0)+")
-
     ld(W_MAGIC, "a")
     e(f"move #>${W_MAGIC_VAL:x},x0", "cmp x0,a")
     a.emit(J("ne"), "w_exit_j")
@@ -444,29 +477,40 @@ def _build(a: D.Asm):
     L("w_poly_n4")
     e("move #>$080000,x0")
     L("w_poly_store")
-    st("x0", WX_POLY_NRM)
+    st("x0", W_POLY_NRM_S)
     a.emit(J("al"), "w_poly_done")
     L("w_poly_ext")
     e("clr a"); st("a", WX_POLY_N)
-    e("move #>$100000,a"); st("a", WX_POLY_NRM)
+    e("move #>$100000,a"); st("a", W_POLY_NRM_S)
     L("w_poly_done")
+
+    # Precompute W_MOD_MODE_S (0=sum/ext, 1=internal RING, 2=internal TZFM) once per block
+    e("clr a")
+    ld(W_EXT_SRC, "b"); e("tst b"); a.emit(J("ne"), "w_mm_st")
+    ld(W_ALGO, "b"); e(f"cmp #>{ALGO_RING},b"); a.emit(J("ne"), "w_mm_tz")
+    e("move #>1,a"); a.emit(J("al"), "w_mm_st")
+    L("w_mm_tz")
+    e(f"cmp #>{ALGO_TZFM},b"); a.emit(J("ne"), "w_mm_st")
+    e("move #>2,a")
+    L("w_mm_st")
+    st("a", W_MOD_MODE_S)
 
     # Precompute sin(W_BIAS) Q20 once per block so XFOLD/TZFM have 0 DC offset and 0 release pop
     ld(W_BIAS, "a"); jsr_to("warps_sine_q20"); st("a", WX_BIAS_SIN)
 
     # Precompute Osc 1 shape segment, morph frac, and Seg 2 PWM threshold/DC once per block
     ld(W_SHAPE1, "b"); e("move #>$2AAAAB,x0", "cmp x0,b"); a.emit(J("ge"), "w_shp_m1")
-    e("clr a"); st("a", WX_SH_SEG)
-    e("move b,y0", "move #>$600000,x0", "mpy y0,x0,b", "asl #2,b,b"); st("b", WX_SH_FRAC)
+    e("clr a"); st("a", W_SH_SEG_S)
+    e("move b,y0", "move #>$600000,x0", "mpy y0,x0,b", "asl #2,b,b"); st("b", W_SH_FRAC_S)
     a.emit(J("al"), "w_shp_done")
     L("w_shp_m1")
     e("move #>$555555,x0", "cmp x0,b"); a.emit(J("ge"), "w_shp_m2")
-    e("move #>1,a"); st("a", WX_SH_SEG)
-    e("move #>$2AAAAB,x0", "sub x0,b", "move b,y0", "move #>$600000,x0", "mpy y0,x0,b", "asl #2,b,b"); st("b", WX_SH_FRAC)
+    e("move #>1,a"); st("a", W_SH_SEG_S)
+    e("move #>$2AAAAB,x0", "sub x0,b", "move b,y0", "move #>$600000,x0", "mpy y0,x0,b", "asl #2,b,b"); st("b", W_SH_FRAC_S)
     a.emit(J("al"), "w_shp_done")
     L("w_shp_m2")
-    e("move #>2,a"); st("a", WX_SH_SEG)
-    e("move #>$555555,x0", "sub x0,b", "move b,y0", "move #>$600000,x0", "mpy y0,x0,b", "asl #2,b,b"); st("b", WX_SH_FRAC)
+    e("move #>2,a"); st("a", W_SH_SEG_S)
+    e("move #>$555555,x0", "sub x0,b", "move b,y0", "move #>$600000,x0", "mpy y0,x0,b", "asl #2,b,b"); st("b", W_SH_FRAC_S)
     e("move b,y0", "move #>$600000,x1", "mpy x1,y0,b"); st("b", WX_PW_THR)
     e("move b,y0", "mpy x1,y0,b", "asr #3,b,b"); st("b", WX_PW_DC)
     L("w_shp_done")
@@ -491,7 +535,15 @@ def _build(a: D.Asm):
     ld(W_VIDX, "y0")
     e("move #>$290000,x0", "mpy y0,x0,a", f"move a0,x:(r3+{WV_PH0})")
     e("move #>$3b0000,x0", "mpy y0,x0,a", f"move a0,x:(r3+{WV_PH1})")
-    e("clr a", f"move a,x:(r3+{WV_PH_SUB})", f"move a,x:(r3+{WV_GAIN_PRV})", f"move a,x:(r3+{WV_PREV_FB})")
+    e("move #>$1d0000,x0", "mpy y0,x0,a", "move a0,x1")
+    e("move #>$230000,a", "add x1,a", f"move a1,x:(r3+{WV_PH2})")
+    e("add #>$1d0000,a", f"move a1,x:(r3+{WV_PH3})")
+    e("add #>$1d0000,a", f"move a1,x:(r3+{WV_PH4})")
+    e("add #>$1d0000,a", f"move a1,x:(r3+{WV_PH5})")
+    e("add #>$1d0000,a", f"move a1,x:(r3+{WV_PH6})")
+    e("add #>$1d0000,a", f"move a1,x:(r3+{WV_PH7})")
+    e("clr a", f"move a,x:(r3+{WV_PH_SUB})", f"move a,x:(r3+{WV_GAIN_PRV})", f"move a,x:(r3+{WV_PREV_FB})",
+      f"move a,x:(r3+{WV_PB_ST0})", f"move a,x:(r3+{WV_PB_ST1})")
     L("w_trig_atk")
     e(f"move x:(r3+{WV_INC_CUR}),a", "tst a"); a.emit(J("ne"), "w_no_trig")
     e(f"move x:(r3+{WV_INC}),a", f"move a,x:(r3+{WV_INC_CUR})")
@@ -506,15 +558,15 @@ def _build(a: D.Asm):
     L("w_v_idle_j")
     a.emit(J("al"), "w_v_skip")
     L("w_exit_j")
-    a.emit(J("al"), "w_exit")
+    a.emit(J("al"), "w_zout_exit")
 
     L("w_eg_run")
-    # Modulator Envelope (exponential decay via W_MDEC), max in W_MAX_MENV + per-voice timbre in WX_TMP4
+    # Modulator Envelope (exponential decay via W_MDEC), max in W_MAX_MENV + per-voice timbre in W_VTMB_S
     e(f"move x:(r3+{WV_ME_VAL}),y0"); ld(W_MDEC, "x0"); e("mpy y0,x0,a", f"move a,x:(r3+{WV_ME_VAL})")
     ld(W_MAX_MENV, "b"); e("cmp b,a", "tlt b,a"); st("a", W_MAX_MENV)
     e(f"move x:(r3+{WV_ME_VAL}),y0"); ld(W_ENV_TMB, "x0"); e("mpy y0,x0,b")
     ld(W_TIMBRE, "a"); e("add b,a", "clr b", "cmp b,a", "tlt b,a", "move #>$7fffff,x0", "cmp x0,a", "tgt x0,a")
-    st("a", WX_TMP4)
+    st("a", W_VTMB_S)
 
     # Amp Envelope ADSR -> a (WV_AE_VAL), also tracks dominant voice for W_MAX_AENV & W_TOP_NOTE
     e(f"move x:(r3+{WV_AE_STG}),b", f"move x:(r3+{WV_AE_VAL}),a")
@@ -562,25 +614,28 @@ def _build(a: D.Asm):
     e("move #>$700000,x0", "cmp x0,a", "tgt x0,a", "move #>1,x0", "cmp x0,a", "tlt x0,a")
     st("a", W_INC1)
 
-    # Compute Osc 1 morph wave + Sub/Noise + Osc 2 over BLK=32 samples
+    # Plaits / Braids Synth Engines (ALGO 8..13): bypass Warps osc bank cleanly
+    ld(W_ALGO, "b"); e("cmp #>8,b"); a.emit(J("ge"), "w_pb_voice")
+
+    # Compute Osc 1 morph wave + Sub/Noise + Osc 2 over BLK=32 samples (L only; dup L->R after vloop)
     # y1 MUST be preserved across warps_sine_q20 (= voice gain Q23)
-    e(f"move #>${Y_CAR_L:x},r0", f"move #>${Y_CAR_R:x},r1", f"move #>${Y_MOD_L:x},r4", f"move #>${Y_MOD_R:x},r5")
+    e(f"move #>${Y_CAR_L:x},r0", f"move #>${Y_MOD_L:x},r4")
     a.emit(do_imm(BLK), "w_osc_end")
 
     # Ramp gain: W_GAIN_CUR += W_GAIN_STEP -> a, then scale by polyphony norm -> y1
     ld(W_GAIN_CUR, "a"); ld(W_GAIN_STEP, "x0"); e("add x0,a"); st("a", W_GAIN_CUR)
-    e("move a,x0"); ld(WX_POLY_NRM, "y0"); e("mpy y0,x0,a", "move a,y1")
+    e("move a,x0"); ld(W_POLY_NRM_S, "y0"); e("mpy y0,x0,a", "move a,y1")
 
     # Step Osc 1 phase PH0 += W_INC0
     e(f"move x:(r3+{WV_PH0}),a"); ld(W_INC0, "x0"); e("add x0,a", f"move a1,x:(r3+{WV_PH0})")
     # Continuous shape morph (precomputed seg/frac): skips unused Sine/Tri on Seg 1/2!
     st("a1", W_TMP0)
-    ld(WX_SH_SEG, "b"); e("tst b"); a.emit(J("ne"), "w_sh1_m1")
+    ld(W_SH_SEG_S, "b"); e("tst b"); a.emit(J("ne"), "w_sh1_m1")
     # Seg 0: sine..tri
     jsr_to("warps_sine_q20")
     st("a", W_TMP1)
     ld(W_TMP0, "a"); e("sub #>$400000,a", "move a1,x0", "bchg #23,x0", "move x0,a", "abs a", "sub #>$400000,a", "asl a", "asr #3,a,a")
-    ld(W_TMP1, "b"); ld(WX_SH_FRAC, "x0"); e("sub b,a", "move a,y0", "tfr b,a", "mac y0,x0,a")
+    ld(W_TMP1, "b"); ld(W_SH_FRAC_S, "x0"); e("sub b,a", "move a,y0", "tfr b,a", "mac y0,x0,a")
     a.emit(J("al"), "w_sh1_sub")
 
     L("w_sh1_m1")
@@ -589,7 +644,7 @@ def _build(a: D.Asm):
     e("sub #>$400000,a", "move a1,x0", "bchg #23,x0", "move x0,a", "abs a", "sub #>$400000,a", "asl a", "asr #3,a,a")
     st("a", W_TMP2)
     ld(W_TMP0, "a"); e("move a1,x1", "bchg #23,x1", "move x1,a", "asr #3,a,a")
-    ld(W_TMP2, "b"); ld(WX_SH_FRAC, "x0"); e("sub b,a", "move a,y0", "tfr b,a", "mac y0,x0,a")
+    ld(W_TMP2, "b"); ld(W_SH_FRAC_S, "x0"); e("sub b,a", "move a,y0", "tfr b,a", "mac y0,x0,a")
     a.emit(J("al"), "w_sh1_sub")
 
     L("w_sh1_m2")
@@ -600,11 +655,11 @@ def _build(a: D.Asm):
     L("w_pw_hi"); e("move #>$0c0000,a")
     L("w_pw_dn")
     ld(WX_PW_DC, "b"); e("add b,a")
-    ld(W_TMP1, "b"); ld(WX_SH_FRAC, "x0"); e("sub b,a", "move a,y0", "tfr b,a", "mac y0,x0,a")
+    ld(W_TMP1, "b"); ld(W_SH_FRAC_S, "x0"); e("sub b,a", "move a,y0", "tfr b,a", "mac y0,x0,a")
 
     L("w_sh1_sub")
+    ld(W_SUB_NOISE, "b"); e("tst b"); a.emit(J("eq"), "w_car_drv_a")
     st("a", W_TMP1)
-    ld(W_SUB_NOISE, "b"); e("tst b"); a.emit(J("eq"), "w_car_drv")
     a.emit(J("lt"), "w_add_sub")
     # White noise (>0)
     e(f"move x:(r3+{WV_NOISE}),a", "tst a"); a.emit(J("ne"), "w_nz_g")
@@ -624,22 +679,23 @@ def _build(a: D.Asm):
     e("move a,x0"); ld(W_TMP2, "y0"); ld(W_TMP1, "a"); e("mac y0,x0,a"); st("a", W_TMP1)
 
     L("w_car_drv")
-    # Pre-drive * voice_gain -> accumulate clean dry carrier into Y_CAR_L/R (Q20)
-    ld(W_TMP1, "x0"); ld(W_OSC1_DRV, "y0"); e("mpy y0,x0,a", "asl #3,a,a")
-    st("a", WX_TMP3)
+    ld(W_TMP1, "a")
+    L("w_car_drv_a")
+    # Pre-drive * voice_gain -> accumulate clean dry carrier into Y_CAR_L (Q20; dup->R after vloop)
+    e("move a,x0"); ld(W_OSC1_DRV, "y0"); e("mpy y0,x0,a", "asl #3,a,a")
+    st("a", W_VCAR_S)
     e("move a,x0", "mpy x0,y1,b")
     e("move y:(r0),a", "add b,a", "move a,y:(r0)+")
-    e("move y:(r1),a", "add b,a", "move a,y:(r1)+")
 
     # Modulator Osc 2: step PH1 += W_INC1 -> Sine * W_OSC2_MIX -> x0 (Q20 osc2_s)
     e(f"move x:(r3+{WV_PH1}),a"); ld(W_INC1, "x0"); e("add x0,a", f"move a1,x:(r3+{WV_PH1})")
     jsr_to("warps_sine_q20")
     e("move a,x0"); ld(W_OSC2_MIX, "y0"); e("mpy y0,x0,a", "move a,x0")
 
-    # Internal polyphonic per-voice Ring Mod & linear TZ-FM into Y_MOD_L/R (zero chord mud!)
-    ld(W_EXT_SRC, "b"); e("tst b"); a.emit(J("ne"), "w_mod_sum")
-    ld(W_ALGO, "b"); e(f"cmp #>{ALGO_RING},b"); a.emit(J("eq"), "w_v_ring")
-    e(f"cmp #>{ALGO_TZFM},b"); a.emit(J("eq"), "w_v_tzfm")
+    # Internal polyphonic per-voice Ring Mod & linear TZ-FM into Y_MOD_L (precomputed W_MOD_MODE_S)
+    ld(W_MOD_MODE_S, "b"); e("tst b"); a.emit(J("eq"), "w_mod_sum")
+    e("cmp #>1,b"); a.emit(J("eq"), "w_v_ring")
+    a.emit(J("al"), "w_v_tzfm")
 
     L("w_mod_sum")
     e("mpy x0,y1,b")
@@ -647,11 +703,11 @@ def _build(a: D.Asm):
 
     L("w_v_ring")
     ld(W_BIAS, "b"); e("asr #3,b,b", "add b,a", "move a,y0")
-    ld(WX_TMP3, "x0"); e("mpy y0,x0,a", "asl #3,a,a", "move a,x0", "mpy x0,y1,b")
+    ld(W_VCAR_S, "x0"); e("mpy y0,x0,a", "asl #3,a,a", "move a,x0", "mpy x0,y1,b")
     a.emit(J("al"), "w_mod_acc")
 
     L("w_v_tzfm")
-    ld(WX_TMP4, "y0"); e("mpy y0,x0,a", "asl #4,a,a", "move a1,b")
+    ld(W_VTMB_S, "y0"); e("mpy y0,x0,a", "asl #4,a,a", "move a1,b")
     e(f"move x:(r3+{WV_PREV_FB}),x0"); ld(W_SHAPE1, "y0")
     e("mpy y0,x0,a", "asl #2,a,a", "move a1,x0", "add x0,b")
     e(f"move x:(r3+{WV_PH0}),x0", "add x0,b"); ld(W_BIAS, "x0"); e("add x0,b", "move b1,a1")
@@ -661,7 +717,6 @@ def _build(a: D.Asm):
 
     L("w_mod_acc")
     e("move y:(r4),a", "add b,a", "move a,y:(r4)+")
-    e("move y:(r5),a", "add b,a", "move a,y:(r5)+")
     L("w_osc_end"); e("nop")
 
     L("w_v_skip")
@@ -669,6 +724,16 @@ def _build(a: D.Asm):
     ld(W_VPTR, "a"); e(f"add #>{WV_STRIDE},a"); st("a", W_VPTR)
     e(f"move #>${WARPS_VOICES_END:x},x0", "cmp x0,a")
     a.emit(J("lt"), "w_vloop")
+
+    # Restore W_DRY_MOD_FLG = 0 (was aliased as W_MOD_MODE_S) and duplicate L->R for ALGO 0..7
+    e("clr a"); st("a", W_DRY_MOD_FLG)
+    ld(W_ALGO, "b"); e("cmp #>8,b"); a.emit(J("ge"), "w_lr_done")
+    ld(W_MAX_AENV, "a"); e("tst a"); a.emit(J("eq"), "w_lr_done")
+    e(f"move #>${Y_CAR_L:x},r0", f"move #>${Y_CAR_R:x},r1", f"move #>${Y_MOD_L:x},r4", f"move #>${Y_MOD_R:x},r5")
+    a.emit(do_imm(BLK), "w_lr_end")
+    e("move y:(r0)+,a", "move a,y:(r1)+", "move y:(r4)+,b")
+    L("w_lr_end"); e("move b,y:(r5)+")
+    L("w_lr_done")
 
     # -----------------------------------------------------------------------
     # 3. External Audio Input Router (W_EXT_SRC = 0..9, W_EXT_ROLE, W_EXT_GATE)
@@ -815,7 +880,7 @@ def _build(a: D.Asm):
     e(f"move #>${YW_VA_F1:x},r0", "nop")
     a.emit(do_imm(40), "w_idle_zvc")
     L("w_idle_zvc"); e("move a,y:(r0)+")
-    a.emit(D.jmp, "w_exit")
+    a.emit(D.jmp, "w_zout_exit")
     L("w_active")
 
     # -----------------------------------------------------------------------
@@ -836,7 +901,8 @@ def _build(a: D.Asm):
     e(f"cmp #>{ALGO_CHEB},b");  a.emit(J("eq"), "w_algo_cheb_j")
     e(f"cmp #>{ALGO_SHIFT},b"); a.emit(J("eq"), "w_algo_shift_j")
     e(f"cmp #>{ALGO_DOP},b");   a.emit(J("eq"), "w_algo_dop_j")
-    a.emit(J("al"), "w_algo_bitcmp_j")
+    e(f"cmp #>{ALGO_BITCMP},b"); a.emit(J("eq"), "w_algo_bitcmp_j")
+    a.emit(J("al"), "w_algo_pb_out")
 
     L("w_algo_voc_j");    a.emit(J("al"), "w_algo_voc")
     L("w_algo_cheb_j");   a.emit(J("al"), "w_algo_cheb")
@@ -869,10 +935,11 @@ def _build(a: D.Asm):
     e(f"move #>${Y_CAR_L:x},r0", f"move #>${Y_MOD_L:x},r1", f"move #>${Y_SHP_L:x},r4")
     e(f"move #>${Y_CAR_R:x},r2", f"move #>${Y_MOD_R:x},r3", f"move #>${Y_SHP_R:x},r5")
     ld(W_EXT_SRC, "b"); e("tst b"); a.emit(J("ne"), "w_rm_ext")
+    ld(W_TMP0, "y0")
     a.emit(do_imm(BLK), "w_rmi_end")
-    e("move y:(r1)+,x0"); ld(W_TMP0, "y0"); e("mpy y0,x0,a", "asl #3,a,a")
+    e("move y:(r1)+,x0", "mpy y0,x0,a", "asl #3,a,a")
     jsr_to("warps_tanh_q20"); e("move a,y:(r4)+")
-    e("move y:(r3)+,x0"); ld(W_TMP0, "y0"); e("mpy y0,x0,a", "asl #3,a,a")
+    e("move y:(r3)+,x0", "mpy y0,x0,a", "asl #3,a,a")
     jsr_to("warps_tanh_q20"); e("move a,y:(r5)+", "nop")
     L("w_rmi_end"); e("nop")
     a.emit(J("al"), "w_post_filter")
@@ -894,10 +961,11 @@ def _build(a: D.Asm):
     e(f"move #>${Y_CAR_R:x},r2", f"move #>${Y_MOD_R:x},r3", f"move #>${Y_SHP_R:x},r5")
     ld(W_EXT_SRC, "b"); e("tst b"); a.emit(J("ne"), "w_fm_ext")
     # Internal polyphonic TZ-FM already rendered per-voice into Y_MOD_L/R -> drive * tanh
+    ld(W_OSC1_DRV, "y0")
     a.emit(do_imm(BLK), "w_fmi_end")
-    e("move y:(r1)+,x0"); ld(W_OSC1_DRV, "y0"); e("mpy y0,x0,a", "asl #3,a,a")
+    e("move y:(r1)+,x0", "mpy y0,x0,a", "asl #3,a,a")
     jsr_to("warps_tanh_q20"); e("move a,y:(r4)+")
-    e("move y:(r3)+,x0"); ld(W_OSC1_DRV, "y0"); e("mpy y0,x0,a", "asl #3,a,a")
+    e("move y:(r3)+,x0", "mpy y0,x0,a", "asl #3,a,a")
     jsr_to("warps_tanh_q20"); e("move a,y:(r5)+", "nop")
     L("w_fmi_end"); e("nop")
     a.emit(J("al"), "w_post_filter")
@@ -928,7 +996,7 @@ def _build(a: D.Asm):
     e("move y:(r0)+,a", "move y:(r1)+,x0", "add x0,a", "asr a")
     L("w_voc_mm"); e("move a,x:(r4)+")
     e(f"move #>${Y_SHP_L:x},r0", "clr a")
-    a.emit(do_imm(64), "w_voc_z")
+    a.emit(do_imm(BLK), "w_voc_z")
     L("w_voc_z"); e("move a,y:(r0)+")
     ld(W_TIMB_EFF, "a"); e("sub #>$400000,a", "asr #3,a,a"); st("a", W_TMP0)
     ld(W_BIAS, "a"); e("add #>$400000,a", "asr #10,a,a", "move #>$7e8000,b", "add b,a")
@@ -941,7 +1009,7 @@ def _build(a: D.Asm):
     L("w_vb_nz")
     e("tfr b,a", "asl #3,a,a", "sub b,a", "asl #15,a,a", "add #>$190000,a")
     L("w_vb_done")
-    st("a", WX_TMP3)
+    st("a", W_GAIN_CUR)
     e("move #>$100000,b"); st("b", W_FLT_KH)
     jsr_to("warps_svf_calc_semi")
 
@@ -950,58 +1018,67 @@ def _build(a: D.Asm):
     e(f"move #>${YW_VA_F1:x},r4", "nop", "lua (r4+n4),r2")
     e(f"move #>${YW_VA_F2:x},r4", "nop", "lua (r4+n4),r3")
     e(f"move #>${YW_V_ENV:x},r4", "nop", "lua (r4+n4),r5")
-    e("move y:(r2),y1", "move y:(r5),a"); st("a", WX_TMP4)
+    e("move y:(r2),y1", "move y:(r5),a"); st("a", W_INC0)
+    ld(W_TMP1, "y0")
     e(f"move #>${X_VOC_SCR + 32:x},r0", "nop")
     a.emit(do_imm(BLK), "w_va_end")
     e("move y:(r3),b", "move x:(r0)+,a", "sub b,a", "move a,x1")
     ld(W_FLT_A1, "x0"); e("mpy x0,y1,a")
-    ld(W_FLT_A2, "x0"); e("mac x1,x0,a"); st("a", WX_TMP5)
-    ld(W_FLT_A2, "x0"); e("mac x0,y1,b")
+    ld(W_FLT_A2, "x0"); e("mac x1,x0,a"); st("a", W_INC1)
+    e("mac x0,y1,b")
     ld(W_FLT_A3, "x0"); e("mac x1,x0,b")
     e("asl a", "sub y1,a", "move a,y1")
     e("asl b", "move y:(r3),x0", "sub x0,b", "move b,y:(r3)")
-    ld(WX_TMP5, "a"); e("abs a", "asl #4,a,a")
-    ld(WX_TMP4, "x0"); e("cmp x0,a"); a.emit(J("gt"), "w_va_atk")
-    ld(W_TMP1, "y0"); e("mpy y0,x0,a"); a.emit(J("al"), "w_va_envst")
+    ld(W_INC1, "a"); e("abs a", "asl #4,a,a")
+    ld(W_INC0, "x0"); e("cmp x0,a"); a.emit(J("gt"), "w_va_atk")
+    e("mpy y0,x0,a"); a.emit(J("al"), "w_va_envst")
     L("w_va_atk")
     e("sub x0,a", "asr #3,a,a", "add x0,a")
     L("w_va_envst")
-    st("a", WX_TMP4)
+    st("a", W_INC0)
     L("w_va_end"); e("nop")
     e("move y1,y:(r2)")
-    ld(WX_TMP4, "a"); e("move #>$400000,x0", "cmp x0,a", "tgt x0,a")
-    st("a", WX_TMP4); e("move a,y:(r5)")
+    ld(W_INC0, "a"); e("move #>$400000,x0", "cmp x0,a", "tgt x0,a")
+    st("a", W_INC0); e("move a,y:(r5)")
 
-    # Synthesis SVF over 32 samples of X_VOC_SCR (stereo-summed carrier)
-    ld(WX_TMP3, "a"); ld(W_TMP0, "x0"); e("add x0,a")
+    # Synthesis SVF over 32 samples of X_VOC_SCR (stereo-summed carrier; L only, dup->R after 8 bands)
+    ld(W_GAIN_CUR, "a"); ld(W_TMP0, "x0"); e("add x0,a")
     e("move #>$100000,b"); st("b", W_FLT_KH)
     jsr_to("warps_svf_calc_semi")
     ld(W_TMP2, "b"); e("move b1,n4")
     e(f"move #>${YW_VS_F1:x},r4", "nop", "lua (r4+n4),r2")
     e(f"move #>${YW_VS_F2:x},r4", "nop", "lua (r4+n4),r3")
     e("move y:(r2),y1")
-    e(f"move #>${X_VOC_SCR:x},r0", f"move #>${Y_SHP_L:x},r4", f"move #>${Y_SHP_R:x},r5")
+    ld(W_INC0, "y0")
+    e(f"move #>${X_VOC_SCR:x},r0", f"move #>${Y_SHP_L:x},r4")
     a.emit(do_imm(BLK), "w_vs_end")
     e("move y:(r3),b", "move x:(r0)+,a", "sub b,a", "move a,x1")
     ld(W_FLT_A1, "x0"); e("mpy x0,y1,a")
-    ld(W_FLT_A2, "x0"); e("mac x1,x0,a"); st("a", WX_TMP5)
-    ld(W_FLT_A2, "x0"); e("mac x0,y1,b")
+    ld(W_FLT_A2, "x0"); e("mac x1,x0,a"); st("a", W_INC1)
+    e("mac x0,y1,b")
     ld(W_FLT_A3, "x0"); e("mac x1,x0,b")
     e("asl a", "sub y1,a", "move a,y1")
     e("asl b", "move y:(r3),x0", "sub x0,b", "move b,y:(r3)")
-    ld(WX_TMP5, "x0"); ld(WX_TMP4, "y0"); e("mpy y0,x0,a", "asl #2,a,a", "move a,x0")
-    e("move y:(r4),a", "add x0,a", "move a,y:(r4)+")
-    e("move y:(r5),a", "add x0,a")
-    L("w_vs_end"); e("move a,y:(r5)+")
+    ld(W_INC1, "x0"); e("mpy y0,x0,a", "asl #2,a,a", "move a,x0")
+    e("move y:(r4),a", "add x0,a")
+    L("w_vs_end"); e("move a,y:(r4)+")
     e("move y1,y:(r2)")
 
     ld(W_TMP2, "a"); e("add #>1,a"); st("a", W_TMP2); e("cmp #>8,a")
     a.emit(J("lt"), "w_voc_band")
+    # Copy mono vocoder sum Y_SHP_L -> Y_SHP_R once
+    e(f"move #>${Y_SHP_L:x},r0", f"move #>${Y_SHP_R:x},r1", "nop")
+    a.emit(do_imm(BLK), "w_voc_lr")
+    e("move y:(r0)+,a")
+    L("w_voc_lr"); e("move a,y:(r1)+")
     a.emit(J("al"), "w_post_filter")
 
     # ---- ALGO 4: CHEBYSHEV WAVESHAPER (Continuous T_1..T_6 order morph) ----
     L("w_algo_cheb")
     ld(W_TIMB_EFF, "y0"); e("move #>$500000,x0", "mpy y0,x0,a"); st("a", W_TMP0)
+    e("asr #20,a,a", "move #>4,x0", "cmp x0,a", "tgt x0,a", "clr b", "cmp b,a", "tlt b,a")
+    st("a1", W_INC0)
+    ld(W_TMP0, "a"); e("and #>$0fffff,a", "asl #3,a,a"); st("a1", W_INC1)
     ld(W_BIAS, "a"); e("asr #3,a,a", "add #>$0e6000,a"); st("a", W_TMP1)
     e(f"move #>${Y_CAR_L:x},r0", f"move #>${Y_MOD_L:x},r1", f"move #>${Y_SHP_L:x},r4")
     e(f"move #>${Y_CAR_R:x},r2", f"move #>${Y_MOD_R:x},r3", f"move #>${Y_SHP_R:x},r5")
@@ -1032,22 +1109,22 @@ def _build(a: D.Asm):
     e("move x:(r0)+,a")
     ld(WX_SH_FBL, "x0"); ld(W_TMP1, "y0"); e("mac y0,x0,a")
     jsr_to("warps_tanh_q20")
-    st("a", WX_TMP5)
+    st("a", W_INC1)
     e(f"move #>${WX_HILB_L:x},r2")
     a.emit(lambda t: D.move_imm_r(1, t), "w_hilb_tbl")
     jsr_to("warps_hilb4")
-    ld(WX_SH_Z1L, "x1"); st("a", WX_SH_Z1L); st("x1", WX_TMP3)
-    ld(WX_TMP5, "a")
+    ld(WX_SH_Z1L, "x1"); st("a", WX_SH_Z1L); st("x1", W_GAIN_CUR)
+    ld(W_INC1, "a")
     jsr_to("warps_hilb4")
-    st("a", WX_TMP4)
+    st("a", W_INC0)
     ld(WX_SH_PH, "a"); ld(W_TMP0, "x0"); e("add x0,a"); st("a1", WX_SH_PH)
-    e("move a1,x0"); st("x0", WX_TMP5)
+    e("move a1,x0"); st("x0", W_INC1)
     jsr_to("warps_sine_q20"); e("move a,y1")
-    ld(WX_TMP5, "a"); e("add #>$400000,a"); jsr_to("warps_sine_q20")
+    ld(W_INC1, "a"); e("add #>$400000,a"); jsr_to("warps_sine_q20")
     e("move a,x1")
     # L = up = I*cos - Q*sin, R = dn = I*cos + Q*sin
-    ld(WX_TMP3, "x0"); e("mpy x1,x0,a", "asl #3,a,a")
-    ld(WX_TMP4, "x0"); e("mpy x0,y1,b", "asl #3,b,b")
+    ld(W_GAIN_CUR, "x0"); e("mpy x1,x0,a", "asl #3,a,a")
+    ld(W_INC0, "x0"); e("mpy x0,y1,b", "asl #3,b,b")
     e("move a,y0", "sub b,a", "move a,y:(r4)+"); st("a", WX_SH_FBL)
     e("move y0,a", "add b,a")
     L("w_fs_end"); e("move a,y:(r5)+")
@@ -1077,11 +1154,11 @@ def _build(a: D.Asm):
     e("move x:(r0)+,a", "move a,y:(r2)+")
     # Smooth fractional delay L -> linear interp -> * WX_DOP_GL
     ld(WX_DOP_TL, "a"); ld(WX_DOP_CL, "b"); jsr_to("warps_dop_interp")
-    e("move a,x0"); ld(WX_TMP3, "b"); st("b", WX_DOP_CL)
+    e("move a,x0"); ld(W_TMP0, "b"); st("b", WX_DOP_CL)
     ld(WX_DOP_GL, "y0"); e("mpy y0,x0,a", "move a,y:(r4)+")
     # Smooth fractional delay R
     ld(WX_DOP_TR, "a"); ld(WX_DOP_CR, "b"); jsr_to("warps_dop_interp")
-    e("move a,x0"); ld(WX_TMP3, "b"); st("b", WX_DOP_CR)
+    e("move a,x0"); ld(W_TMP0, "b"); st("b", WX_DOP_CR)
     ld(WX_DOP_GR, "y0"); e("mpy y0,x0,a")
     L("w_dop_end"); e("move a,y:(r5)+")
     e("move r2,a", f"sub #>${Y_DOP_BUF:x},a"); st("a1", WX_DOP_WR)
@@ -1096,6 +1173,50 @@ def _build(a: D.Asm):
     e("move y:(r0)+,a", "move y:(r1)+,b"); jsr_to("warps_bitcmp_sample"); e("move a,y:(r4)+")
     e("move y:(r2)+,a", "move y:(r3)+,b"); jsr_to("warps_bitcmp_sample"); e("move a,y:(r5)+", "nop")
     L("w_bc_end"); e("nop")
+    a.emit(J("al"), "w_post_filter")
+
+    # ---- ALGO 8..13: PLAITS / BRAIDS SOFT-SATURATED STEREO OUTPUT ----
+    L("w_algo_pb_out")
+    ld(W_EXT_SRC, "a"); e("tst a"); a.emit(J("ne"), "w_algo_pb_ext")
+    e(f"move #>${Y_MOD_L:x},r1", f"move #>${Y_SHP_L:x},r4", f"move #>${Y_MOD_R:x},r3", f"move #>${Y_SHP_R:x},r5")
+    ld(W_ALGO, "b"); e(f"cmp #>{ALGO_SYNC},b"); a.emit(J("eq"), "w_pbo_raw")
+    e(f"cmp #>{ALGO_CZPD},b"); a.emit(J("eq"), "w_pbo_raw")
+    # Block-rate stereo width matrix for ALGO 8, 10, 11, 13 (saves 128 mpy/block at 3-4 voices!)
+    a.emit(do_imm(BLK), "w_pbow_end")
+    e("move y:(r1)+,x1", "move y:(r3)+,a", "move a,b", "sub x1,a", "move a,x0")
+    ld(W_FB_WIDTH, "y0"); e("mpy y0,x0,a", "move a,x0")
+    e("sub x0,b"); st("b", W_TMP0)                                              # R = mR - w*(mR - mL)
+    e("add x1,a", "move a,x0")                                                  # L = mL + w*(mR - mL)
+    ld(W_OSC1_DRV, "y0"); e("mpy y0,x0,a", "asl #3,a,a")
+    jsr_to("warps_tanh_q20"); e("move a,y:(r4)+")
+    ld(W_TMP0, "x0"); e("mpy y0,x0,a", "asl #3,a,a")
+    jsr_to("warps_tanh_q20"); e("move a,y:(r5)+", "nop", "nop")
+    L("w_pbow_end"); e("nop")
+    a.emit(J("al"), "w_post_filter")
+
+    L("w_pbo_raw")
+    ld(W_OSC1_DRV, "y0")
+    a.emit(do_imm(BLK), "w_pbo_end")
+    e("move y:(r1)+,x0", "mpy y0,x0,a", "asl #3,a,a")
+    jsr_to("warps_tanh_q20"); e("move a,y:(r4)+")
+    e("move y:(r3)+,x0", "mpy y0,x0,a", "asl #3,a,a")
+    jsr_to("warps_tanh_q20"); e("move a,y:(r5)+", "nop")
+    L("w_pbo_end"); e("nop")
+    a.emit(J("al"), "w_post_filter")
+
+    L("w_algo_pb_ext")
+    e(f"move #>${Y_CAR_L:x},r0", f"move #>${Y_MOD_L:x},r1", f"move #>${Y_CAR_R:x},r2", f"move #>${Y_MOD_R:x},r3",
+      f"move #>${Y_SHP_L:x},r4", f"move #>${Y_SHP_R:x},r5", "nop")
+    a.emit(do_imm(BLK), "w_pbo_ext_end")
+    e("move y:(r0)+,x0", "move y:(r1)+,y0", "mpy y0,x0,a", "asl #3,a,a", "move a,x1", "tfr x0,b", "add y0,b")
+    ld(W_BIAS, "y0"); e("mac x1,y0,b", "move b,x0")
+    ld(W_OSC1_DRV, "y0"); e("mpy y0,x0,a", "asl #3,a,a")
+    jsr_to("warps_tanh_q20"); e("move a,y:(r4)+")
+    e("move y:(r2)+,x0", "move y:(r3)+,y0", "mpy y0,x0,a", "asl #3,a,a", "move a,x1", "tfr x0,b", "add y0,b")
+    ld(W_BIAS, "y0"); e("mac x1,y0,b", "move b,x0")
+    ld(W_OSC1_DRV, "y0"); e("mpy y0,x0,a", "asl #3,a,a")
+    jsr_to("warps_tanh_q20"); e("move a,y:(r5)+", "nop", "nop")
+    L("w_pbo_ext_end"); e("nop")
 
     # -----------------------------------------------------------------------
     # 6. Unconditional Post-Shaper DC Blocker + Stereo Resonant Filter
@@ -1121,10 +1242,8 @@ def _build(a: D.Asm):
     # 7. Dry/Wet Mix + Master Vol/Pan + Soft Limiter -> Y:$0840..$087F
     # -----------------------------------------------------------------------
     L("w_dry_wet")
-    ld(W_MUTE, "a"); e("tst a"); a.emit(J("eq"), "w_vol_on")
-    e("move #>0,x0"); a.emit(J("al"), "w_vol_ready")
-    L("w_vol_on"); ld(W_VOL, "x0")
-    L("w_vol_ready"); ld(W_PAN_L, "y0"); e("mpy y0,x0,a"); st("a", W_TMP0)
+    ld(W_MUTE, "a"); e("tst a"); a.emit(J("ne"), "w_zout_exit")
+    ld(W_VOL, "x0"); ld(W_PAN_L, "y0"); e("mpy y0,x0,a"); st("a", W_TMP0)
     ld(W_PAN_R, "y0"); e("mpy y0,x0,a"); st("a", W_TMP1)
     ld(W_DRY_MOD_FLG, "a"); e("tst a"); a.emit(J("eq"), "w_dw_car")
     e(f"move #>${Y_MOD_L:x},r0", f"move #>${Y_MOD_R:x},r1"); a.emit(J("al"), "w_dw_go")
@@ -1133,15 +1252,21 @@ def _build(a: D.Asm):
     L("w_dw_go")
     e(f"move #>${Y_SHP_L:x},r2", f"move #>${Y_SHP_R:x},r3", f"move #>${Y_S1_OUT:x},r4", "nop")
     a.emit(do_imm(BLK), "w_out_end")
-    # L (reload W_DRYWET because warps_tanh_lut_q23 clobbers y1)
+    # L (reload W_DRYWET because warps_tanh_q20 clobbers y1)
     ld(W_DRYWET, "y0"); e("move y:(r2)+,a", "move y:(r0)+,b", "sub b,a", "move a,x0", "tfr b,a", "mac y0,x0,a")
     e("move a,x0"); ld(W_TMP0, "y0"); e("mpy y0,x0,a", "asl a")
-    jsr_to("warps_tanh_lut_q23"); e("asr #3,a,a", "move a,y:(r4)+")
+    jsr_to("warps_tanh_q20"); e("move a,y:(r4)+")
     # R
     ld(W_DRYWET, "y0"); e("move y:(r3)+,a", "move y:(r1)+,b", "sub b,a", "move a,x0", "tfr b,a", "mac y0,x0,a")
     e("move a,x0"); ld(W_TMP1, "y0"); e("mpy y0,x0,a", "asl a")
-    jsr_to("warps_tanh_lut_q23"); e("asr #3,a,a", "move a,y:(r4)+", "nop")
+    jsr_to("warps_tanh_q20"); e("move a,y:(r4)+", "nop")
     L("w_out_end"); e("nop")
+    a.emit(J("al"), "w_exit")
+
+    L("w_zout_exit")
+    e(f"move #>${Y_S1_OUT:x},r0", "clr a")
+    a.emit(do_imm(64), "w_zout")
+    L("w_zout"); e("move a,y:(r0)+")
 
     L("w_exit")
     r6_live[0] = False
@@ -1157,59 +1282,51 @@ def _build(a: D.Asm):
     # Subroutines
     # =======================================================================
 
-    # ---- warps_sine_q20(a1 = unsigned 24-bit phase) -> a = Q20 sine; preserves y1, r6 ----
+    # ---- warps_sine_a_norm_q20(a = Q20 phase) -> Q20 sine (falls through) ----
+    L("warps_sine_a_norm_q20")
+    e("asl #3,a,a")
+
+    # ---- warps_sine_q20(a1 = unsigned 24-bit phase) -> a = Q20 sine; preserves y1, x1, r6 ----
     L("warps_sine_q20")
     e("clr b", "move a1,b1", "asr #16,b,b")
-    e("move b0,a1", "lsr #1,a", "move a1,x1")
-    e(f"move #>${LUT_SINE:x},a", "add b,a", "move a1,r6", "nop")
-    e("move x:(r6)+,b", "move x:(r6),a", "sub b,a", "move a,x0", "move x1,y0", "tfr b,a", "mac y0,x0,a", "asr #3,a,a")
+    e(f"add #>${LUT_SINE:x},b", "move b1,r6")
+    e("move b0,a1", "lsr a", "move a1,y0")
+    e("move x:(r6)+,b", "move x:(r6),a", "sub b,a", "move a,x0", "tfr b,a", "mac y0,x0,a", "asr #3,a,a")
     e(f"move #>${W_DOP_POS:x},r6")
     a.emit(D.RTS)
 
-    # ---- warps_sine_a_norm_q20(a = Q20 phase) -> Q20 sine ----
-    L("warps_sine_a_norm_q20")
-    e("asl #3,a,a"); jsr_to("warps_sine_q20")
-    a.emit(D.RTS)
-
-    # ---- warps_tanh_lut_q23(a = Q20) -> a = Q23 tanh; restores r6 ----
-    L("warps_tanh_lut_q23")
+    # ---- warps_tanh_q20(a = Q20) -> a = Q20 tanh; preserves y0, restores r6 ----
+    L("warps_tanh_q20")
     e("tfr a,b", "abs a", "move #>$200000,x0", "cmp x0,a"); a.emit(J("lt"), "wt_ip")
     e(f"move x:>${LUT_TANH + 256:x},a"); a.emit(J("al"), "wt_sgn")
     L("wt_ip")
-    e("move a,y1", "asr #13,a,a", "move a1,x0")
-    e("move y1,a", "and #>$001fff,a", "asl #10,a,a", "move a1,y1")
-    e(f"move #>${LUT_TANH:x},a", "add x0,a", "move a1,r6", "nop")
+    e("move a,x0", "asr #13,a,a", f"add #>${LUT_TANH:x},a", "move a1,r6")
+    e("move x0,a", "and #>$001fff,a", "asl #10,a,a", "move a1,y1")
     e("move x:(r6)+,x1", "move x:(r6),a", "sub x1,a", "move a,x0", "move x1,a", "mac x0,y1,a")
     e(f"move #>${W_DOP_POS:x},r6")
     L("wt_sgn")
     e("tst b"); a.emit(J("ge"), "wt_ret")
     e("neg a")
     L("wt_ret")
+    e("asr #3,a,a")
     a.emit(D.RTS)
 
-    # ---- warps_tanh_q20(a = Q20) -> a = Q20 tanh ----
-    L("warps_tanh_q20")
-    jsr_to("warps_tanh_lut_q23"); e("asr #3,a,a")
-    a.emit(D.RTS)
-
-    # ---- warps_cheb_q20(a = Q20 x, W_TMP0 = order Q20 [0..$4FFFFF]) -> Q20 T_n morph ----
+    # ---- warps_cheb_q20(a = Q20 x, W_INC0 = order 0..4, W_INC1 = frac Q23) -> Q20 T_n morph ----
     L("warps_cheb_q20")
-    jsr_to("warps_tanh_q20"); e("move a,x1")
-    e("move #>$100000,b"); st("b", WX_TMP3)
-    st("a", WX_TMP4); st("a", X_VOC_SCR)
+    jsr_to("warps_tanh_q20"); e("move a,x1", "move a,y0", "move #>$100000,y1")
     r6_live[0] = False
-    e(f"move #>${X_VOC_SCR + 1:x},r6", "nop")
+    e(f"move #>${X_VOC_SCR:x},r6", "nop", "move a,x:(r6)+")
     a.emit(do_imm(5), "wc_lp")
-    ld(WX_TMP4, "y0"); e("mpy x1,y0,a", "asl #4,a,a")
-    ld(WX_TMP3, "b"); e("sub b,a", "move #>$100000,x0", "cmp x0,a", "tgt x0,a", "move #>$f00000,x0", "cmp x0,a", "tlt x0,a")
-    ld(WX_TMP4, "b"); st("b", WX_TMP3); st("a", WX_TMP4)
+    e("mpy x1,y0,a", "asl #4,a,a", "sub y1,a")
+    e("move #>$100000,x0", "cmp x0,a", "tgt x0,a", "move #>$f00000,x0", "cmp x0,a", "tlt x0,a")
+    e("move y0,y1", "move a,y0")
     L("wc_lp"); e("move a,x:(r6)+")
     # Zero-at-zero normalization for even Chebyshev orders T_2, T_4, T_6 -> 0 DC step on release
-    e(f"move x:>${X_VOC_SCR + 1:x},a", "add #>$100000,a", f"move a,x:>${X_VOC_SCR + 1:x}")
-    e(f"move x:>${X_VOC_SCR + 3:x},a", "sub #>$100000,a", f"move a,x:>${X_VOC_SCR + 3:x}")
-    e(f"move x:>${X_VOC_SCR + 5:x},a", "add #>$100000,a", f"move a,x:>${X_VOC_SCR + 5:x}")
-    ld(W_TMP0, "a"); e("asr #20,a,a", "move #>4,x0", "cmp x0,a", "tgt x0,a", "clr b", "cmp b,a", "tlt b,a", "move a1,n6")
-    ld(W_TMP0, "a"); e("and #>$0fffff,a", "asl #3,a,a", "move a1,y0")
+    # x0 holds $f00000 (-$100000) from the clamp above
+    e(f"move x:>${X_VOC_SCR + 1:x},a", "sub x0,a", f"move a,x:>${X_VOC_SCR + 1:x}")
+    e(f"move x:>${X_VOC_SCR + 3:x},a", "add x0,a", f"move a,x:>${X_VOC_SCR + 3:x}")
+    e(f"move x:>${X_VOC_SCR + 5:x},a", "sub x0,a", f"move a,x:>${X_VOC_SCR + 5:x}")
+    e(f"move x:>${W_INC0:x},n6", f"move x:>${W_INC1:x},y0")
     e(f"move #>${X_VOC_SCR:x},r6", "nop", "lua (r6+n6),r6", "nop")
     e("move x:(r6)+,b", "move x:(r6),a", "sub b,a", "move a,x0", "tfr b,a", "mac y0,x0,a")
     e(f"move #>${W_DOP_POS:x},r6")
@@ -1274,21 +1391,21 @@ def _build(a: D.Asm):
     L("warps_svf_ch")
     a.emit(do_imm(BLK), "ws_ch_end")
     e("move y:(r0),a", "asr a"); jsr_to("warps_tanh_q20")
-    st("a", WX_TMP3)
+    st("a", W_TMP0)
     e("move x:(r2+1),x0", "sub x0,a", "move a,x1")
     e("move x:(r2+0),y1")
-    ld(W_FLT_A1, "x0"); e("mpy x0,y1,a"); ld(W_FLT_A2, "x0"); e("mac x1,x0,a"); st("a", WX_TMP4)
-    e("move x:(r2+1),b"); ld(W_FLT_A2, "x0"); e("mac x0,y1,b"); ld(W_FLT_A3, "x0"); e("mac x1,x0,b"); st("b", WX_TMP5)
+    ld(W_FLT_A1, "x0"); e("mpy x0,y1,a"); ld(W_FLT_A2, "x0"); e("mac x1,x0,a"); st("a", W_TMP1)
+    e("move x:(r2+1),b"); e("mac x0,y1,b"); ld(W_FLT_A3, "x0"); e("mac x1,x0,b"); st("b", W_TMP2)
     e("asl a", "sub y1,a"); jsr_to("warps_tanh_q20"); e("move a,x:(r2+0)")
-    ld(WX_TMP5, "a"); e("asl a", "move x:(r2+1),x0", "sub x0,a", "move a,x:(r2+1)")
-    ld(W_FTYPE, "b"); e(f"cmp #>{FLT_BP12},b"); a.emit(J("ne"), "ws_ch_nbp")
-    ld(WX_TMP4, "a"); a.emit(J("al"), "ws_ch_w")
-    L("ws_ch_nbp")
-    e(f"cmp #>{FLT_HP12},b"); a.emit(J("eq"), "ws_ch_hp")
-    ld(WX_TMP5, "a"); a.emit(J("al"), "ws_ch_w")
-    L("ws_ch_hp")
-    ld(WX_TMP4, "x0"); ld(W_FLT_KH, "y0"); e("mpy y0,x0,a", "asl a")
-    ld(WX_TMP3, "x0"); e("sub x0,a", "neg a"); ld(WX_TMP5, "x0"); e("sub x0,a")
+    ld(W_TMP2, "a"); e("asl a", "move x:(r2+1),x0", "sub x0,a", "move a,x:(r2+1)")
+    ld(W_FTYPE, "b"); e("tst b"); a.emit(J("eq"), "ws_ch_lp")
+    e(f"cmp #>{FLT_BP12},b"); a.emit(J("eq"), "ws_ch_bp")
+    ld(W_TMP1, "x0"); ld(W_FLT_KH, "y0"); e("mpy y0,x0,a", "asl a")
+    ld(W_TMP0, "x0"); e("sub x0,a", "neg a"); ld(W_TMP2, "x0"); e("sub x0,a"); a.emit(J("al"), "ws_ch_w")
+    L("ws_ch_bp")
+    ld(W_TMP1, "a"); a.emit(J("al"), "ws_ch_w")
+    L("ws_ch_lp")
+    ld(W_TMP2, "a")
     L("ws_ch_w")
     e("asl a")
     L("ws_ch_end"); e("move a,y:(r0)+")
@@ -1307,17 +1424,17 @@ def _build(a: D.Asm):
 
     # ---- warps_bitcmp_sample(a = car Q20, b = mod Q20) -> a = Q20 ----
     L("warps_bitcmp_sample")
-    st("a", WX_TMP3)
+    st("a", W_TMP0)
     e("abs a", "abs b", "move b,x0", "move a,x1")
     e("eor x0,a")
-    ld(WX_TMP3, "b"); e("tst b"); a.emit(J("ge"), "wbc_xok")
+    ld(W_TMP0, "b"); e("tst b"); a.emit(J("ge"), "wbc_xok")
     e("neg a")
     L("wbc_xok")
-    st("a", WX_TMP4)
+    st("a", W_TMP1)
     e("move x1,a", "cmp x0,a"); a.emit(J("ge"), "wbc_cpos")
     e("neg b")
     L("wbc_cpos")
-    ld(WX_TMP4, "a"); e("sub b,a", "move a,x0"); ld(W_TIMB_EFF, "y0"); e("tfr b,a", "mac y0,x0,a")
+    ld(W_TMP1, "a"); e("sub b,a", "move a,x0"); ld(W_TIMB_EFF, "y0"); e("tfr b,a", "mac y0,x0,a")
     e("move a,x0", "move #>$600000,y0", "mpy y0,x0,a", "asl a")
     jsr_to("warps_tanh_q20")
     a.emit(D.RTS)
@@ -1336,8 +1453,8 @@ def _build(a: D.Asm):
     ld(W_FLT_KH, "y0"); e("mpy y0,x0,a")
     jsr_to("warps_tanh_q20")
     e("move a,x0"); ld(W_FLT_A2, "y0"); e("mpy y0,x0,a", "asl #3,a,a")
-    # Passband bass compensation: (1 + 0.5*k) * in - k * S
-    ld(W_FLT_A2, "y0"); e("move y:(r0),x0", "mpy y0,x0,b", "asl #2,b,b", "add x0,b")
+    # Passband bass compensation: (1 + 0.5*k) * in - k * S (y0 still holds W_FLT_A2)
+    e("move y:(r0),x0", "mpy y0,x0,b", "asl #2,b,b", "add x0,b")
     e("sub a,b", "move b,x0"); ld(W_FLT_A3, "y0"); e("mpy y0,x0,a")
     jsr_to("warps_tanh_q20")
     ld(W_FLT_A1, "y0")
@@ -1357,9 +1474,9 @@ def _build(a: D.Asm):
     L("wh4_end"); e("move (r2)+n2")
     a.emit(D.RTS)
 
-    # ---- warps_dop_interp(a = target, b = cur, r2 = wr, m3 = $1FF) -> a = interp, WX_TMP3 = smoothed ----
+    # ---- warps_dop_interp(a = target, b = cur, r2 = wr, m3 = $1FF) -> a = interp, W_TMP0 = smoothed ----
     L("warps_dop_interp")
-    e("sub b,a", "asr #7,a,a", "add b,a"); st("a", WX_TMP3)
+    e("sub b,a", "asr #7,a,a", "add b,a"); st("a", W_TMP0)
     e("tfr a,b", "and #>$007fff,b", "asl #8,b,b", "move b1,y1")
     e("asr #15,a,a", "add #>1,a", "neg a", "move a1,n3", "move r2,r3", "nop", "lua (r3+n3),r3", "nop")
     e("move y:(r3)-,x1", "nop", "move y:(r3),a", "sub x1,a", "move a,x0", "tfr x1,a", "mac x0,y1,a")
@@ -1377,6 +1494,356 @@ def _build(a: D.Asm):
     # Olli Niemitalo 4+4 allpass coefficients in P-RAM (read via move p:(r1)+,y0)
     L("w_hilb_tbl")
     a.emit(list(HILB_Q23))
+
+    # =======================================================================
+    # Plaits / Braids Native Engines (ALGO 8..13) — Compact DO-looped Edition
+    # Called per active voice from w_vloop with:
+    #   r3 = voice ptr, W_INC0 = root inc (Q19), W_INC1 = ratio inc (Q19),
+    #   WX_TMP4 = env-modulated timbre (Q23), W_GAIN_CUR/STEP = amp ramp
+    # Writes: dry root -> Y_CAR_L/R, wet stereo -> Y_MOD_L/R (Q20 * gain)
+    # =======================================================================
+    L("w_pb_voice")
+    ld(W_ALGO, "b")
+    e(f"cmp #>{ALGO_SWARM},b");    a.emit(J("eq"), "w_pb_swarm")
+    e(f"cmp #>{ALGO_SYNC},b");     a.emit(J("eq"), "w_pb_sync_j")
+    e(f"cmp #>{ALGO_CHORD},b");    a.emit(J("eq"), "w_pb_chord_j")
+    e(f"cmp #>{ALGO_HARMONIC},b"); a.emit(J("eq"), "w_pb_harm_j")
+    e(f"cmp #>{ALGO_CZPD},b");     a.emit(J("eq"), "w_pb_czpd_j")
+    a.emit(J("al"), "w_pb_metal_j")
+    L("w_pb_sync_j");  a.emit(J("al"), "w_pb_sync")
+    L("w_pb_chord_j"); a.emit(J("al"), "w_pb_chord")
+    L("w_pb_harm_j");  a.emit(J("al"), "w_pb_harm")
+    L("w_pb_czpd_j");  a.emit(J("al"), "w_pb_czpd")
+    L("w_pb_metal_j"); a.emit(J("al"), "w_pb_metal")
+
+    # Shared helper: w_pb_io_init() -> sets r0=Y_CAR_L, r1=Y_CAR_R, r4=Y_MOD_L, r5=Y_MOD_R
+    # Swaps buffers when External Audio targets Modulator (Ext->Mod) so Section 3 does not wipe synth audio.
+    L("w_pb_io_init")
+    ld(W_EXT_SRC, "a"); e("tst a"); a.emit(J("eq"), "wpbio_norm")
+    ld(W_EXT_ROLE, "a"); e("tst a"); a.emit(J("ne"), "wpbio_norm")
+    e(f"move #>${Y_MOD_L:x},r0", f"move #>${Y_MOD_R:x},r1", f"move #>${Y_CAR_L:x},r4", f"move #>${Y_CAR_R:x},r5")
+    a.emit(D.RTS)
+    L("wpbio_norm")
+    e(f"move #>${Y_CAR_L:x},r0", f"move #>${Y_CAR_R:x},r1", f"move #>${Y_MOD_L:x},r4", f"move #>${Y_MOD_R:x},r5")
+    a.emit(D.RTS)
+
+    # Shared helper: w_pb_lcg() -> advances voice LCG, returns b1 = random 24-bit
+    L("w_pb_lcg")
+    e(f"move x:(r3+{WV_NOISE}),a", "tst a"); a.emit(J("ne"), "wpbl_ok")
+    e("move #>$2468AD,a", "move r3,x0", "add x0,a")
+    L("wpbl_ok")
+    e("move a,x0", f"move #>${LCG_K:x},y0", f"move #>${LCG_C:x},x1")
+    e("mpy y0,x0,a", "asr a", "move a0,b", "add x1,b", f"move b1,x:(r3+{WV_NOISE})")
+    a.emit(D.RTS)
+
+    # Shared helper: w_pb_sum_acc(X_VOC_SCR+4=sumA, X_VOC_SCR+5=sumB, X_VOC_SCR+6=dry) -> falls into w_pb_acc_st
+    L("w_pb_sum_acc")
+    e(f"move x:>${X_VOC_SCR+6:x},x1", f"move x:>${X_VOC_SCR+4:x},a", "add x1,a")
+    e(f"move x:>${X_VOC_SCR+5:x},b", "add x1,b")
+    # fall straight through into w_pb_acc_st!
+
+    # Shared helper: w_pb_acc_st(a=L_Q20, b=R_Q20, x1=dry_Q20) -> steps gain ramp, adds to CAR/MOD + sub/noise
+    L("w_pb_acc_st")
+    st("a", W_TMP1); st("b", W_TMP2); st("x1", W_VCAR_S)
+    ld(W_GAIN_CUR, "a"); ld(W_GAIN_STEP, "x0"); e("add x0,a"); st("a", W_GAIN_CUR)
+    e("move a,x0"); ld(W_POLY_NRM_S, "y0"); e("mpy y0,x0,a", "move a,y1")
+    ld(W_SUB_NOISE, "b"); e("tst b"); a.emit(J("eq"), "wpba_go")
+    a.emit(J("lt"), "wpba_sub")
+    jsr_to("w_pb_lcg")
+    e("move b1,a", "asr #3,a,a", "move a,x0"); ld(W_SUB_NOISE, "y0")
+    e("mpy y0,x0,a", "move a,x0"); a.emit(J("al"), "wpba_addsn")
+    L("wpba_sub")
+    e("neg b"); st("b", W_TMP0)
+    ld(W_INC0, "a"); e("asr a", "move a,x0", f"move x:(r3+{WV_PH_SUB}),a", "add x0,a", f"move a1,x:(r3+{WV_PH_SUB})")
+    jsr_to("warps_sine_q20")
+    e("move a,x0"); ld(W_TMP0, "y0"); e("mpy y0,x0,a", "move a,x0")
+    L("wpba_addsn")
+    ld(W_TMP1, "a"); e("add x0,a"); st("a", W_TMP1)
+    ld(W_TMP2, "a"); e("add x0,a"); st("a", W_TMP2)
+    L("wpba_go")
+    ld(W_VCAR_S, "x0"); e("mpy x0,y1,b")
+    e("move y:(r0),a", "add b,a", "move a,y:(r0)+")
+    e("move y:(r1),a", "add b,a", "move a,y:(r1)+")
+    ld(W_TMP1, "x0"); e("mpy x0,y1,b", "move y:(r4),a", "add b,a", "move a,y:(r4)+")
+    ld(W_TMP2, "x0"); e("mpy x0,y1,b", "move y:(r5),a", "add b,a", "move a,y:(r5)+")
+    a.emit(D.RTS)
+
+    # Shared helper: w_pb_saw_tri(a1=phase, W_SHAPE1=blend) -> a = Q20 saw..tri morph
+    L("w_pb_saw_tri")
+    e("move a1,x1", "bchg #23,x1", "move x1,a", "asr #3,a,a", "move a,x0")
+    e("move x1,a", "abs a", "sub #>$400000,a", "asl a", "asr #3,a,a")
+    ld(W_SHAPE1, "y0"); e("sub x0,a", "move a,x1", "tfr x0,a", "mac x1,y0,a")
+    a.emit(D.RTS)
+
+    # ---- ALGO 8: P: SWARM (7-osc stereo detuned SuperSaw, algebraically factored) ----
+    L("w_pb_swarm")
+    ld(W_VTMB_S, "y0"); e("move y0,x0", "mpy y0,x0,a", "move a,x0", "move #>$070000,y0", "mpy y0,x0,a", "add #>$004000,a")
+    e("move a,y0"); ld(W_INC0, "x0"); e("mpy y0,x0,a")                          # d (Q19)
+    e("move a,x0", "tfr a,b", "asr #2,a,a", "move a,y1")
+    e("add x0,b", "add y1,b", "move b,x1")                                      # 2.25*d
+    e("tfr x0,b", "asl #2,b,b", "sub y1,b", "move b,y0")                        # 3.75*d
+    e(f"move #>${X_VOC_SCR:x},r2", "nop")
+    ld(W_INC0, "a"); e("add x0,a", "move a,x:(r2)+", "sub x0,a", "sub x0,a", "move a,x:(r2)+")
+    ld(W_INC0, "a"); e("add x1,a", "move a,x:(r2)+", "sub x1,a", "sub x1,a", "move a,x:(r2)+")
+    ld(W_INC0, "a"); e("add y0,a", "move a,x:(r2)+", "sub y0,a", "sub y0,a", "move a,x:(r2)+")
+    # Precompute mix_saw = OSC2_MIX*(1-SHAPE1)>>2 (SCR+12) and mix_tri = OSC2_MIX*SHAPE1>>2 (SCR+13)
+    ld(W_OSC2_MIX, "y0"); ld(W_SHAPE1, "x0")
+    e("mpy y0,x0,a", "asr #2,a,a"); st("a", X_VOC_SCR + 13)
+    e("move #>$7fffff,a", "sub x0,a", "move a,x0", "mpy y0,x0,a", "asr #2,a,a"); st("a", X_VOC_SCR + 12)
+    jsr_to("w_pb_io_init")
+    r6_live[0] = False
+    a.emit(do_imm(BLK), "w_sw_end")
+    e(f"move x:(r3+{WV_PH0}),a"); ld(W_INC0, "x0"); e("add x0,a", f"move a1,x:(r3+{WV_PH0})")
+    e("move a1,x1", "bchg #23,x1", "move x1,a", "asr #3,a,a", "move a,x0", "move #>$480000,y0", "mpy y0,x0,a")
+    st("a", X_VOC_SCR + 6)                                                      # dry center
+    e(f"move #>${X_VOC_SCR+8:x},r6", "clr a", f"move #>${X_VOC_SCR:x},r2")
+    e("move a,x:(r6+0)", "move a,x:(r6+1)", "move a,x:(r6+2)", "move a,x:(r6+3)")
+    e(f"move #>{WV_PH2},n3", "nop", "lua (r3+n3),r3")
+    a.emit(do_imm(3), "w_swi_end")
+    # Osc A -> sumSawA (r6+0), sumTriA (r6+1)
+    e("move x:(r3),a", "move x:(r2)+,x0", "add x0,a", "move a1,x:(r3)+")
+    e("move a1,x1", "bchg #23,x1", "move x1,a", "asr #3,a,a")
+    e("move x:(r6+0),b", "add a,b", "move b,x:(r6+0)")
+    e("abs a", "sub #>$080000,a", "asl a")
+    e("move x:(r6+1),b", "add a,b", "move b,x:(r6+1)")
+    # Osc B -> sumSawB (r6+2), sumTriB (r6+3)
+    e("move x:(r3),a", "move x:(r2)+,x0", "add x0,a", "move a1,x:(r3)+")
+    e("move a1,x1", "bchg #23,x1", "move x1,a", "asr #3,a,a")
+    e("move x:(r6+2),b", "add a,b", "move b,x:(r6+2)")
+    e("abs a", "sub #>$080000,a", "asl a")
+    L("w_swi_end"); e("move x:(r6+3),b", "add a,b", "move b,x:(r6+3)")
+    e(f"move #>${(-(WV_PH2 + 6)) & 0xFFFFFF:x},n3", "nop", "lua (r3+n3),r3")
+    # Factorized channel combine: sumA = sawA*mix_saw + triA*mix_tri
+    e("move x:(r6+4),y0", "move x:(r6+5),y1")
+    e("move x:(r6+0),x0", "mpy y0,x0,a", "move x:(r6+1),x0", "mac x0,y1,a"); st("a", X_VOC_SCR + 4)
+    e("move x:(r6+2),x0", "mpy y0,x0,a", "move x:(r6+3),x0", "mac x0,y1,a"); st("a", X_VOC_SCR + 5)
+    e(f"move #>${W_DOP_POS:x},r6")
+    jsr_to("w_pb_sum_acc")
+    e("nop", "nop")
+    L("w_sw_end"); e("nop")
+    r6_live[0] = True
+    a.emit(J("al"), "w_v_skip")
+
+    # ---- ALGO 9: B: HARD SYNC (Master/Slave stereo synced VA) ----
+    L("w_pb_sync")
+    ld(W_VTMB_S, "y0"); e("move #>$700000,x0", "mpy y0,x0,a", "add #>$100000,a")
+    e("move a,y0"); ld(W_INC0, "x0"); e("mpy y0,x0,a", "asl #3,a,a")
+    e("move #>$780000,x0", "cmp x0,a", "tgt x0,a"); st("a", X_VOC_SCR + 0)
+    ld(W_FB_WIDTH, "y0"); e("move #>$030000,x0", "mpy y0,x0,b", "move b,y0")
+    e("move a,x0", "mpy y0,x0,b", "add a,b"); st("b", X_VOC_SCR + 1)
+    jsr_to("w_pb_io_init")
+    e(f"move #>${X_VOC_SCR:x},r2")
+    a.emit(do_imm(BLK), "w_sy_end")
+    e(f"move x:(r3+{WV_PH0}),a"); e("clr b", "move a1,b1")
+    ld(W_INC0, "x0"); e("add x0,a", f"move a1,x:(r3+{WV_PH0})")
+    e("move a1,x1", "bchg #23,x1", "move x1,a", "asr #3,a,a", "move a,x:(r2+2)")
+    e("clr a", f"move x:(r3+{WV_PH0}),a1", "cmp b,a")
+    a.emit(J("ge"), "w_sy_nw")
+    e("clr a", f"move a,x:(r3+{WV_PH1})", f"move a,x:(r3+{WV_PH2})"); a.emit(J("al"), "w_sy_st")
+    L("w_sy_nw")
+    e(f"move x:(r3+{WV_PH1}),a", "move x:(r2+0),x0", "add x0,a", f"move a1,x:(r3+{WV_PH1})")
+    e(f"move x:(r3+{WV_PH2}),a", "move x:(r2+1),x0", "add x0,a", f"move a1,x:(r3+{WV_PH2})")
+    L("w_sy_st")
+    e(f"move x:(r3+{WV_PH1}),a"); jsr_to("w_pb_saw_tri"); e("move a,x:(r2+3)")
+    e(f"move x:(r3+{WV_PH2}),a"); jsr_to("w_pb_saw_tri"); e("move a,x:(r2+4)")
+    e("move x:(r2+2),x0"); ld(W_OSC2_MIX, "y0"); e("mpy y0,x0,b")
+    e("move x:(r2+3),a", "asr a", "add b,a", "move a,x:(r2+3)")
+    e("move x:(r2+4),a", "asr a", "add b,a", "move a,b")
+    e("move x:(r2+3),a", "move x:(r2+2),x1")
+    jsr_to("w_pb_acc_st")
+    e("nop", "nop")
+    L("w_sy_end"); e("nop")
+    a.emit(J("al"), "w_v_skip")
+
+    # ---- ALGO 10: P: CHORD (4-note chord osc, 11 voicings, algebraically factored) ----
+    L("w_pb_chord")
+    ld(W_SHAPE1, "y0"); e("move #>11,x0", "mpy y0,x0,a", "move #>10,x0", "cmp x0,a", "tgt x0,a")
+    e("move a1,b", "asl b", "add b,a", "move a1,n6")
+    r6_live[0] = False
+    a.emit(lambda t: D.move_imm_r(6, t), "w_chord_tbl")
+    e(f"move #>${X_VOC_SCR:x},r2", "nop", "lua (r6+n6),r6", "nop")
+    ld(W_INC0, "y0")
+    a.emit(do_imm(3), "w_chi_end")
+    e("move p:(r6)+,x0", "mpy y0,x0,a", "asl #4,a,a", "move #>$700000,x0", "cmp x0,a", "tgt x0,a", "move a,x:(r2)+")
+    L("w_chi_end"); e("nop")
+    e(f"move #>${W_DOP_POS:x},r6")
+    r6_live[0] = True
+    # Precompute factored sin/saw weights for root & chord notes once per block
+    ld(W_VTMB_S, "x0"); st("x0", X_VOC_SCR + 9)
+    e("move #>$7fffff,a", "sub x0,a", "move a,x1"); st("x1", X_VOC_SCR + 8)
+    ld(W_OSC2_MIX, "y0")
+    e("mpy x1,y0,a"); st("a", X_VOC_SCR + 10)                                  # w_sin_ch
+    e("mpy y0,x0,a"); st("a", X_VOC_SCR + 11)                                  # w_saw_ch
+    jsr_to("w_pb_io_init")
+    e(f"move #>${X_VOC_SCR:x},r2")
+    a.emit(do_imm(BLK), "w_pb_ch_end")
+    # Root PH0 -> dry = sin*w_sin_root + saw*w_saw_root
+    e(f"move x:(r3+{WV_PH0}),a"); ld(W_INC0, "x0"); e("add x0,a", f"move a1,x:(r3+{WV_PH0})")
+    e("move a1,y1"); jsr_to("warps_sine_q20")
+    e("move a,x0", "move x:(r2+8),y0", "mpy y0,x0,b")
+    e("bchg #23,y1", "move y1,a", "asr #3,a,a", "move a,x0", "move x:(r2+9),y0", "mac y0,x0,b")
+    e("move b,x:(r2+6)")
+    # Note 0 (PH2) -> A
+    e(f"move x:(r3+{WV_PH2}),a", "move x:(r2+0),x0", "add x0,a", f"move a1,x:(r3+{WV_PH2})")
+    e("move a1,y1"); jsr_to("warps_sine_q20"); e("move a,x:(r2+4)")
+    e("bchg #23,y1", "move y1,a", "asr #3,a,a", "move a,x:(r2+12)")
+    # Note 1 (PH3) -> B
+    e(f"move x:(r3+{WV_PH3}),a", "move x:(r2+1),x0", "add x0,a", f"move a1,x:(r3+{WV_PH3})")
+    e("move a1,y1"); jsr_to("warps_sine_q20"); e("move a,x:(r2+5)")
+    e("bchg #23,y1", "move y1,a", "asr #3,a,a", "move a,x:(r2+13)")
+    # Note 2 (PH4) -> accumulate into A
+    e(f"move x:(r3+{WV_PH4}),a", "move x:(r2+2),x0", "add x0,a", f"move a1,x:(r3+{WV_PH4})")
+    e("move a1,y1"); jsr_to("warps_sine_q20"); e("move x:(r2+4),b", "add a,b", "move b,x:(r2+4)")
+    e("bchg #23,y1", "move y1,a", "asr #3,a,a", "move x:(r2+12),b", "add a,b")
+    # Factorized combine: sumA = sinA*w_sin_ch + sawA*w_saw_ch, sumB = sinB*w_sin_ch + sawB*w_saw_ch
+    e("move x:(r2+10),y0", "move x:(r2+11),y1")
+    e("move b,x0", "mpy x0,y1,a", "move x:(r2+4),x0", "mac y0,x0,a", "move a,x:(r2+4)")
+    e("move x:(r2+5),x0", "mpy y0,x0,a", "move x:(r2+13),x0", "mac x0,y1,a", "move a,x:(r2+5)")
+    jsr_to("w_pb_sum_acc")
+    e("nop", "nop")
+    L("w_pb_ch_end"); e("nop")
+    a.emit(J("al"), "w_v_skip")
+
+    # ---- ALGO 11: P: HARMONIC (6-harmonic additive organ, Chebyshev trig recurrence) ----
+    L("w_pb_harm")
+    ld(W_VTMB_S, "y0"); e("move #>$500000,x0", "mpy y0,x0,a", "move a,y0")
+    e(f"move #>${X_VOC_SCR+8:x},r2", "clr a")                                   # r2 = weights[0..5]
+    a.emit(do_imm(6), "w_hmw_end")
+    st("a", W_TMP0)                                                             # k << 20
+    e("sub y0,a", "abs a", "asl a", "move #>$7fffff,b", "sub a,b", "sub a,b", "clr a", "cmp a,b", "tlt a,b")
+    e("move r2,a", "btst #0,a1"); a.emit(J("cs"), "whmw_e")
+    e("move b,x0", "move #>$7fffff,a"); ld(W_SHAPE1, "y1"); e("sub y1,a", "asr a", "add #>$400000,a", "move a,y1", "mpy x0,y1,b")
+    a.emit(J("al"), "whmw_s")
+    L("whmw_e")
+    e("move b,x0"); ld(W_SHAPE1, "y1"); e("mpy x0,y1,b")
+    L("whmw_s")
+    e("move b,x0"); ld(W_OSC2_MIX, "y1"); e("move #>$280000,a", "mac x0,y1,a", "asr a", "move a,x:(r2)+")
+    ld(W_TMP0, "a"); e("add #>$100000,a")
+    L("w_hmw_end"); e("nop")
+
+    jsr_to("w_pb_io_init")
+    r6_live[0] = False
+    a.emit(do_imm(BLK), "w_hm_end")
+    e(f"move x:(r3+{WV_PH0}),a"); ld(W_INC0, "x0"); e("add x0,a", f"move a1,x:(r3+{WV_PH0})")
+    e("move a1,y1"); jsr_to("warps_sine_q20"); st("a", X_VOC_SCR + 1)            # s1 = sin(ph) Q20
+    e("move y1,a", "add #>$400000,a"); jsr_to("warps_sine_q20")
+    e("asl #3,a,a", "move a,y1")                                                # y1 = cos(ph) Q23
+    e(f"move #>${X_VOC_SCR:x},r6", f"move #>${X_VOC_SCR+8:x},r2", "clr a")
+    e("move a,x:(r6+0)", "move a,x:(r6+4)", "move a,x:(r6+5)")
+    # Precompute dry root = s1 * w0 (X_VOC_SCR+6)
+    e("move x:(r6+1),x0", "move x:(r2),y0", "mpy y0,x0,a", "move a,x:(r6+6)")
+    a.emit(do_imm(3), "w_hmi_end")
+    # Odd harmonic s_odd = x:(r6+1) -> sumA (r6+4)
+    e("move x:(r6+1),x0", "move x:(r2)+,y0", "mpy y0,x0,a", "move x:(r6+4),b", "add a,b", "move b,x:(r6+4)")
+    # s_even = 2 * cos(ph) * s_odd - s_prev
+    e("move x:(r6+0),b", "mpy x0,y1,a", "asl a", "sub b,a", "move a,x:(r6+0)")
+    # Even harmonic s_even -> sumB (r6+5)
+    e("move a,x0", "move x:(r2)+,y0", "mpy y0,x0,a", "move x:(r6+5),b", "add a,b", "move b,x:(r6+5)")
+    # s_next = 2 * cos(ph) * s_even - s_odd
+    e("move x:(r6+1),b", "mpy x0,y1,a", "asl a", "sub b,a")
+    L("w_hmi_end"); e("move a,x:(r6+1)")
+    e(f"move #>${W_DOP_POS:x},r6")
+    jsr_to("w_pb_sum_acc")
+    e("nop", "nop")
+    L("w_hm_end"); e("nop")
+    r6_live[0] = True
+    a.emit(J("al"), "w_v_skip")
+
+    # ---- ALGO 12: B: CZ / PHASE DISTORTION (dual CZ osc + resonant window) ----
+    L("w_pb_czpd")
+    ld(W_VTMB_S, "y0"); e("move #>$399999,x0", "mpy y0,x0,a", "move #>$400000,b", "sub a,b")
+    e("move #>$066666,x0", "cmp x0,b", "tlt x0,b"); st("b", X_VOC_SCR + 0)
+    e("move b1,y0", "clr a", "move #>$040000,a1")
+    e("andi #$fe,ccr", "rep #24", "div y0,a", "move a0,b", "move #>$7e0000,x0", "cmp x0,b", "tgt x0,b")
+    st("b", X_VOC_SCR + 1)
+    e("move #>$7fffff,a"); ld(X_VOC_SCR + 0, "x0"); e("sub x0,a", "move a1,y0", "clr a", "move #>$040000,a1")
+    e("andi #$fe,ccr", "rep #24", "div y0,a", "move a0,b"); st("b", X_VOC_SCR + 2)
+    jsr_to("w_pb_io_init")
+    e(f"move #>${X_VOC_SCR:x},r2")
+    a.emit(do_imm(BLK), "w_cz_end")
+    e(f"move x:(r3+{WV_PH0}),a"); ld(W_INC0, "x0"); e("add x0,a", f"move a1,x:(r3+{WV_PH0})")
+    e("lsr a"); jsr_to("w_pb_cz_eval"); e("move a,x:(r2+3)")
+    e(f"move x:(r3+{WV_PH1}),a"); ld(W_INC1, "x0"); e("add x0,a", f"move a1,x:(r3+{WV_PH1})")
+    e("lsr a"); jsr_to("w_pb_cz_eval"); e("move a,x0")
+    ld(W_OSC2_MIX, "y0"); e("mpy y0,x0,a", "move a,x0")
+    e("move x:(r2+3),x1"); ld(W_FB_WIDTH, "y0")
+    e("mpy y0,x0,a", "tfr x1,b", "add a,b", "asr b", "neg a", "add x1,a", "asr a")
+    jsr_to("w_pb_acc_st")
+    e("nop", "nop")
+    L("w_cz_end"); e("nop")
+    a.emit(J("al"), "w_v_skip")
+
+    L("w_pb_cz_eval")
+    e("and #>$7fffff,a", "move a1,x1", "clr a", "move x1,a1")
+    e("move x:(r2+0),b", "cmp b,a"); a.emit(J("ge"), "wcz_hi")
+    e("move a,x0", "move x:(r2+1),y0", "mpy y0,x0,a", "asl #5,a,a"); a.emit(J("al"), "wcz_wf")
+    L("wcz_hi")
+    e("sub b,a", "move a,x0", "move x:(r2+2),y0", "mpy y0,x0,a", "asl #5,a,a", "bchg #23,a1")
+    L("wcz_wf")
+    st("a1", W_TMP0); st("x1", W_TMP1); jsr_to("warps_sine_q20"); e("move a,y1")
+    ld(W_TMP0, "a"); e("asl a"); jsr_to("warps_sine_q20")
+    ld(W_TMP1, "x1"); e("move #>$7fffff,b", "sub x1,b", "move b,y0", "move a,x0", "mpy y0,x0,a")
+    e("tfr y1,b"); ld(W_SHAPE1, "y0"); e("sub b,a", "move a,x0", "tfr b,a", "mac y0,x0,a")
+    a.emit(D.RTS)
+
+    # ---- ALGO 13: P: METALLIC (4 inharmonic partials + filtered grains, unrolled) ----
+    L("w_pb_metal")
+    ld(W_VTMB_S, "a"); e("asr #4,a,a", "add #>$100000,a", "move a,y0")
+    ld(W_INC0, "y1")
+    r6_live[0] = False
+    a.emit(lambda t: D.move_imm_r(6, t), "w_metal_tbl")
+    e(f"move #>${X_VOC_SCR:x},r2", "nop")
+    a.emit(do_imm(3), "w_mti_end")
+    e("move p:(r6)+,x0", "mpy y0,x0,a", "asl #3,a,a", "move a,x0", "mpy x0,y1,a", "asl #4,a,a")
+    e("move #>$700000,x1", "cmp x1,a", "tgt x1,a", "move a,x:(r2)+")
+    L("w_mti_end"); e("nop")
+    e(f"move #>${W_DOP_POS:x},r6")
+    r6_live[0] = True
+    jsr_to("w_pb_io_init")
+    e(f"move #>${X_VOC_SCR:x},r2")
+    a.emit(do_imm(BLK), "w_mt_end")
+    # Root PH0 -> dry & sumA
+    e(f"move x:(r3+{WV_PH0}),a"); ld(W_INC0, "x0"); e("add x0,a", f"move a1,x:(r3+{WV_PH0})")
+    jsr_to("warps_sine_q20"); e("asr #2,a,a", "move a,x:(r2+6)", "move a,x:(r2+4)")
+    # Partial 1 (PH2) -> sumB
+    e(f"move x:(r3+{WV_PH2}),a", "move x:(r2+0),x0", "add x0,a", f"move a1,x:(r3+{WV_PH2})")
+    jsr_to("warps_sine_q20"); e("asr #2,a,a", "move a,x:(r2+5)")
+    # Partial 2 (PH3) -> sumA
+    e(f"move x:(r3+{WV_PH3}),a", "move x:(r2+1),x0", "add x0,a", f"move a1,x:(r3+{WV_PH3})")
+    jsr_to("warps_sine_q20"); e("asr #2,a,a", "move x:(r2+4),b", "add a,b", "move b,x:(r2+4)")
+    # Partial 3 (PH4) -> sumB
+    e(f"move x:(r3+{WV_PH4}),a", "move x:(r2+2),x0", "add x0,a", f"move a1,x:(r3+{WV_PH4})")
+    jsr_to("warps_sine_q20"); e("asr #2,a,a", "move x:(r2+5),b", "add a,b", "move b,x:(r2+5)")
+    # Cross-ring modulation between sumA & sumB
+    e("move x:(r2+4),x0", "move x:(r2+5),y0", "mpy y0,x0,a", "asl #3,a,a", "move a,x0")
+    ld(W_OSC2_MIX, "y0"); e("mpy y0,x0,a", "move a,x0")
+    e("move x:(r2+4),b", "add x0,b", "move b,x:(r2+4)")
+    e("move x:(r2+5),b", "sub x0,b", "move b,x:(r2+5)")
+    # Inline LCG step for filtered sparse grain bursts
+    e(f"move x:(r3+{WV_NOISE}),a", "tst a"); a.emit(J("ne"), "wmt_lcg_ok")
+    e("move #>$2468AD,a", "move r3,x0", "add x0,a")
+    L("wmt_lcg_ok")
+    e("move a,x0", f"move #>${LCG_K:x},y0", f"move #>${LCG_C:x},x1")
+    e("mpy y0,x0,a", "asr a", "move a0,b", "add x1,b", f"move b1,x:(r3+{WV_NOISE})")
+    e("move b1,a", "and #>$070000,a", "tst a"); a.emit(J("eq"), "wmt_hit")
+    e("clr a"); a.emit(J("al"), "wmt_lpf")
+    L("wmt_hit"); e("move b1,a", "asr #3,a,a")
+    L("wmt_lpf")
+    e(f"move x:(r3+{WV_PB_ST0}),b", "sub b,a", "move a,x0", "move #>$280000,y0", "mac y0,x0,b",
+      f"move b,x:(r3+{WV_PB_ST0})")
+    e("move b,x0"); ld(W_SHAPE1, "y0"); e("mpy y0,x0,a", "move a,x0")
+    e("move x:(r2+4),b", "add x0,b", "move b,x:(r2+4)")
+    e("move x:(r2+5),b", "add x0,b", "move b,x:(r2+5)")
+    jsr_to("w_pb_sum_acc")
+    e("nop", "nop")
+    L("w_mt_end"); e("nop")
+    a.emit(J("al"), "w_v_skip")
+
+    # 11-chord x 3-interval Q19 ratio table + 3 metallic ratios in P-RAM
+    L("w_chord_tbl")
+    a.emit(list(CHORD_RATIOS_Q19))
+    L("w_metal_tbl")
+    a.emit([0x0BC28F, 0x10B851, 0x147AE1])
 
 
 def code(base: int) -> tuple[list[int], dict[str, int]]:

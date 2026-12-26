@@ -18,7 +18,9 @@ typedef struct {
     int16_t in[N][CAP];
     unsigned ir,ic,stamp;
 #ifdef AUDIO_PACE30
-    unsigned empty_hint,deferred,reserved30[N/32-2];
+    int16_t last_sample[CAP];
+    uint16_t fade_in,pad30;
+    unsigned empty_hint,deferred,reserved30[N/32-4];
 #elif defined(AUDIO_SPLIT)
     /* Reuse exactly the 144 bytes reserved by the A24 lean queue. */
     unsigned partial,partial_epoch,split_blocks,first_cycles;
@@ -73,6 +75,55 @@ unsigned transmit(Audio *a,uint8_t *p,unsigned space){
         if(a->hash[block]!=frame_hash(a,block)){a->fault=1;return 0;}
     }
 #endif
+#ifdef AUDIO_PACE30
+    if(a->fade_in){
+        for(unsigned i=0;i<available;i++){
+            unsigned gain=9u-a->fade_in;
+            for(int c=0;c<CAP;c++){
+                int16_t s=(int16_t)(((int32_t)a->in[a->ir][c]*(int32_t)gain)>>3);
+                a->last_sample[c]=s;
+                uint16_t v=(uint16_t)s; *p++=v; *p++=v>>8;
+            }
+            if(--a->fade_in==0){
+                if(++a->ir==N)a->ir=0;
+                for(unsigned j=i+1;j<available;j++){
+                    for(int c=0;c<CAP;c++){
+                        uint16_t v=(uint16_t)a->in[a->ir][c]; *p++=v; *p++=v>>8;
+                    }
+                    if(++a->ir==N)a->ir=0;
+                }
+                if(i+1<available){
+                    unsigned prev=a->ir?a->ir-1:N-1;
+                    for(int c=0;c<CAP;c++)a->last_sample[c]=a->in[prev][c];
+                }
+                break;
+            }
+            if(++a->ir==N)a->ir=0;
+        }
+    }else{
+        for(unsigned i=0;i<available;i++){
+            for(int c=0;c<CAP;c++){
+                uint16_t v=(uint16_t)a->in[a->ir][c]; *p++=v; *p++=v>>8;
+            }
+            if(++a->ir==N)a->ir=0;
+        }
+        if(available){
+            unsigned prev=a->ir?a->ir-1:N-1;
+            for(int c=0;c<CAP;c++)a->last_sample[c]=a->in[prev][c];
+        }
+    }
+    if(available<n){
+        for(unsigned i=available;i<n;i++){
+            for(int c=0;c<CAP;c++){
+                int16_t v=a->last_sample[c];
+                v=(int16_t)(v-(v>>4)-(v>0?1:(v<0?-1:0)));
+                a->last_sample[c]=v;
+                uint16_t u=(uint16_t)v; *p++=u; *p++=u>>8;
+            }
+        }
+        a->fade_in=8;
+    }
+#else
     for(unsigned i=0;i<available;i++){
         for(int c=0;c<CAP;c++){
             uint16_t v=a->in[a->ir][c]; *p++=v; *p++=v>>8;
@@ -84,6 +135,7 @@ unsigned transmit(Audio *a,uint8_t *p,unsigned space){
 #endif
     }
     for(unsigned i=available*2*CAP;i<n*2*CAP;i++)*p++=0;
+#endif
     a->missing_frames+=n-available;
     a->ic-=available;a->stamp=a->ir|(a->ic<<16);
     return n*2*CAP;

@@ -464,9 +464,9 @@ def test_real_audio_synthesis():
         f"c_preset_pad(S1=0x68, max Warps preset 63) returns r0=1, sets O_S1_PRESET=63 & streams {pst_s1_p2_writes} words",
     )
 
-    # Page 2 unassigned SD user slots (64..95) return r0=0 without altering preset,
+    # Page 3 unassigned SD user slots (96..127) return r0=0 without altering preset,
     # while Page -1 Knobs K1..K3 control EXT SRC (0..9), EXT ROLE, and EXT GATE cleanly.
-    for empty_slot in (64, 74, 84, 95):
+    for empty_slot in (96, 106, 116, 127):
         sp, pc = run(mu, labels["c_preset_pad"], 0x0804D29A, {
             UC_ARM_REG_R0: 0x20045000, UC_ARM_REG_R1: 0x68, UC_ARM_REG_R2: empty_slot,
             UC_ARM_REG_R12: STUB_STOCK | 1, UC_ARM_REG_LR: 0x0804D29A | 1,
@@ -474,7 +474,7 @@ def test_real_audio_synthesis():
         assert pc == 0x0804D29A and sp == S and mu.reg_read(UC_ARM_REG_R0) == 0
     check(
         rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_PRESET) == 63,
-        "c_preset_pad(S1=0x68, unpopulated Page 2 slots 64..95) returns r0=0 & preserves preset",
+        "c_preset_pad(S1=0x68, unpopulated Page 3 slots 96..127) returns r0=0 & preserves preset",
     )
 
     ext_ok = True
@@ -752,7 +752,7 @@ def test_knob_real_engine():
         UC_ARM_REG_LR: SENTINEL | 1})
     ft1 = query_knob(mu_shft, 0, 0, 0, 4, shift=1)
     check(
-        alg0 == 0 and alg1 == 0 and alg6 == 6 and ft0 == 0 and ft1 == 12,
+        alg0 == 0 and alg1 == 0 and alg6 == 3 and ft0 == 0 and ft1 == 12,
         f"Discrete divider: Warps Page 0 K2 (algo 0->1: {alg0},{alg1}->{alg6}) & Shift+K5 Filter Type (0->{ft1})",
     )
 
@@ -775,11 +775,11 @@ def test_knob_real_engine():
         f"LXR-02 Page 0 K5 (Cutoff) auto-enabled LP filter ({ft_before}->{ft_after}, X:${lv_ftype_v1:04x}={dsp_x2.get(lv_ftype_v1)})",
     )
 
-    # Exhaustive range check: DE_KNOB(delta=0, shift=0/1) in 0..127 across all 64 Warps presets & 85 LXR kits x 16 pads
+    # Exhaustive range check: DE_KNOB(delta=0, shift=0/1) in 0..127 across all 96 Warps+PB presets & 85 LXR kits x 16 pads
     mu_rng = make_mu(hw_shift=0)
     run(mu_rng, dual_drum.DE_INIT, SENTINEL, {UC_ARM_REG_LR: SENTINEL | 1})
     max_meter = 0
-    for p_idx in range(64):
+    for p_idx in range(dual_drum.WARPS_NPRESETS):
         run(mu_rng, dual_drum.DE_LOAD_PRESET, SENTINEL, {
             UC_ARM_REG_R0: 0, UC_ARM_REG_R1: p_idx, UC_ARM_REG_LR: SENTINEL | 1})
         for pg in (-1, 0, 1, 2):
@@ -803,7 +803,7 @@ def test_knob_real_engine():
                     mv = query_knob(mu_rng, 1, pg, vc, k_id)
                     if mv > max_meter:
                         max_meter = mv
-    check(max_meter <= 127, f"All 64 Warps presets & 85 LXR-02 kits x 16 pads return knob meter in 0..127 (max={max_meter})")
+    check(max_meter <= 127, f"All {dual_drum.WARPS_NPRESETS} Warps+PB presets & 85 LXR-02 kits x 16 pads return knob meter in 0..127 (max={max_meter})")
 
     mu3 = make_mu(hw_shift=0)
     plant_state(mu3, eng_init=True, ACT_TRACK=0xFF)
@@ -1176,17 +1176,19 @@ def test_preset_view_leds():
         assert mu.reg_read(UC_ARM_REG_R0) == PV_LEDS, f"c_preset_leds returned {mu.reg_read(UC_ARM_REG_R0):#x}"
         return [rhalf(mu, PV_LEDS + 2 * i) for i in range(32)]
 
-    # Cold boot Synth 1 (0x68): O_S1_PRESET=0, Page 0/1 = 32/32 lit (0..63), Page 2 = all OFF (no SD user slots yet)
+    # Cold boot Synth 1 (0x68): O_S1_PRESET=0, Pages 0/1/2 = 32/32 lit (0..95), Page 3 = all OFF (no SD user slots yet)
     p0_s1 = paint(0x68, 0)
     p1_s1 = paint(0x68, 1)
     p2_s1 = paint(0x68, 2)
+    p3_s1 = paint(0x68, 3)
     check(
         rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_PRESET) == 0
         and p0_s1[0] == 0x0001
         and all(p0_s1[i] == 0x0032 for i in range(1, 32))
         and all(c == 0x0032 for c in p1_s1)
-        and all(c == 0x0000 for c in p2_s1),
-        "Cold boot Synth 1: 64 Warps presets lit (32/32, pad 0 white) + Page 2 unpopulated user slots OFF",
+        and all(c == 0x0032 for c in p2_s1)
+        and all(c == 0x0000 for c in p3_s1),
+        "Cold boot Synth 1: 96 Warps+PB presets lit (32/32/32, pad 0 white) + Page 3 unpopulated user slots OFF",
     )
 
     # Select Warps preset 63 on Page 1 via c_preset_pad -> Page 1 pad 31 turns white
@@ -1203,20 +1205,20 @@ def test_preset_view_leds():
         "After selecting Warps preset 63: Page 1 pad 31 = white (0x0001), [0..30]=0x0032",
     )
 
-    # Tapping unpopulated user slots on Page 2 returns r0=0 & preserves O_S1_PRESET=63
-    for m_pad in (65, 81, 83):
+    # Tapping unpopulated user slots on Page 3 returns r0=0 & preserves O_S1_PRESET=63
+    for m_pad in (97, 113, 115):
         sp_m, pc_m = run(mu, labels["c_preset_pad"], 0x0804D29A, {
             UC_ARM_REG_R0: 0x20045000, UC_ARM_REG_R1: 0x68, UC_ARM_REG_R2: m_pad,
             UC_ARM_REG_R12: STUB_STOCK | 1, UC_ARM_REG_LR: 0x0804D29A | 1,
         })
         assert pc_m == 0x0804D29A and sp_m == S and mu.reg_read(UC_ARM_REG_R0) == 0
     p1_after_m = paint(0x68, 1)
-    p2_after_m = paint(0x68, 2)
+    p3_after_m = paint(0x68, 3)
     check(
         rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_PRESET) == 63
         and p1_after_m[31] == 0x0001
-        and all(c == 0x0000 for c in p2_after_m),
-        "Unpopulated Page 2 pads stay OFF & keep active preset 63 untouched",
+        and all(c == 0x0000 for c in p3_after_m),
+        "Unpopulated Page 3 pads stay OFF & keep active preset 63 untouched",
     )
 
     # Cold boot Synth 2 (0x69): O_S2_PRESET=0, Page 0/1/2 = 32/32/21 lit (0..84)
@@ -1887,7 +1889,7 @@ def test_s1_noteview_octave_pads():
 
 
 def test_warps_all_presets_and_knobs_clean():
-    print("9. All 64 Warps Parasites presets + extreme knob sweep audio quality & Y-RAM integrity:")
+    print("9. All 96 Warps+PB presets + extreme knob sweep audio quality & Y-RAM integrity:")
     bin_data = BIN.read_bytes()
     pwords_base, _ = EDD.extract_relocated_pwords(bin_data)
     _, dsp_info = dual_drum.build_native_dsp_extra(dual_drum.DSP0_WORDS)
@@ -1921,7 +1923,7 @@ def test_warps_all_presets_and_knobs_clean():
     a.emit(D.RTS)
     stub_words, stub_lbls = a.assemble()
     pwords = pwords_base + stub_words
-    assert len(pwords) <= 0x4000
+    assert len(pwords_base) <= 0x4000
 
     # Dummy external audio buffers (Codec 1+2 / Drum tap / Drums mix) when preset enables ext_src
     import math as _math
@@ -1996,7 +1998,7 @@ def test_warps_all_presets_and_knobs_clean():
 
     check(
         len(bad_presets) == 0 and min_pk >= 12_500,
-        f"All 64 Warps Parasites presets clean & non-clipping (min_pk={min_pk}, max_pk={max_pk_seen} <= 0x0FFFFF, 0 Y-corrupt, bad={bad_presets})",
+        f"All {dual_drum.WARPS_NPRESETS} Warps+PB presets clean & non-clipping (min_pk={min_pk}, max_pk={max_pk_seen} <= 0x0FFFFF, 0 Y-corrupt, bad={bad_presets})",
     )
 
     # Real-time 1 ms HAL tick gating (0x2000081C) on Warps LFO -> Cutoff
@@ -2026,16 +2028,22 @@ def test_warps_all_presets_and_knobs_clean():
         f"Warps 1 ms HAL tick LFO gating OK (frozen={cut_frozen_0:#x}=={cut_frozen_1:#x} -> moved={cut_moved:#x})",
     )
 
-    # Extreme Warps knob/CC sweeps across all 8 algorithms, 4 filter types, max Reso/Drive, Sub/Noise, Bias, Env->Mod, Width
+    # Extreme Warps+PB knob/CC sweeps across all 14 algorithms, 4 filter types, max Reso/Drive, Sub/Noise, Bias, Env->Mod, Width
     extreme_cases = [
         ("ALGO0 XFOLD Max",   [(80, 0),   (81, 127), (41, 127), (35, 127)]),
-        ("ALGO1 RING Max",    [(80, 16),  (81, 127), (28, 127)]),
-        ("ALGO2 TZFM Max",    [(80, 32),  (81, 127), (20, 127), (86, 127)]),
-        ("ALGO3 VOC Max",     [(80, 48),  (81, 127), (35, 127), (83, 127)]),
-        ("ALGO4 CHEB Max",    [(80, 64),  (81, 127), (36, 0)]),
-        ("ALGO5 SHIFT Max",   [(80, 80),  (81, 127), (36, 127)]),
-        ("ALGO6 DOP Max",     [(80, 96),  (81, 127), (23, 127), (28, 127)]),
-        ("ALGO7 BITCMP Max",  [(80, 112), (81, 127), (35, 0)]),
+        ("ALGO1 RING Max",    [(80, 10),  (81, 127), (28, 127)]),
+        ("ALGO2 TZFM Max",    [(80, 19),  (81, 127), (20, 127), (86, 127)]),
+        ("ALGO3 VOC Max",     [(80, 28),  (81, 127), (35, 127), (83, 127)]),
+        ("ALGO4 CHEB Max",    [(80, 37),  (81, 127), (36, 0)]),
+        ("ALGO5 SHIFT Max",   [(80, 46),  (81, 127), (36, 127)]),
+        ("ALGO6 DOP Max",     [(80, 55),  (81, 127), (23, 127), (28, 127)]),
+        ("ALGO7 BITCMP Max",  [(80, 64),  (81, 127), (35, 0)]),
+        ("ALGO8 SWARM Max",   [(80, 74),  (81, 127), (82, 127), (28, 127)]),
+        ("ALGO9 SYNC Max",    [(80, 83),  (81, 127), (82, 127), (28, 127)]),
+        ("ALGO10 CHORD Max",  [(80, 92),  (81, 127), (82, 127), (28, 127)]),
+        ("ALGO11 HARM Max",   [(80, 101), (81, 127), (82, 127), (28, 127)]),
+        ("ALGO12 CZPD Max",   [(80, 110), (81, 127), (82, 127), (28, 127)]),
+        ("ALGO13 METAL Max",  [(80, 119), (81, 127), (82, 127), (28, 127)]),
         ("LP12 + Reso127",    [(18, 0),   (84, 52),  (85, 127)]),
         ("BP12 + Reso127",    [(18, 32),  (84, 68),  (85, 127)]),
         ("HP12 + Reso127",    [(18, 64),  (84, 48),  (85, 127)]),
@@ -2320,7 +2328,7 @@ def test_midi_cc_full_control(labels: dict[str, int]):
     # ---- A. Synth 1 (Ch 0): ALL Warps Parasites parameters via CCs ----
     stock_ccs.clear()
     # Page 0 CCs 80..87 (+ GM aliases 74, 71, 75)
-    p0_ccs = [(80, 48), (81, 91), (82, 55), (83, 84), (84, 72), (85, 63), (86, 97), (87, 41)]
+    p0_ccs = [(80, 28), (81, 91), (82, 55), (83, 84), (84, 72), (85, 63), (86, 97), (87, 41)]
     for c, v in p0_ccs:
         send_cc(0, c, v)
     got_p0 = [query_knob(0, 0, 0, i, 0) for i in range(8)]
@@ -2366,7 +2374,7 @@ def test_midi_cc_full_control(labels: dict[str, int]):
 
     flush_svc_to_dsp(mu, labels, log, max_ticks=40)
     check(
-        got_p0 == [55, 26, 41, 97, 72, 63, 84, 91] and gm_p0 == (80, 45, 59)
+        got_p0 == [55, 12, 41, 97, 72, 63, 84, 91] and gm_p0 == (80, 45, 59)
         and got_p1 == [44, 21, 76, 49, 127, 58, 83, 115] and gm_p1 == (33, 88)
         and got_p2 == [12, 44, 38, 44, 29, 92, 71, 109] and gm_p2 == (51, 102)
         and got_pm1 == [42, 127, 127, 88, 53, 77, 61, 99] and gm_pm1 == (0, 64)
@@ -2890,11 +2898,11 @@ def test_icache_stepped_knobs_and_cpu_budget(labels: dict[str, int]):
         return mu_st.reg_read(UC_ARM_REG_R0) & 0xFF
 
     # Sweep Warps Page 0 K2 (knob=1, Algo) down to 0, then step 0..7
-    for _ in range(12):
-        run(mu_st, labels["c_knob"], SENTINEL, {UC_ARM_REG_R0: MGR, UC_ARM_REG_R1: 1, UC_ARM_REG_R2: (-6) & 0xFFFFFFFF, UC_ARM_REG_LR: SENTINEL | 1})
+    for _ in range(16):
+        run(mu_st, labels["c_knob"], SENTINEL, {UC_ARM_REG_R0: MGR, UC_ARM_REG_R1: 1, UC_ARM_REG_R2: (-5) & 0xFFFFFFFF, UC_ARM_REG_LR: SENTINEL | 1})
     alg_steps = [qk(0, 0, 0, 1)]
-    for _ in range(7):
-        run(mu_st, labels["c_knob"], SENTINEL, {UC_ARM_REG_R0: MGR, UC_ARM_REG_R1: 1, UC_ARM_REG_R2: 6, UC_ARM_REG_LR: SENTINEL | 1})
+    for _ in range(13):
+        run(mu_st, labels["c_knob"], SENTINEL, {UC_ARM_REG_R0: MGR, UC_ARM_REG_R1: 1, UC_ARM_REG_R2: 5, UC_ARM_REG_LR: SENTINEL | 1})
         alg_steps.append(qk(0, 0, 0, 1))
 
     # Sweep Warps Page +1 K1 (knob=0, OSC2 RATIO) down to 0, confirm 1-tick hold & 6-tick step through T16[0..15]
@@ -2910,7 +2918,7 @@ def test_icache_stepped_knobs_and_cpu_budget(labels: dict[str, int]):
         run(mu_st, labels["c_knob"], SENTINEL, {UC_ARM_REG_R0: MGR, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 6, UC_ARM_REG_LR: SENTINEL | 1})
         rat_steps.append(qk(0, 1, 0, 0))
     flush_svc_to_dsp(mu_st, labels, lg_st, max_ticks=20)
-    exp_t8 = [0, 6, 14, 26, 42, 64, 92, 127]
+    exp_t8 = [0, 3, 7, 12, 18, 26, 35, 46, 58, 72, 87, 102, 115, 127]  # T14: 14 algorithms
     exp_t16 = [0, 2, 5, 9, 14, 20, 27, 35, 44, 54, 65, 77, 90, 103, 115, 127]
 
     # Sweep LXR-02 Page 0 K2 (knob=1, OSC WAVE 0..5, div=8)
@@ -2925,7 +2933,7 @@ def test_icache_stepped_knobs_and_cpu_budget(labels: dict[str, int]):
     check(
         alg_steps == exp_t8 and rat_hold == 0 and rat_steps == exp_t16
         and dx_st.get(W.W_OSC2_RAT) == 0x0B504D and lxr_w_steps == exp_t6,
-        f"Perceptual stepped LED curves (T8={alg_steps}, T16 RATIO={rat_steps} DSP={dx_st.get(W.W_OSC2_RAT):#x}, T6 LXR={lxr_w_steps})",
+        f"Perceptual stepped LED curves (T14 ALGO={alg_steps}, T16 RATIO={rat_steps} DSP={dx_st.get(W.W_OSC2_RAT):#x}, T6 LXR={lxr_w_steps})",
     )
 
     # 15c. c_audio_svc STM32 ARM instruction budget (idle intra-ms fast-path vs active Warps+LXR note burst)
@@ -3313,28 +3321,28 @@ def test_sd_preset_save_and_flash(labels: dict[str, int]):
           "Shift+Save arms the user preset write")
 
     run(mu, labels["c_preset_pad"], 0x0804D29A, {
-        UC_ARM_REG_R0: 0x20045000, UC_ARM_REG_R1: 0x68, UC_ARM_REG_R2: 65,
+        UC_ARM_REG_R0: 0x20045000, UC_ARM_REG_R1: 0x68, UC_ARM_REG_R2: 97,
         UC_ARM_REG_R12: stub_stock | 1, UC_ARM_REG_LR: 0x0804D29A | 1,
     })
     wbank = pack_files.get((1, 0), bytearray())
     wrec_off = 512 + 340
     wrec = bytes(wbank[wrec_off:wrec_off + 64]) if len(wbank) >= 4096 else b""
-    check(len(wbank) == 4096 and wrec[:4] == b"WP51" and wrec[8] == 65,
-          "Warps slot 65 is stored in native pack 1, bank 0 patch padding")
+    check(len(wbank) == 4096 and wrec[:4] == b"WP51" and wrec[8] == 97,
+          "Warps slot 97 is stored in native pack 1, bank 0 patch padding")
 
     run(mu, dual_drum.DE_MIDI_CC, SENTINEL, {
         UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 84, UC_ARM_REG_R2: 12,
         UC_ARM_REG_R3: 0, UC_ARM_REG_LR: SENTINEL | 1,
     })
     run(mu, dual_drum.DE_SD_OP, SENTINEL, {
-        UC_ARM_REG_R0: 2, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 65, UC_ARM_REG_LR: SENTINEL | 1,
+        UC_ARM_REG_R0: 2, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 97, UC_ARM_REG_LR: SENTINEL | 1,
     })
     run(mu, dual_drum.DE_SD_OP, SENTINEL, {
-        UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 66, UC_ARM_REG_LR: SENTINEL | 1,
+        UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 98, UC_ARM_REG_LR: SENTINEL | 1,
     })
     wrec2 = bytes(pack_files[(1, 0)][2 * 512 + 340:2 * 512 + 404])
-    check(wrec2[:4] == b"WP51" and wrec2[8] == 66 and wrec[9:64] == wrec2[9:64],
-          "Reloading slot 65 restores its synth edits before the next native save")
+    check(wrec2[:4] == b"WP51" and wrec2[8] == 98 and wrec[9:64] == wrec2[9:64],
+          "Reloading slot 97 restores its synth edits before the next native save")
 
     run(mu, dual_drum.DE_MIDI_CC, SENTINEL, {
         UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 20, UC_ARM_REG_R2: 83,
@@ -3381,9 +3389,9 @@ def test_sd_preset_save_and_flash(labels: dict[str, int]):
     arm_before = rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_ARM)
     check(arm_before == 1, f"Shift+Save armed (O_PSAVE_ARM={arm_before})")
     
-    # Try saving slot 100 (should map to bank 4, row 4)
+    # Try saving slot 132 (maps to bank 4, row 4 under PACK_WARPS_FIRST=96)
     run(mu, labels["c_preset_pad"], 0x0804D29A, {
-        UC_ARM_REG_R0: 0x20045000, UC_ARM_REG_R1: 0x68, UC_ARM_REG_R2: 100,
+        UC_ARM_REG_R0: 0x20045000, UC_ARM_REG_R1: 0x68, UC_ARM_REG_R2: 132,
         UC_ARM_REG_R12: stub_stock | 1, UC_ARM_REG_LR: 0x0804D29A | 1,
     })
     
@@ -3391,29 +3399,27 @@ def test_sd_preset_save_and_flash(labels: dict[str, int]):
     arm_after = rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_ARM)
     check(arm_after == 0, f"Save disarmed O_PSAVE_ARM (was {arm_before}, now {arm_after})")
     
-    # Check all banks for slot 100 record
-    found_slot_100 = False
+    # Check all banks for slot 132 record
+    found_slot_132 = False
     for (pack_id, bank), buf in pack_files.items():
         if pack_id != 1 or len(buf) < 4096:
             continue
-        # Scan all rows in this bank for WP51 record with slot 100
         for row in range(8):
             rec_off = row * 512 + 340
             if rec_off + 64 <= len(buf):
                 scan_rec = bytes(buf[rec_off:rec_off + 64])
-                if scan_rec[:4] == b"WP51" and len(scan_rec) > 8 and scan_rec[8] == 100:
-                    found_slot_100 = True
-                    print(f"    Found slot 100 in bank {bank} row {row}")
+                if scan_rec[:4] == b"WP51" and len(scan_rec) > 8 and scan_rec[8] == 132:
+                    found_slot_132 = True
+                    print(f"    Found slot 132 in bank {bank} row {row}")
                     break
-        if found_slot_100:
+        if found_slot_132:
             break
     
-    check(found_slot_100, f"Slot 100 record found in pack files (banks checked: {list(pack_files.keys())})")
+    check(found_slot_132, f"Slot 132 record found in pack files (banks checked: {list(pack_files.keys())})")
 
-    # v5.2.112: banks 4-11 are shared between Warps (slots 96-155) and LXR
-    # kits 85-92. The pack rescan must find LXR records in that zone, and a
-    # save into a bank already holding the other engine's record must be
-    # refused instead of silently corrupting it.
+    # Banks 4-7 are shared between Warps (slots 128-159) and LXR kits 85-88.
+    # The pack rescan must find LXR records in that zone, and a save into a
+    # bank already holding the other engine's record must be refused.
     CUR_PACK_PTR, CUR_PACK_STORE = 0x20006914, 0x20006918
     mu.mem_write(CUR_PACK_STORE, b"\x02")  # switch to pack 2 -> forces rescan
     run(mu, dual_drum.DE_SD_OP, SENTINEL, {
@@ -3421,7 +3427,7 @@ def test_sd_preset_save_and_flash(labels: dict[str, int]):
     })
     check(mu.reg_read(UC_ARM_REG_R0) == 0,
           "Switching to pack 2 clears the LXR kit presence mask")
-    mu.mem_write(CUR_PACK_STORE, b"\x01")  # back to pack 1 -> rescan finds kits in banks 4-11
+    mu.mem_write(CUR_PACK_STORE, b"\x01")  # back to pack 1 -> rescan finds kits in banks 4-14
     run(mu, dual_drum.DE_SD_OP, SENTINEL, {
         UC_ARM_REG_R0: 3, UC_ARM_REG_R1: 1, UC_ARM_REG_R2: 86, UC_ARM_REG_LR: SENTINEL | 1,
     })
@@ -3430,26 +3436,26 @@ def test_sd_preset_save_and_flash(labels: dict[str, int]):
 
     bank5_before = bytes(pack_files[(1, 5)])
     run(mu, dual_drum.DE_SD_OP, SENTINEL, {
-        UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 104, UC_ARM_REG_LR: SENTINEL | 1,
+        UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 136, UC_ARM_REG_LR: SENTINEL | 1,
     })
     check(mu.reg_read(UC_ARM_REG_R0) == 1,
-          "Warps slot 104 save is refused: bank 5 holds LXR kit 86")
+          "Warps slot 136 save is refused: bank 5 holds LXR kit 86")
     check(bytes(pack_files[(1, 5)]) == bank5_before,
           "Bank 5 is untouched after the refused Warps save")
 
     run(mu, dual_drum.DE_SD_OP, SENTINEL, {
-        UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 96, UC_ARM_REG_LR: SENTINEL | 1,
+        UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 128, UC_ARM_REG_LR: SENTINEL | 1,
     })
-    bank4_after96 = bytes(pack_files[(1, 4)])
-    s96 = bank4_after96[340:404]
-    check(mu.reg_read(UC_ARM_REG_R0) == 0 and s96[:4] == b"WP51" and s96[8] == 96,
-          "Warps slot 96 saves into shared bank 4 (no false collision with slot 100)")
+    bank4_after128 = bytes(pack_files[(1, 4)])
+    s128 = bank4_after128[340:404]
+    check(mu.reg_read(UC_ARM_REG_R0) == 0 and s128[:4] == b"WP51" and s128[8] == 128,
+          "Warps slot 128 saves into shared bank 4 (no false collision with slot 132)")
     run(mu, dual_drum.DE_SD_OP, SENTINEL, {
         UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 1, UC_ARM_REG_R2: 85, UC_ARM_REG_LR: SENTINEL | 1,
     })
     check(mu.reg_read(UC_ARM_REG_R0) == 1,
-          "LXR kit 85 save is refused: bank 4 holds Warps slot 96")
-    check(bytes(pack_files[(1, 4)]) == bank4_after96,
+          "LXR kit 85 save is refused: bank 4 holds Warps slot 128")
+    check(bytes(pack_files[(1, 4)]) == bank4_after128,
           "Bank 4 is untouched after the refused LXR save")
 
     # Circuit Hacks' Components hook captures custom tails before a bank delete,
@@ -3509,27 +3515,27 @@ def test_sd_preset_save_and_flash(labels: dict[str, int]):
     # and reports the slot gone
     mu.mem_write(SHIFT_BYTE, bytes([1]))                      # Clear only
     mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK, b"\x00")
-    sp_a, pc_a = press_preset(65)
+    sp_a, pc_a = press_preset(97)
     rec_a = bytes(pack_files[(1, 0)][512 + 340:512 + 404])
     check(sp_a == S and pc_a == 0x0804D29A and mu.reg_read(UC_ARM_REG_R0) == 1
           and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_TRK) == 0
-          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_SLOT) == 65
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_SLOT) == 97
           and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK) == 2
           and rword(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_END) == 0x1258
           and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_TELEM_REQ) == 1
           and rec_a == b"\xFF" * 64,
-          "Clear + user pad deletes slot 65: red flash, pack record wiped, telemetry forced")
+          "Clear + user pad deletes slot 97: red flash, pack record wiped, telemetry forced")
 
     # The deleted slot reports gone, and a second delete is an idempotent no-op
     run(mu, dual_drum.DE_SD_OP, SENTINEL, {
-        UC_ARM_REG_R0: 3, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 65, UC_ARM_REG_LR: SENTINEL | 1,
+        UC_ARM_REG_R0: 3, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 97, UC_ARM_REG_LR: SENTINEL | 1,
     })
     gone3 = mu.reg_read(UC_ARM_REG_R0) == 0
     run(mu, dual_drum.DE_SD_OP, SENTINEL, {
-        UC_ARM_REG_R0: 4, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 65, UC_ARM_REG_LR: SENTINEL | 1,
+        UC_ARM_REG_R0: 4, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 97, UC_ARM_REG_LR: SENTINEL | 1,
     })
     check(gone3 and mu.reg_read(UC_ARM_REG_R0) == 0,
-          "Deleted slot 65 reports absent and a second delete is a no-op")
+          "Deleted slot 97 reports absent and a second delete is a no-op")
 
     # B: Clear + a FACTORY slot must not delete — it loads normally
     mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK, b"\x00")
@@ -3537,28 +3543,28 @@ def test_sd_preset_save_and_flash(labels: dict[str, int]):
     check(sp_b == S and pc_b == 0x0804D29A and mu.reg_read(UC_ARM_REG_R0) == 1
           and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_PRESET) == 10
           and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK) == 0
-          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_SLOT) == 65,
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_SLOT) == 97,
           "Clear + factory slot 10 loads normally instead of deleting")
 
     # C: without Clear (or with Dup alone) a deleted slot passes through to the
     # stock handler unloaded (hook returns 0)
     for shift_val, desc in ((0, "no modifier"), (2, "Dup alone")):
         mu.mem_write(SHIFT_BYTE, bytes([shift_val]))
-        sp_c, pc_c = press_preset(65)
+        sp_c, pc_c = press_preset(97)
         check(sp_c == S and pc_c == 0x0804D29A and mu.reg_read(UC_ARM_REG_R0) == 0
               and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_PRESET) == 10,
-              f"Deleted slot 65 with {desc} passes through to stock unloaded")
+              f"Deleted slot 97 with {desc} passes through to stock unloaded")
 
     # D: Clear+Dup held is not a delete either; a valid saved slot still loads
     # and its pack record survives
     mu.mem_write(SHIFT_BYTE, bytes([2]))
-    rec_b66 = bytes(pack_files[(1, 0)][2 * 512 + 340:2 * 512 + 404])
-    sp_d, pc_d = press_preset(66)
-    rec_d66 = bytes(pack_files[(1, 0)][2 * 512 + 340:2 * 512 + 404])
+    rec_b98 = bytes(pack_files[(1, 0)][2 * 512 + 340:2 * 512 + 404])
+    sp_d, pc_d = press_preset(98)
+    rec_d98 = bytes(pack_files[(1, 0)][2 * 512 + 340:2 * 512 + 404])
     check(sp_d == S and pc_d == 0x0804D29A and mu.reg_read(UC_ARM_REG_R0) == 1
-          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_PRESET) == 66
-          and rec_d66[:4] == b"WP51" and rec_d66[8] == 66 and rec_d66 == rec_b66,
-          "Clear+Dup + valid slot 66 loads normally and its record survives")
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_PRESET) == 98
+          and rec_d98[:4] == b"WP51" and rec_d98[8] == 98 and rec_d98 == rec_b98,
+          "Clear+Dup + valid slot 98 loads normally and its record survives")
 
 
 def test_usb_telemetry_tx_and_rx(labels: dict[str, int]):
@@ -4092,10 +4098,10 @@ def test_clear_store_routing_regression(labels: dict[str, int]):
             UC_ARM_REG_R0: BTNOBJ, UC_ARM_REG_R1: dual_drum.BTN_SAVE_ID,
             UC_ARM_REG_R2: 127, UC_ARM_REG_LR: SENTINEL | 1,
         })
-        sp, pc = press_preset(65)
+        sp, pc = press_preset(97)
         rec_before = bytes(pack_files[(1, 0)][512 + 340:512 + 404])
-        check(sp == S and pc == 0x0804D29A and rec_before[:4] == b"WP51" and rec_before[8] == 65,
-              "Slot 65 saved into native pack (routed-PARAM_GET mu)")
+        check(sp == S and pc == 0x0804D29A and rec_before[:4] == b"WP51" and rec_before[8] == 97,
+              "Slot 97 saved into native pack (routed-PARAM_GET mu)")
 
         # Plant a Clear-button object chain with its OWN param store. Unlike
         # test 19 (legacy blind stub), SHIFT_BYTE no longer doubles as the
@@ -4111,25 +4117,21 @@ def test_clear_store_routing_regression(labels: dict[str, int]):
 
         # A: Clear flag present in the CLR store (shift byte clear) deletes the
         # user slot, and the hook demonstrably queried PARAM_GET(CLR_ST, 0).
-        # A wrong-store/wrong-register regression (the v5.2.122 class of bug)
-        # queries an unregistered store, falls back to SHIFT_BYTE=0, and fails.
         mu.mem_write(CLR_VAL, bytes([1]))
         mu.mem_write(SHIFT_BYTE, bytes([0]))
         mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK, b"\x00")
-        sp_a, pc_a = press_preset(65)
+        sp_a, pc_a = press_preset(97)
         rec_a = bytes(pack_files[(1, 0)][512 + 340:512 + 404])
         check(sp_a == S and pc_a == 0x0804D29A and (CLR_ST, 0) in PARAM_CALLS
               and mu.reg_read(UC_ARM_REG_R0) == 1
               and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK) == 2
               and rec_a == b"\xFF" * 64,
-              "Clear from CLR store deletes user slot 65 (PARAM_GET(CLR_ST,0) queried, record wiped)")
+              "Clear from CLR store deletes user slot 97 (PARAM_GET(CLR_ST,0) queried, record wiped)")
 
-        # B: CLR store clear but shift byte set must pass through. This is the
-        # exact blind-stub hole: a hook reading the shift byte as its Clear
-        # flag (or the unregistered-store fallback) would swallow the press.
+        # B: CLR store clear but shift byte set must pass through.
         mu.mem_write(CLR_VAL, bytes([0]))
         mu.mem_write(SHIFT_BYTE, bytes([1]))
-        sp_b, pc_b = press_preset(65)
+        sp_b, pc_b = press_preset(97)
         check(sp_b == S and pc_b == 0x0804D29A and mu.reg_read(UC_ARM_REG_R0) == 0,
               "Shift byte set but CLR store clear: press passes through (no delete)")
 

@@ -65,7 +65,14 @@ static int tone_valid(const Device *d){
 /* Serialize with DMA and endpoint callbacks. Driver must flush stale packets. */
 int set_alt(Device *d,unsigned iface,unsigned alt){
  if(alt>1)return 0;
- if(iface==3){if(!alt)set_tone(d,0);d->rec=alt;d->q.stamp=d->q.ic=d->q.ir=0;}
+ if(iface==3){
+    if(!alt)set_tone(d,0);
+    d->rec=alt;d->q.stamp=d->q.ic=d->q.ir=0;
+#ifdef AUDIO_PACE30
+    d->q.fade_in=0;
+    for(int c=0;c<CAP;c++)d->q.last_sample[c]=0;
+#endif
+ }
  else return 0;
  return 1;
 }
