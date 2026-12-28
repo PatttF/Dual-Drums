@@ -18,6 +18,8 @@ IDLE = 0x374A
 SAVE_SR = 0x374B
 SAVE_M1 = 0x374C
 SAVE_A0 = 0x374D
+GAIN = 0x374E
+SAVE_Y1 = 0x374F
 TOKEN = 0x5A6C
 LATCH = BASE - 1
 PAYLOAD_WORDS = 43
@@ -28,7 +30,7 @@ SLOT = SLOTS
 
 
 def generate(indexed_slots=SLOTS, base: int = BASE):
-    """Compact 319-word loopified DSP56300 stereo PCM16 packer for all 28 slots.
+    """Compact 349-word loopified DSP56300 stereo PCM16 packer for all 28 slots.
 
     Preserves the exact upstream zero-X-write, zero-SR-touch latch & 24-bit token
     guard, saves/restores A2:A1:A0, R0, M0, M1, N1, X0, and SR losslessly, never
@@ -88,6 +90,7 @@ def generate(indexed_slots=SLOTS, base: int = BASE):
     mark("clr_w1")
     emit(0x447000, NEXT)                         # move x0,x:NEXT
     emit(0x447000, OVERRUN)                      # move x0,x:OVERRUN
+    emit(0x447000, SAVE_Y1)                      # move x0,x:SAVE_Y1
     emit(0x71F000, SAVE_N1)                      # move x:SAVE_N1,n1
     emit(0x05F021, SAVE_M1)                      # move x:SAVE_M1,m1
     emit(0x05F039, SAVE_SR, 0, 0)                # movec x:SAVE_SR,sr; nop; nop
@@ -105,6 +108,7 @@ def generate(indexed_slots=SLOTS, base: int = BASE):
     emit(0x057020, SAVE_M0)                      # move m0,x:SAVE_M0
     emit(0x057021, SAVE_M1)                      # move m1,x:SAVE_M1
     emit(0x717000, SAVE_N1)                      # move n1,x:SAVE_N1
+    emit(0x477000, SAVE_Y1)                      # move y1,x:SAVE_Y1
     emit(0x05F420, 0xFFFFFF)                     # move #>$ffffff,m0
     emit(0x05F421, 0xFFFFFF)                     # move #>$ffffff,m1
     emit(0x392C00)                               # move #44,n1
@@ -141,27 +145,33 @@ def generate(indexed_slots=SLOTS, base: int = BASE):
     mark("next_ok")
     emit(0x547000, NEXT)                                     # move a1,x:NEXT
 
+    # Optional +12 dB (4x) Q23 pre-pack gain with 56-bit hardware saturation (standalone resampler only).
+    emit(0x47F400, 0)                                        # move #>0,y1
+    emit(0x44F000, GAIN, 0, 0x0AC400, "gain_ok")             # move x:GAIN,x0; nop; jclr #0,x0,gain_ok
+    emit(0x47F400, 2)                                        # move #>2,y1 (+12 dB in 56-bit Q23)
+    mark("gain_ok")
+
     # Pack 64 Q23 samples from X:MIX into 43 words at X:(r1)+, then write ready=1 at X:(r1)
     emit(0x200013)                                           # clr a (zero a2/a0 cleanly)
     emit(0x60F400, MIX, 0)                                   # move #>MIX,r0; nop
     emit(0x061580, ("pack_end", -1))                         # do #21,pack_end
-    emit(0x0A70CC, 1)                                        # move x:(r0+1),a1
+    emit(0x0A70CE, 1, 0x0C1E4E, 0x21C400, 0x208C00)          # move x:(r0+1),a; asl y1,a,a; move a,x0; move x0,a1
     emit(0x0C1EE0)                                           # lsr #16,a
     emit(0x547000, TEMP)                                     # move a1,x:TEMP
-    emit(0x54D800)                                           # move x:(r0)+,a1
+    emit(0x56D800, 0x0C1E4E, 0x21C400, 0x208C00)             # move x:(r0)+,a; asl y1,a,a; move a,x0; move x0,a1
     emit(0x0C1ED0, 0x0C1E90)                                 # lsr #8,a; lsl #8,a
     emit(0x44F000, TEMP, 0, 0x200042)                        # move x:TEMP,x0; nop; or x0,a
     emit(0x545900)                                           # move a1,x:(r1)+
-    emit(0x0A70CC, 1)                                        # move x:(r0+1),a1
+    emit(0x0A70CE, 1, 0x0C1E4E, 0x21C400, 0x208C00)          # move x:(r0+1),a; asl y1,a,a; move a,x0; move x0,a1
     emit(0x0C1ED0)                                           # lsr #8,a
     emit(0x547000, TEMP)                                     # move a1,x:TEMP
-    emit(0x54D800)                                           # move x:(r0)+,a1
+    emit(0x56D800, 0x0C1E4E, 0x21C400, 0x208C00)             # move x:(r0)+,a; asl y1,a,a; move a,x0; move x0,a1
     emit(0x0C1ED0, 0x0C1EA0)                                 # lsr #8,a; lsl #16,a
     emit(0x44F000, TEMP, 0, 0x200042)                        # move x:TEMP,x0; nop; or x0,a
     emit(0x545900)                                           # move a1,x:(r1)+
     emit(0x205800, 0)                                        # move (r0)+; nop
     mark("pack_end")
-    emit(0x54E000)                                           # move x:(r0),a1 (sample 63)
+    emit(0x56E000, 0x0C1E4E, 0x21C400, 0x208C00)             # move x:(r0),a (sample 63); asl y1,a,a; move a,x0; move x0,a1
     emit(0x0C1ED0, 0x0C1E90)                                 # lsr #8,a; lsl #8,a
     emit(0x545900)                                           # move a1,x:(r1)+
     emit(0x44F400, 1, 0, 0x446100)                           # move #>1,x0; nop; move x0,x:(r1)
@@ -171,6 +181,7 @@ def generate(indexed_slots=SLOTS, base: int = BASE):
     emit(0x44F400, 1, 0x447000, OVERRUN)                     # move #>1,x0; move x0,x:OVERRUN
 
     mark("restore_done")
+    emit(0x47F000, SAVE_Y1)                                  # move x:SAVE_Y1,y1
     emit(0x71F000, SAVE_N1)                                  # move x:SAVE_N1,n1
     emit(0x05F021, SAVE_M1)                                  # move x:SAVE_M1,m1
     emit(0x05F020, SAVE_M0)                                  # move x:SAVE_M0,m0
@@ -187,6 +198,6 @@ def generate(indexed_slots=SLOTS, base: int = BASE):
 
     for pos, label, delta in refs:
         code[pos] = labels[label] + delta
-    assert len(code) == 319, f"Unexpected compact packer size: {len(code)}"
+    assert len(code) == 349, f"Unexpected compact packer size: {len(code)}"
     assert base + len(code) <= 0x4000
     return code

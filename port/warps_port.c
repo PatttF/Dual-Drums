@@ -1,6 +1,6 @@
 /* Mutable Instruments Warps (Parasites Firmware) ARM Controller (Core 1).
  * 4-voice polyphony (+ Mono/Legato/Unison4), HAL 1ms LFO tick, 4 knob pages,
- * 64 presets, 10-source External Audio Input Matrix, full MIDI CC support.
+ * 96 presets, 10-source External Audio Input Matrix, full MIDI CC support.
  */
 #include <stdint.h>
 #include "warps_data.h"
@@ -68,12 +68,14 @@ static inline uint8_t warps_encode_algo(uint8_t alg)
     return (alg < 8u) ? (uint8_t)((alg << 4) + 8u) : (uint8_t)(((alg - 8u) << 4) + 1u);
 }
 
-/* Cap heavy multi-oscillator Plaits/Braids engines (Swarm, Chord, Harmonic, CZ/PD, Metallic)
+/* Cap heavy Vocoder (ALGO 3) and multi-oscillator Plaits/Braids engines (Swarm, Chord, Harmonic, CZ/PD, Metallic)
  * to 3 voices so worst-case Warps + 6-voice LXR-02 stays safely inside Core 0 DMA budget. */
+static void retune_active_voices(void);
+
 static inline uint32_t warps_max_voices(void)
 {
     uint8_t alg = warps_decode_algo(wp.algo);
-    return (alg >= 8u && alg != 9u) ? 3u : NV;
+    return (alg == 3u || (alg >= 8u && alg != 9u)) ? 3u : NV;
 }
 
 static inline void warps_trim_voices(void)
@@ -83,6 +85,7 @@ static inline void warps_trim_voices(void)
         voices[i].gate = 0u;
         voices[i].held_pedal = 0u;
     }
+    retune_active_voices();
 }
 static uint16_t warps_kkey[8];
 
@@ -153,8 +156,10 @@ static void retune_active_voices(void)
 {
     uint32_t i;
     uint32_t vmode = wp.vmode & 3u;
+    uint32_t mv = warps_max_voices();
     int32_t detune = 0;
-    static const int8_t UNISON_SPREAD[4] = { -3, -1, 1, 3 };
+    static const int8_t US4[4] = { -3, -1, 1, 3 };
+    static const int8_t US3[3] = { -2, 0, 2 };
     uint32_t fine_off = ((uint32_t)wp.fine << 1);
     int32_t det_fine = ((int32_t)fine_off - 128) * 512;
     int32_t pb_q16 = ((int32_t)pitch_bend * (int32_t)pb_range * 8);
@@ -162,7 +167,7 @@ static void retune_active_voices(void)
         if (voices[i].note == 0u && !voices[i].gate) continue;
         if (vmode == 3u) {
             int32_t spread = ((int32_t)wp.fb_width + 8) * 64;
-            detune = UNISON_SPREAD[i] * spread;
+            detune = ((mv == 3u) ? (i < 3u ? (int32_t)US3[i] : 0) : (int32_t)US4[i]) * spread;
         }
         voices[i].inc = note_to_inc(((int32_t)voices[i].note << 16) + pb_q16 + detune + det_fine);
     }
@@ -996,7 +1001,7 @@ void warps_fill_dsp_state(uint32_t *dst58)
     warps_apply_lfo_words(dst58, lfo);
     dst58[30] = mixer_muted ? 1u : 0u;
 
-    dst58[31] = 0u;
+    dst58[31] = 0u; /* W_DOP_POS reserved r6 base */
     dst58[32] = (wp.ext_src == 9u) ? 0xFFu : ((wp.ext_src >= 5u && wp.ext_src <= 8u) ? (0x9Fu + (wp.ext_src - 5u)) : 0u);
     dst58[33] = 0u;
 

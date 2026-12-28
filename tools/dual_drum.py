@@ -1,4 +1,4 @@
-"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.169 (dual_drum.py).
+"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.176 (dual_drum.py).
 
 Synth 1 Engine: Native DSP56300 Mutable Instruments Warps (Parasites Firmware) + ZDF Filter
                 (8 algorithms, 4-voice + Mono/Legato/Unison4, 64 presets, 10-source Audio Input Matrix).
@@ -284,10 +284,14 @@ BTN_PRESS_ENTRY  = 0x08033320
 BTN_PRESS_CONT   = 0x08033324
 BTN_SAVE_ID      = 25
 LED_SAVE_IDX     = 57
-STORAGE_SW_SITE  = 0x08022B1C
-STORAGE_SW_TBH   = 0x08022B24
-STORAGE_SW_DONE  = 0x08022DB0
-STORAGE_SW_SKIP  = 0x08022DB2
+STORAGE_SW_SITE   = 0x08022B1C
+STORAGE_SW_TBH    = 0x08022B24
+STORAGE_SW_DONE   = 0x08022DB0
+STORAGE_SW_SKIP   = 0x08022DB2
+SD_WAIT_PROG_SITE = 0x0801B4BC   # stock: bl #0x0801B4C8 (00f004f8), sole call site
+SD_WAIT_PROG_FN   = 0x0801B4C8   # stock SD_WaitCardProgramming(sd_obj, max_retries)
+RTOS_YIELD_FN     = 0x0801BE60   # stock taskYIELD()
+RTOS_DELAY_MS_FN  = 0x0801BE78   # stock osDelay_ms(ms) (cooperative yield loop)
 SESSION_OBJ      = 0x2003D71C
 SESSION_TAIL_OFF = 0x27024
 PROJ_SAVE_CALL   = 0x0802FE5E
@@ -4977,6 +4981,39 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     a.label("dne_skip")
     E(raw, popw([0, 1, 2, 3, 4], lr=True))
     E(b_w, labels["c_dsp_note"])
+
+    # Cooperative SD card programming wait (replaces sole BL 0x0801B4C8 at 0x0801B4BC).
+    # Probes CMD13 once per iteration and yields cooperatively so Main/UI never starve
+    # behind a 131,070-retry SDIO IRQ storm during SD flash programming (5-80 ms).
+    a.label("c_sd_wait_prog_coop")
+    E(push_list, [4, 5, 6], lr=True)         # 16B (8-byte aligned)
+    E(mov_reg, 4, 0)                         # r4 = sd_obj
+    E(movs_imm, 5, 0)                        # r5 = attempt count
+    E(movw, 6, 2000)                         # r6 = max attempts (~2 s)
+    a.label("sdwp_loop")
+    E(mov_reg, 0, 4)
+    E(movs_imm, 1, 1)                        # exactly 1 CMD13 probe per iteration
+    E(bl, SD_WAIT_PROG_FN)
+    E(ldrb_w, 0, 4, 0x2D)                    # R1 card status byte 1 (bit 0 = READY_FOR_DATA)
+    E(lsls_imm, 0, 0, 31)
+    E(b_cond, "sdwp_ok", "mi")
+    E(adds_imm8, 5, 1)
+    E(cmp_reg, 5, 6)
+    E(b_cond, "sdwp_timeout", "hs")
+    E(cmp_imm, 5, 2)
+    E(b_cond, "sdwp_sleep", "hi")
+    E(bl, RTOS_YIELD_FN)                     # first 2 retries: 0 ms yield for fast cache writes
+    E(b, "sdwp_loop")
+    a.label("sdwp_sleep")
+    E(movs_imm, 0, 1)
+    E(bl, RTOS_DELAY_MS_FN)                  # yield cooperatively for 1 ms (no IRQ storm)
+    E(b, "sdwp_loop")
+    a.label("sdwp_ok")
+    E(movs_imm, 0, 0)
+    E(pop_list, [4, 5, 6], pc=True)
+    a.label("sdwp_timeout")
+    E(movs_imm, 0, 1)
+    E(pop_list, [4, 5, 6], pc=True)
 
     return a.assemble()
 

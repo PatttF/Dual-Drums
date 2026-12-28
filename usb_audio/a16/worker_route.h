@@ -84,14 +84,51 @@ static inline void measure_service_gap(Worker *w,unsigned entry,unsigned before_
  }
  w->last_service_ms=before_capture;
 }
+#ifdef TARGET_4486
+static int rsmp_drain_standalone_fast(unsigned max_blocks);
+#endif
 int route_worker(State *s,DspPass stock){
 #ifdef TARGET_4486
  unsigned entry=s&&s->main_loaded&&s->w.phase==STREAM?service_time():0;
 #endif
  stock();
- if(!s||!s->main_loaded||s->w.feed.engine!=&s->e)return 0;
  /* Yield SPI2 cleanly while Dual Engine bulk sample upload or Mode-1 loader is active. */
  if(*(volatile const uint8_t*)0x2004600eu||*(volatile const uint8_t*)0x20046012u)return 0;
+#ifdef TARGET_4486
+ {
+   RsmpTap *tap=(RsmpTap*)RSMP_TAP_ADDR;
+   int usb_streaming=s&&s->main_loaded&&s->w.feed.engine==&s->e&&
+                     s->w.phase==STREAM&&active_capture(&s->w.feed);
+   if(tap->magic==RSMP_TAP_MAGIC){
+     if(usb_streaming){
+       if(tap->cap_armed)(void)stock_command(0,GAIN_ADDR,0);
+       tap->cap_armed=0u;
+       tap->active=(tap->req==1u)?1u:0u;
+     }else if(tap->req==1u){
+       if((*(volatile const uint32_t*)0x40003800u&127u)!=0x47u)return 0;
+       if(!tap->cap_armed){
+         if(!stock_command(0,GAIN_ADDR,1))return 0;
+         if(!stock_command(0,RUN_ADDR,1))return 0;
+         tap->cap_armed=1u;
+         tap->cap_slot=0u;
+         tap->active=1u;
+         return 0;
+       }
+       (void)rsmp_drain_standalone_fast(2u);
+       return 0;
+     }else if(tap->cap_armed){
+       uint32_t idle=0;
+       (void)stock_command(0,GAIN_ADDR,0);
+       (void)stock_command(0,RUN_ADDR,0);
+       if(!stock_read4486(0,IDLE_ADDR,&idle)||!idle)return 0;
+       tap->cap_armed=0u;
+       tap->active=0u;
+       if(s&&s->w.probe<DSP_PROBE_DONE)s->w.probe=DSP_PROBE_DONE;
+     }
+   }
+ }
+#endif
+ if(!s||!s->main_loaded||s->w.feed.engine!=&s->e)return 0;
  Worker *w=&s->w;
  if(!w->feed.lock||!w->feed.unlock||!w->feed.read24||
     !w->command||!w->feed.ack)return 0;

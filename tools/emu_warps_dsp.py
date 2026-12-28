@@ -686,6 +686,143 @@ def main():
         Lrk, _ = run_blocks(pwords, labels, m_rk, nblk=12)
         assert rms(Lrk) > 0.12 and peak(Lrk) <= 1.0, f"LiveFX Role0 Keyed algo={al} too quiet/clipped: rms={rms(Lrk):.4f} pk={peak(Lrk):.4f}"
     print("[ok] 13. Live FX v5.2.161 regressions (Dry/Wet=0 stereo ext, osc2_mix=0 Open, drone crossfade, Keyed balance) OK")
+
+    # 14. v5.2.175 Deep Warps/Plaits/Braids Audit Regressions
+    # 14a. Mid/Side width matrix on ALGO 8, 10, 11, 13 (w=0 mono, w=0.5 stereo, w=1 wider, same polarity)
+    for al in (8, 10, 11, 13):
+        def _lr_w(wq):
+            mw = base_mailbox(algo=al, timbre=0x400000, shape1=0x400000, osc2_mix=0x600000, fb_width=wq) + [voice_mem(0)]
+            return run_blocks(pwords, labels, mw, nblk=6)
+        L0, R0 = _lr_w(0x000000)
+        Lh, Rh = _lr_w(0x400000)
+        L1, R1 = _lr_w(0x7FFFFF)
+        pk0 = max(max(abs(v) for v in L0), max(abs(v) for v in R0), 1)
+        pkh = max(max(abs(v) for v in Lh), max(abs(v) for v in Rh), 1)
+        pk1 = max(max(abs(v) for v in L1), max(abs(v) for v in R1), 1)
+        r0 = max(abs(a - b) for a, b in zip(L0[-32:], R0[-32:])) / pk0
+        rh = max(abs(a - b) for a, b in zip(Lh[-32:], Rh[-32:])) / pkh
+        r1 = max(abs(a - b) for a, b in zip(L1[-32:], R1[-32:])) / pk1
+        dot = sum((a - b) * (c - d) for a, b, c, d in zip(Lh[-32:], Rh[-32:], L1[-32:], R1[-32:]))
+        assert r0 < 0.01, f"PB algo={al} w=0 not mono: diff/pk={r0:.4f}"
+        assert rh > 0.04 and r1 > rh * 1.4, f"PB algo={al} width scaling bad: rh={rh:.4f}, r1={r1:.4f}"
+        assert dot > 0, f"PB algo={al} L/R polarity flipped between w=0.5 and w=1!"
+
+    # 14b. Doppler ALGO 6 ITD/ILD polarity (louder ear arrives earlier) & idle Y_DOP_BUF clear
+    r_dhi, _ = run(pwords, labels["stub_multiblk"],
+                   mem=lut_mems() + base_mailbox(algo=6, timbre=0x600000, fb_width=0x7FFFFF) + [voice_mem(0), ("x", CAP_CNT_ADDR, [1, CAP_Y_BASE])],
+                   dumps=[("x", W.WX_DOP_GL, 2), ("x", W.WX_DOP_TL, 2)], maxins=500_000)
+    assert r_dhi[("x", W.WX_DOP_GL)][1] > r_dhi[("x", W.WX_DOP_GL)][0] and r_dhi[("x", W.WX_DOP_TL)][1] < r_dhi[("x", W.WX_DOP_TL)][0], (
+        f"Doppler ITD/ILD inverted at timbre=0.75: G={r_dhi[('x', W.WX_DOP_GL)]}, T={r_dhi[('x', W.WX_DOP_TL)]}"
+    )
+    r_dlo, _ = run(pwords, labels["stub_multiblk"],
+                   mem=lut_mems() + base_mailbox(algo=6, timbre=0x200000, fb_width=0x7FFFFF) + [voice_mem(0), ("x", CAP_CNT_ADDR, [1, CAP_Y_BASE])],
+                   dumps=[("x", W.WX_DOP_GL, 2), ("x", W.WX_DOP_TL, 2)], maxins=500_000)
+    assert r_dlo[("x", W.WX_DOP_GL)][0] > r_dlo[("x", W.WX_DOP_GL)][1] and r_dlo[("x", W.WX_DOP_TL)][0] < r_dlo[("x", W.WX_DOP_TL)][1], (
+        f"Doppler ITD/ILD inverted at timbre=0.25: G={r_dlo[('x', W.WX_DOP_GL)]}, T={r_dlo[('x', W.WX_DOP_TL)]}"
+    )
+    r_dg, _ = run(pwords, labels["stub_multiblk"],
+                  mem=lut_mems() + base_mailbox(algo=6, reso=0x200000) + [("y", W.Y_DOP_BUF, [0x0C0000] * 512), ("x", CAP_CNT_ADDR, [1, CAP_Y_BASE])],
+                  dumps=[("y", W.Y_DOP_BUF, 512)], maxins=500_000)
+    assert all(w == 0 for w in r_dg[("y", W.Y_DOP_BUF)]), "Idle fast-path did not clear Y_DOP_BUF!"
+
+    # 14c. CZ/PD ALGO 12 Osc 2 audible at width=0 and survives mono sum at width=1
+    Lcz0_off, _ = run_blocks(pwords, labels, base_mailbox(algo=12, timbre=0x600000, shape1=0x400000, osc2_mix=0x000000, osc2_rat=0x0C0000, fb_width=0x000000) + [voice_mem(0)], nblk=6)
+    Lcz0_on,  _ = run_blocks(pwords, labels, base_mailbox(algo=12, timbre=0x600000, shape1=0x400000, osc2_mix=0x7FFFFF, osc2_rat=0x0C0000, fb_width=0x000000) + [voice_mem(0)], nblk=6)
+    assert sum(abs(a - b) for a, b in zip(Lcz0_off[-32:], Lcz0_on[-32:])) > 1_000_000, "CZ/PD Osc2 muted at width=0!"
+    Lcz1_on, Rcz1_on = run_blocks(pwords, labels, base_mailbox(algo=12, timbre=0x600000, shape1=0x400000, osc2_mix=0x7FFFFF, osc2_rat=0x0C0000, fb_width=0x7FFFFF) + [voice_mem(0)], nblk=6)
+    mono_on = [(a + b) * 0.5 for a, b in zip(Lcz1_on[-32:], Rcz1_on[-32:])]
+    assert sum(abs(a - b) for a, b in zip(Lcz0_off[-32:], mono_on)) > 1_000_000, "CZ/PD Osc2 cancelled in mono sum at width=1!"
+
+    # 14d. L/R Balance on ALGO 10, 11, 13 (multi-block raw Y_MOD_L vs Y_MOD_R RMS ratio)
+    for al in (10, 11, 13):
+        sum_l2 = sum_r2 = 0.0
+        ns = 0
+        for nb in (8, 12, 16, 20, 24, 28, 32):
+            mb_bal = base_mailbox(algo=al, fb_width=0, osc2_mix=0x400000, timbre=0x200000, shape1=0x400000) + [voice_mem(0), ("x", CAP_CNT_ADDR, [nb, CAP_Y_BASE])]
+            rb, _ = run(pwords, labels["stub_multiblk"], mem=lut_mems() + mb_bal,
+                        dumps=[("y", W.Y_MOD_L, 32), ("y", W.Y_MOD_R, 32)], maxins=2_000_000)
+            sum_l2 += sum((s24(v) / 0x100000) ** 2 for v in rb[("y", W.Y_MOD_L)])
+            sum_r2 += sum((s24(v) / 0x100000) ** 2 for v in rb[("y", W.Y_MOD_R)])
+            ns += 32
+        rl = math.sqrt(sum_l2 / ns)
+        rr = math.sqrt(sum_r2 / ns)
+        ratio = rl / max(rr, 1e-9)
+        assert 0.65 <= ratio <= 1.55, f"PB algo={al} raw L/R imbalance: {ratio:.3f} (L={rl:.4f}, R={rr:.4f})"
+
+    # 14e. Vocoder ALGO 3 quadratic Bias release sweep (fast at -max, long at +max)
+    r_vf, _ = run(pwords, labels["stub_multiblk"],
+                  mem=lut_mems() + base_mailbox(algo=3, ext_src=1, ext_role=0, ext_gate=1, bias=(-0x7FFF80) & 0xFFFFFF) + [
+                      voice_mem(0), ("y", W.YW_V_ENV, [0x400000] * 8), ("y", W.Y_S2_OUT, [0] * 64), ("x", CAP_CNT_ADDR, [10, CAP_Y_BASE])
+                  ], dumps=[("y", W.YW_V_ENV, 8)], maxins=1_000_000)
+    r_vs, _ = run(pwords, labels["stub_multiblk"],
+                  mem=lut_mems() + base_mailbox(algo=3, ext_src=1, ext_role=0, ext_gate=1, bias=0x7DFF82) + [
+                      voice_mem(0), ("y", W.YW_V_ENV, [0x400000] * 8), ("y", W.Y_S2_OUT, [0] * 64), ("x", CAP_CNT_ADDR, [10, CAP_Y_BASE])
+                  ], dumps=[("y", W.YW_V_ENV, 8)], maxins=1_000_000)
+    vf_pct = 100.0 * r_vf[("y", W.YW_V_ENV)][0] / 0x400000
+    vs_pct = 100.0 * r_vs[("y", W.YW_V_ENV)][0] / 0x400000
+    assert vf_pct < 2.0 and vs_pct > 70.0, f"Vocoder Bias release range broken: fast={vf_pct:.2f}%, slow={vs_pct:.2f}%"
+
+    # 14f. BitCmp ALGO 7 Bias threshold active & zero-signal silence
+    Lb_neg, _ = run_blocks(pwords, labels, base_mailbox(algo=7, timbre=0x400000, bias=(-0x600000) & 0xFFFFFF, osc2_mix=0x400000) + [voice_mem(0)], nblk=4)
+    Lb_pos, _ = run_blocks(pwords, labels, base_mailbox(algo=7, timbre=0x400000, bias=0x600000, osc2_mix=0x400000) + [voice_mem(0)], nblk=4)
+    assert sum(abs(a - b) for a, b in zip(Lb_neg[-32:], Lb_pos[-32:])) > 1000, "BitCmp Bias threshold had no effect!"
+    Lb_z, _ = run_blocks(pwords, labels, base_mailbox(algo=7, timbre=0x400000, bias=0x600000, osc2_mix=0x400000), nblk=2)
+    assert peak(Lb_z) == 0.0, f"BitCmp leaked DC on zero signal: peak={peak(Lb_z)}"
+
+    # 14g. External Plaits/Braids (ALGO 8, w_algo_pb_ext) applies Mid/Side width
+    Lex0, Rex0 = run_blocks(pwords, labels, base_mailbox(algo=8, ext_src=1, ext_role=0, ext_gate=1, ext_gain=0x200000, fb_width=0x000000) + [("y", W.Y_S2_OUT, st_lxr)], nblk=6)
+    Lex1, Rex1 = run_blocks(pwords, labels, base_mailbox(algo=8, ext_src=1, ext_role=0, ext_gate=1, ext_gain=0x200000, fb_width=0x7FFFFF) + [("y", W.Y_S2_OUT, st_lxr)], nblk=6)
+    assert max(abs(a - b) for a, b in zip(Lex0[-32:], Rex0[-32:])) / max(max(abs(v) for v in Lex0[-32:]), 1) < 0.01, "Ext PB w=0 not mono!"
+    assert max(abs(a - b) for a, b in zip(Lex1[-32:], Rex1[-32:])) / max(max(abs(v) for v in Lex1[-32:]), 1) > 0.1, "Ext PB w=1 not stereo!"
+
+    # 14h. Worst-case LAD24 + noise cycle budget (steady-state 2nd block; ALGO 3 capped to 3v)
+    import re as _re2
+    for al, mv, cap in ((3, 3, 40_000), (8, 3, 35_500), (10, 3, 35_500), (11, 3, 35_500), (12, 3, 36_000), (13, 3, 35_500)):
+        vs = [voice_mem(v, inc=0x016532 + v * 0x2000) for v in range(mv)]
+        mb_wc = base_mailbox(algo=al, timbre=0x580000, shape1=0x400000, fb_width=0x380000, ftype=3, reso=0x600000, sub_noise=0x400000)
+        _, i1 = run(pwords, labels["stub_multiblk"], mem=lut_mems() + mb_wc + vs + [("x", CAP_CNT_ADDR, [1, CAP_Y_BASE])], dumps=[], maxins=2_000_000)
+        _, i2 = run(pwords, labels["stub_multiblk"], mem=lut_mems() + mb_wc + vs + [("x", CAP_CNT_ADDR, [2, CAP_Y_BASE])], dumps=[], maxins=2_000_000)
+        ins_blk = int(_re2.search(r"ins=(\d+)", str(i2)).group(1)) - int(_re2.search(r"ins=(\d+)", str(i1)).group(1))
+        assert 0 < ins_blk <= cap, f"Worst-case LAD24+noise algo={al} ({mv}v) exceeded budget: {ins_blk} > {cap}"
+        print(f"  [wc] algo {al:2d} ({mv}v, LAD24+noise): {ins_blk} ins/blk (<= {cap})")
+
+    print(f"[ok] 14. v5.2.175 Audit Regressions (M/S width, Doppler ITD/clear, CZ/PD, L/R bal, Voc rel {vf_pct:.1f}%->{vs_pct:.1f}%, BitCmp bias, Ext width, WC budget) OK")
+
+    # 14i. ALGO 12 CZ/PD zero-DC -cos(ph_dist) & balanced complementary stereo pan
+    inc_750 = (1 << 24) // 64
+    mb_cz_dc = base_mailbox(algo=12, timbre=0x7FFFFF, shape1=0, osc2_mix=0, osc2_rat=0x080000, cut_semi=135 << 15, reso=0, fb_width=0) + [voice_mem(0, inc=inc_750)]
+    rc1, _ = run(pwords, labels["stub_multiblk"], mem=lut_mems() + mb_cz_dc + [("x", CAP_CNT_ADDR, [4, CAP_Y_BASE])], dumps=[("y", W.Y_MOD_L, 32)], maxins=500_000)
+    rc2, _ = run(pwords, labels["stub_multiblk"], mem=lut_mems() + mb_cz_dc + [("x", CAP_CNT_ADDR, [5, CAP_Y_BASE])], dumps=[("y", W.Y_MOD_L, 32)], maxins=500_000)
+    cz_cyc = [s24(v) / 0x100000 for v in rc1[("y", W.Y_MOD_L)] + rc2[("y", W.Y_MOD_L)]]
+    cz_raw_dc = abs(sum(cz_cyc) / 64.0)
+    assert cz_raw_dc < 0.005, f"CZ/PD -cos raw DC too high: {cz_raw_dc:.4f}"
+    Lcz_b, Rcz_b = run_blocks(pwords, labels, base_mailbox(algo=12, timbre=0x400000, shape1=0x400000, osc2_mix=0x7FFFFF, osc2_rat=0x0C0000, cut_semi=135 << 15, reso=0, fb_width=0x7FFFFF) + [voice_mem(0, inc=inc_750)], nblk=32)
+    cz_lr = rms(Lcz_b[-512:]) / max(rms(Rcz_b[-512:]), 1e-9)
+    assert 0.85 <= cz_lr <= 1.15, f"CZ/PD L/R pan imbalance: {cz_lr:.3f}"
+    Lcz_c, Rcz_c = run_blocks(pwords, labels, base_mailbox(algo=12, timbre=0x400000, shape1=0x400000, osc2_mix=0, osc2_rat=0x0C0000, cut_semi=135 << 15, reso=0, fb_width=0x7FFFFF) + [voice_mem(0, inc=inc_750)], nblk=12)
+    assert max(abs(a - b) for a, b in zip(Lcz_c[-64:], Rcz_c[-64:])) == 0, "CZ/PD osc2_mix=0 not perfectly centered!"
+
+    # 14j. ALGO 8 Swarm Shape 1 morphs center oscillator Saw -> Triangle
+    Lsw_s0, _ = run_blocks(pwords, labels, base_mailbox(algo=8, timbre=0x400000, shape1=0x000000, osc2_mix=0, cut_semi=135 << 15, reso=0) + [voice_mem(0)], nblk=12)
+    Lsw_s1, _ = run_blocks(pwords, labels, base_mailbox(algo=8, timbre=0x400000, shape1=0x7FFFFF, osc2_mix=0, cut_semi=135 << 15, reso=0) + [voice_mem(0)], nblk=12)
+    assert sum(abs(a - b) for a, b in zip(Lsw_s0[-128:], Lsw_s1[-128:])) > 500_000, "SWARM center osc ignored Shape 1!"
+
+    # 14k. ALGO 11 Harmonic clean floor (no buzz at osc2_mix=0, odd-only at shape1=0)
+    def _dft_h(samples, hz):
+        n = len(samples)
+        re = sum(samples[i] * 0.5 * (1 - math.cos(2 * math.pi * i / (n - 1))) * math.cos(2 * math.pi * hz * i / 48000.0) for i in range(n))
+        im = -sum(samples[i] * 0.5 * (1 - math.cos(2 * math.pi * i / (n - 1))) * math.sin(2 * math.pi * hz * i / 48000.0) for i in range(n))
+        return math.hypot(re, im) / (n * 0.5)
+    inc_a4 = int(round(440.0 / 48000.0 * (1 << 24)))
+    Lh0, Rh0 = run_blocks(pwords, labels, base_mailbox(algo=11, timbre=0, shape1=0, osc2_mix=0, cut_semi=135 << 15, reso=0, fb_width=0x7FFFFF) + [voice_mem(0, inc=inc_a4)], nblk=24)
+    mh0 = [(a + b) * 0.5 / 0x100000 for a, b in zip(Lh0[256:], Rh0[256:])]
+    hs0 = [_dft_h(mh0, 440.0 * k) for k in range(1, 7)]
+    assert hs0[0] > 0.04 and max(hs0[1:]) < 0.01, f"HARMONIC osc2_mix=0 leaked upper harmonics: {hs0}"
+    Lho, Rho = run_blocks(pwords, labels, base_mailbox(algo=11, timbre=0x400000, shape1=0, osc2_mix=0x7FFFFF, cut_semi=135 << 15, reso=0, fb_width=0x7FFFFF) + [voice_mem(0, inc=inc_a4)], nblk=24)
+    mho = [(a + b) * 0.5 / 0x100000 for a, b in zip(Lho[256:], Rho[256:])]
+    hso = [_dft_h(mho, 440.0 * k) for k in range(1, 7)]
+    assert max(hso[1], hso[3], hso[5]) < 0.01 and max(hso[0], hso[2], hso[4]) > 0.04, f"HARMONIC shape1=0 leaked even harmonics: {hso}"
+    print(f"[ok] 14b. v5.2.176 Plaits/Braids (CZ/PD rawDC={cz_raw_dc:.4f} L/R={cz_lr:.3f}, Swarm ctr morph, Harm floor H2..6<{max(hs0[1:]):.4f}) OK")
     print("[PASS] ALL warps_dsp DSP56300 verification tests passed!")
 
 

@@ -142,7 +142,7 @@ def verify_dsp_packer_all_28_slots(name: str, bin_data: bytes, manifest: dict):
     # Replace tail jmp $21C4 with rts ($00000C) in our scratch copy so dsptool stops right after usb_cap
     # (we also verify the real binary's usb_cap_tail words == [jsr usb_entry, jmp $21C4]).
     packer_words = usb_packed.generate(usb_packed.SLOTS, base=usb_entry)
-    assert len(packer_words) == 319, f"{name}: expected compact 319-word packer, got {len(packer_words)}"
+    assert len(packer_words) == 349, f"{name}: expected compact 349-word packer, got {len(packer_words)}"
     tail = usb_entry + len(packer_words)
     assert pwords[tail:tail + 4] == [0x0BF080, usb_entry, 0x0AF080, perf_fx_dsp.PFX_LIM_ENTRY], (
         f"{name}: bad usb_cap_tail {[hex(w) for w in pwords[tail:tail+4]]}"
@@ -245,7 +245,57 @@ def verify_dsp_packer_all_28_slots(name: str, bin_data: bytes, manifest: dict):
         ], maxins=50_000)
         assert res_ov[("x", usb_packed.NEXT)] == [nxt], f"{name} overrun ({desc}) changed NEXT"
         assert res_ov[("x", usb_packed.OVERRUN)] == [1], f"{name} overrun ({desc}) did not set OVERRUN"
-    print(f"[ok] {name}: dsptool verified 319w packer, unarmed=0, handshake IDLE=1, ALL 28/28 slots bit-exact PCM16, overrun/OOB, 0 X-RAM clobber")
+
+    # 5. Standalone GAIN=1 (+12 dB = 4x Q23 with 56-bit hardware saturation) + Y1 preservation
+    gain_pattern = [0x000000, 0x054321, 0xFABCDF, 0x1FFFFF, 0x200000, 0x350000, 0xE00000, 0xC50000]
+    mix_gain = [gain_pattern[i % len(gain_pattern)] for i in range(64)]
+    exp_gain_pcm = []
+    for v in mix_gain:
+        sv = v - 0x1000000 if v & 0x800000 else v
+        sat = max(-0x800000, min(0x7FFFFF, sv << 2))
+        raw16 = (sat >> 8) & 0xFFFF
+        exp_gain_pcm.append(raw16 - 0x10000 if raw16 & 0x8000 else raw16)
+    y1_sentinel = 0x123456
+    mem_g = [
+        ("x", usb_packed.RUN, [usb_packed.TOKEN | 1]),
+        ("x", usb_packed.GAIN, [1]),
+        ("x", usb_packed.IDLE, [1]),
+        ("x", usb_packed.NEXT, [0]),
+        ("x", usb_packed.OVERRUN, [0]),
+        ("x", usb_packed.SAVE_Y1, [0]),
+        ("x", MIX_BUF, mix_gain),
+        ("x", 0x3750, [0] * 44),
+    ]
+    res_g, _ = dsp_run(
+        pwords_latched,
+        usb_entry,
+        mem=mem_g,
+        dumps=[
+            ("x", 0x3750, 44),
+            ("x", usb_packed.SAVE_Y1, 1),
+            ("x", 0x3740, 16),
+        ],
+        regs_code=[0x47F400, y1_sentinel],  # move #>$123456,y1
+        maxins=100_000,
+    )
+    blk_g = res_g[("x", 0x3750)]
+    assert blk_g[43] == 1, f"{name} GAIN=1 ready flag != 1"
+    got_gain_pcm = decode_packed43(blk_g[:43])
+    assert got_gain_pcm == exp_gain_pcm, f"{name} GAIN=1 PCM mismatch: {got_gain_pcm[:8]} != {exp_gain_pcm[:8]}"
+    assert res_g[("x", usb_packed.SAVE_Y1)] == [y1_sentinel], f"{name} GAIN=1 did not save caller y1"
+    # Idle handshake must clear SAVE_Y1 back to 0
+    mem_gi = [
+        ("x", usb_packed.RUN, [usb_packed.TOKEN]),
+        ("x", usb_packed.IDLE, [0]),
+        ("x", usb_packed.SAVE_Y1, [y1_sentinel]),
+    ]
+    res_gi, _ = dsp_run(pwords_latched, usb_entry, mem=mem_gi, dumps=[
+        ("x", usb_packed.IDLE, 1),
+        ("x", usb_packed.SAVE_Y1, 1),
+    ], maxins=50_000)
+    assert res_gi[("x", usb_packed.IDLE)] == [1]
+    assert res_gi[("x", usb_packed.SAVE_Y1)] == [0], f"{name} idle handshake did not clear SAVE_Y1"
+    print(f"[ok] {name}: dsptool verified 349w packer, unarmed=0, handshake IDLE=1, ALL 28/28 slots bit-exact PCM16, GAIN=1 +12 dB sat & y1 save, overrun/OOB, 0 X-RAM clobber")
 
 
 def verify_arm_coexistence(name: str, bin_data: bytes, manifest: dict):

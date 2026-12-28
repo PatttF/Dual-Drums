@@ -4609,6 +4609,82 @@ def test_motion_sequencing_automation(labels: dict[str, int]):
             mu.hook_del(hk)
 
 
+def test_warps_unison_3v_retune_and_algo3_cap():
+    """Verify v5.2.175 Unison 3-voice symmetric retune (US3={-2,0,+2}) on PB/Fine/Width/algo switch & ALGO 3 3-voice cap."""
+    print("27. Warps Unison 3-Voice Retune & Vocoder 3-Voice Cap:")
+    import struct as _st
+    mu = make_mu()
+    run(mu, dual_drum.DE_INIT, SENTINEL, {UC_ARM_REG_LR: SENTINEL | 1})
+    pairs = 0x20045000
+
+    def sync_voices():
+        mu.mem_write(pairs, b"\x00" * (8 * 64))
+        run(mu, dual_drum.DE_SYNC_DSP, SENTINEL, {
+            UC_ARM_REG_R0: pairs, UC_ARM_REG_R1: 64, UC_ARM_REG_LR: SENTINEL | 1,
+        })
+        n = mu.reg_read(UC_ARM_REG_R0)
+        out = {}
+        for i in range(n):
+            a, v = _st.unpack_from("<II", bytes(mu.mem_read(pairs + 8 * i, 8)))
+            out[a] = v
+        return out
+
+    def note_on(note, vel=100):
+        run(mu, dual_drum.DE_NOTE, SENTINEL, {
+            UC_ARM_REG_R0: 0, UC_ARM_REG_R1: note, UC_ARM_REG_R2: vel, UC_ARM_REG_LR: SENTINEL | 1,
+        })
+
+    # Flush boot LUTs/state first and mark O_RING_INIT=2 so de_sync_dsp stays in delta mode
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_RING_INIT, b"\x01")
+    for _ in range(30):
+        sync_voices()
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_RING_INIT, b"\x02")
+
+    # Load preset 0, set poly=0, ALGO 3 (Vocoder) -> verify 4th voice never triggers gate=1
+    run(mu, dual_drum.DE_LOAD_PRESET, SENTINEL, {UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 0, UC_ARM_REG_LR: SENTINEL | 1})
+    run(mu, dual_drum.DE_MIDI_CC, SENTINEL, {UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 26, UC_ARM_REG_R2: 0, UC_ARM_REG_R3: 0, UC_ARM_REG_LR: SENTINEL | 1})
+    run(mu, dual_drum.DE_MIDI_CC, SENTINEL, {UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 80, UC_ARM_REG_R2: int(3 * 128 / 14) + 1, UC_ARM_REG_R3: 0, UC_ARM_REG_LR: SENTINEL | 1})
+    for n_i in (48, 52, 55, 60):
+        note_on(n_i, 100)
+    d_voc = sync_voices()
+    v3_gate = d_voc.get(0x3380 + 3 * 32 + 1, 0)
+    check(v3_gate == 0, f"ALGO 3 (Vocoder) capped to 3 voices (v3 gate={v3_gate})")
+    for n_i in (48, 52, 55, 60):
+        note_on(n_i, 0)
+    sync_voices()
+
+    # Unison 3-voice check: ALGO 8 (Swarm), vmode=3 (Unison), fb_width=64, play C4 (60)
+    run(mu, dual_drum.DE_MIDI_CC, SENTINEL, {UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 80, UC_ARM_REG_R2: int(8 * 128 / 14) + 1, UC_ARM_REG_R3: 0, UC_ARM_REG_LR: SENTINEL | 1})
+    run(mu, dual_drum.DE_MIDI_CC, SENTINEL, {UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 26, UC_ARM_REG_R2: 96, UC_ARM_REG_R3: 0, UC_ARM_REG_LR: SENTINEL | 1})
+    run(mu, dual_drum.DE_MIDI_CC, SENTINEL, {UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 28, UC_ARM_REG_R2: 64, UC_ARM_REG_R3: 0, UC_ARM_REG_LR: SENTINEL | 1})
+    run(mu, dual_drum.DE_MIDI_CC, SENTINEL, {UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 40, UC_ARM_REG_R2: 64, UC_ARM_REG_R3: 0, UC_ARM_REG_LR: SENTINEL | 1})
+    note_on(60, 100)
+    d_u0 = sync_voices()
+    v_base = 0x3380
+    i0, i1, i2 = d_u0.get(v_base + 3, 0), d_u0.get(v_base + 32 + 3, 0), d_u0.get(v_base + 64 + 3, 0)
+    # Trigger Pitch Bend (CC 128, LSB=0, MSB=64 -> center 8192 -> 0) and width edit to invoke retune_active_voices()
+    run(mu, dual_drum.DE_MIDI_CC, SENTINEL, {UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 128, UC_ARM_REG_R2: 0, UC_ARM_REG_R3: 64, UC_ARM_REG_LR: SENTINEL | 1})
+    run(mu, dual_drum.DE_MIDI_CC, SENTINEL, {UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 28, UC_ARM_REG_R2: 80, UC_ARM_REG_R3: 0, UC_ARM_REG_LR: SENTINEL | 1})
+    run(mu, dual_drum.DE_MIDI_CC, SENTINEL, {UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 28, UC_ARM_REG_R2: 64, UC_ARM_REG_R3: 0, UC_ARM_REG_LR: SENTINEL | 1})
+    d_u1 = sync_voices()
+    i1_after = d_u1.get(v_base + 32 + 3, i1)
+    i0_after = d_u1.get(v_base + 3, i0)
+    i2_after = d_u1.get(v_base + 64 + 3, i2)
+    check(i0_after == i0 and i1_after == i1 and i2_after == i2 and i0 < i1 < i2,
+          f"Unison 3v retune keeps symmetric US3 tuning ({i0},{i1},{i2} -> {i0_after},{i1_after},{i2_after})")
+
+    # Switch ALGO 0 (4v) -> hold C4 in Unison -> switch to ALGO 8 (3v): v1 must re-center to i1 & v3.gate must clear to 0
+    note_on(60, 0)
+    run(mu, dual_drum.DE_MIDI_CC, SENTINEL, {UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 80, UC_ARM_REG_R2: 0, UC_ARM_REG_R3: 0, UC_ARM_REG_LR: SENTINEL | 1})
+    note_on(60, 100)
+    d_4v = sync_voices()
+    i1_4v = d_4v.get(v_base + 32 + 3, 0)
+    run(mu, dual_drum.DE_MIDI_CC, SENTINEL, {UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 80, UC_ARM_REG_R2: int(8 * 128 / 14) + 1, UC_ARM_REG_R3: 0, UC_ARM_REG_LR: SENTINEL | 1})
+    d_sw = sync_voices()
+    check(i1_4v < i1 and d_sw.get(v_base + 32 + 3, 0) == i1 and d_sw.get(v_base + 96 + 1, 0) == 0,
+          f"ALGO 0->8 Unison switch re-centers v1 ({i1_4v}->{d_sw.get(v_base+32+3,0)}, expect {i1}) and clears v3")
+
+
 if __name__ == "__main__":
     import json
     man_patches = json.loads((ROOT / "build/dual_drum/manifest.json").read_text())["report"]["arm_patches"]
@@ -4640,6 +4716,7 @@ if __name__ == "__main__":
     test_clear_store_routing_regression(labels)
     test_fx_page_performance_fx(labels)
     test_motion_sequencing_automation(labels)
+    test_warps_unison_3v_retune_and_algo3_cap()
     print(f"\n{'[+] ALL UNICORN EXEC & NATIVE DSP56300 AUDIO TESTS PASSED' if FAIL == 0 else f'[-] {FAIL} FAILURES'} "
           f"({PASS} ok)\n")
     sys.exit(1 if FAIL else 0)

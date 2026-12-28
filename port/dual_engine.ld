@@ -52,14 +52,14 @@ SECTIONS
     ASSERT(SIZEOF(.packkeep) == 1376, "ERROR: pack-padding buffer must be 1376 bytes")
     ASSERT(ADDR(.packkeep) + SIZEOF(.packkeep) <= 0x2004C000, "ERROR: pack scratch buffers exceed reserved RAM")
 
-    /* On-device Master Audio Resampler ring (8 KB) + saved X:$1D8D descriptors (768 B)
+    /* On-device Master Audio Resampler ring (8 KB, 4096 samples) + Drum pad params (1792 B)
        + shared RsmpTap control block (32 B). Stays safely below USB Audio (0x2004E700). */
     .rsmpbuf 0x2004B600 (NOLOAD) : ALIGN(4)
     {
         KEEP(*(.rsmpbuf))
     } > RAM
 
-    ASSERT(ADDR(.rsmpbuf) + SIZEOF(.rsmpbuf) <= 0x2004DA00, "ERROR: resampler buffer exceeds reserved RAM")
+    ASSERT(ADDR(.rsmpbuf) + SIZEOF(.rsmpbuf) <= 0x2004DE00, "ERROR: resampler buffer exceeds reserved RAM")
 
     /DISCARD/ :
     {

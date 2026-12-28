@@ -22,11 +22,28 @@ __attribute__((used,noinline)) static void checkpoint4486(ARG33){
  __asm__ volatile("mrs %0, ipsr\n\tmrs %1, primask":"=r"(exception),"=r"(primask));
  if(exception||primask)return;
  State *s=bound_state();
- if(!s||!s->main_loaded||s->w.feed.engine!=&s->e)return;
  /* Yield SPI2 cleanly while Dual Engine bulk sample upload or Mode-1 loader is active. */
  if(*(volatile const uint8_t*)0x2004600eu||*(volatile const uint8_t*)0x20046012u)return;
  uintptr_t dsp=*(volatile const uintptr_t*)0x2000030cu;
  if(dsp<0x20000000u||dsp>0x20044e48u||(dsp&3u))return;
+ /* Standalone resampler fast drain at task boundaries (works even with no USB host). */
+ {
+   int usb_streaming=s&&s->main_loaded&&s->w.feed.engine==&s->e&&
+                     s->w.phase==STREAM&&active_capture(&s->w.feed);
+   if(!usb_streaming){
+     RsmpTap *tap=(RsmpTap*)RSMP_TAP_ADDR;
+     if(tap->magic==RSMP_TAP_MAGIC&&tap->req==1u&&tap->cap_armed==1u){
+       volatile uint8_t *sem=(volatile uint8_t*)(dsp+12u);
+       uint8_t free=1u;
+       if(sem[1]==1u&&__atomic_compare_exchange_n(sem,&free,0,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED)){
+         (void)rsmp_drain_standalone_fast(1u);
+         __atomic_store_n(sem,1,__ATOMIC_RELEASE);
+       }
+     }
+     if(!s||!s->main_loaded||s->w.feed.engine!=&s->e)return;
+   }
+ }
+ if(!s||!s->main_loaded||s->w.feed.engine!=&s->e)return;
  Worker *worker=&s->w;
 #ifdef AUDIO_PRIORITY33
  if(worker->phase!=STREAM||defer33(&s->e.ep.g.a.board.ctl.dev.q,before_stock))return;

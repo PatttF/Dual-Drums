@@ -50,6 +50,37 @@ static int compare_payload(Feed *f);
 static int stream_payload(Feed *f);
 #endif
 #endif
+#ifdef TARGET_4486
+#define RSMP_RING_ADDR 0x2004bd20u
+#define RSMP_RING_LEN  4096u
+#define RSMP_TAP_ADDR  0x2004bd00u
+#define RSMP_TAP_MAGIC 0x52534d50u
+typedef struct {
+ uint32_t magic;
+ volatile uint32_t req;
+ volatile uint32_t active;
+ volatile uint32_t wr_idx;
+ volatile uint32_t rd_idx;
+ volatile uint32_t overruns;
+ uint32_t cap_slot;
+ uint32_t cap_armed;
+} RsmpTap;
+static inline void rsmp_push_stereo32(const int16_t *pcm64){
+ RsmpTap *tap=(RsmpTap*)RSMP_TAP_ADDR;
+ if(tap->magic!=RSMP_TAP_MAGIC||tap->req!=1u)return;
+ uint32_t wr=tap->wr_idx,rd=tap->rd_idx;
+ if((wr-rd)+32u>RSMP_RING_LEN){tap->overruns++;return;}
+ int16_t *ring=(int16_t*)RSMP_RING_ADDR;
+ uint32_t pos=wr&(RSMP_RING_LEN-1u);
+ for(unsigned i=0;i<32;i++){
+   int32_t m=((int32_t)pcm64[2u*i]+(int32_t)pcm64[2u*i+1u]+1)>>1;
+   ring[pos]=(int16_t)m;
+   pos=(pos+1u)&(RSMP_RING_LEN-1u);
+ }
+ __asm__ volatile("dmb":::"memory");
+ tap->wr_idx=wr+32u;
+}
+#endif
 int feed_bound(Feed *f,unsigned expected,int check_epoch){
  if(f->halt)return -1;
  Control *c=&f->engine->ep.g.a.board.ctl;
@@ -115,6 +146,9 @@ int feed_bound(Feed *f,unsigned expected,int check_epoch){
    }
  }
  if(!f->ack(f->ctx,flag))return broken(f,DSP_ACK);
+#ifdef TARGET_4486
+ rsmp_push_stereo32(f->pcm);
+#endif
  f->slot=(f->slot+1)%DSP_CAPTURE_SLOTS;
  f->lock(f->ctx);
  int valid=active_capture(f)&&epoch==c->epoch[0];

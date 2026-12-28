@@ -51,9 +51,8 @@ RAM_ADDR = 0x20000000
 RAM_SIZE = 0x52000
 STOP_ADDR = 0x0800F000
 
-RSMP_RING = 0x2004BD40
-RSMP_ORIG = 0x2004D540
-RSMP_TAP = 0x2004D900
+RSMP_TAP = 0x2004BD00
+RSMP_RING = 0x2004BD20
 RSMP_TAP_MAGIC = 0x52534D50
 
 CTRL_MGR = 0x20040B10
@@ -485,8 +484,8 @@ class ResamplerHarness:
         magic, req, active, wr, rd, ovr, cs, ca = self.tap_read()
         assert magic == RSMP_TAP_MAGIC and req == 1
         for l, r in frames:
-            m = (l + r) >> 1
-            ofs = (wr % 3072) * 2
+            m = (l + r + 1) >> 1
+            ofs = (wr % 4096) * 2
             self.mu.mem_write(RSMP_RING + ofs, struct.pack("<h", m))
             wr += 1
         self.mu.mem_write(RSMP_TAP + 12, struct.pack("<I", wr))
@@ -622,36 +621,42 @@ def main():
         flashes.append((on, off))
     assert flashes == [(0x05, 0x00)] * 4, f"Expected 4 red count-in flashes, got {flashes}"
 
-    # Beat 4 posts async subcmd 10 (open 1:/RSMP_00.WAV); complete it on worker thread, then UI arms RsmpTap.req == 1
+    # Beat 4 transitions to RSMP_REC_NEED_OPEN on UI; Main (svc_tick -> de_rsmp_event(4)) posts async subcmd 10
     h.set_ms(2510 + 4 * 500 + 10)
     h.ui_tick(1, 0)
-    assert h.sd_queue, "Expected async subcmd 10 posted to storage worker"
+    h.svc_tick()
+    assert h.sd_queue, "Expected async subcmd 10 posted to storage worker by Main"
     assert h.tap_read()[1] == 0, "Must not arm RsmpTap until async WAV open completes"
     assert h.run_sd_worker_step()
+    h.svc_tick()
     h.set_ms(2510 + 4 * 500 + 15)
     h.ui_tick(1, 0)
     assert h.tap_read()[1] == 1, "Expected RsmpTap.req == 1 after async WAV open completes"
     assert "1:/RSMP_00.WAV" in h.files, "Expected 1:/RSMP_00.WAV created on SD"
     print(f"[ok] 2. Long-press Record runs 120 BPM 4-flash count-in & async-opens 1:/RSMP_00.WAV (max {h.max_spi_per_tick} SPI/tick)")
 
-    # 3. Push 2,300 frames (non-multiple of 1024: 2 full 1024-sample chunks + 252-sample partial tail!)
-    nsamp = 2300
+    # 3. Push 4,350 frames of quiet (~-18 dBFS) stereo sine with +40 DC offset
+    #    (2 full 2,048-sample / 4 KB SD chunks + 254-sample partial tail!)
+    #    Verify svc_tick() alone pumps async SD writes without calling ui_tick() per chunk.
+    nsamp = 4350
     mono_expected = []
     frames = []
     for i in range(nsamp):
-        s_l = int(12000 * math.sin(2.0 * math.pi * 1000.0 * i / 48000.0))
-        s_r = int(8000 * math.sin(2.0 * math.pi * 1000.0 * i / 48000.0))
+        s_l = int(4600 * math.sin(2.0 * math.pi * 1000.0 * i / 48000.0)) + 40
+        s_r = int(3400 * math.sin(2.0 * math.pi * 1000.0 * i / 48000.0)) + 40
         frames.append((s_l, s_r))
-        mono_expected.append((s_l + s_r) >> 1)
-    h.push_stereo(frames[:1024])
-    h.ui_tick(1, 0)
+        mono_expected.append((s_l + s_r + 1) >> 1)
+    h.push_stereo(frames[:2048])
+    h.svc_tick()
+    assert h.sd_queue, "Expected svc_tick() alone to post 4 KB async SD write"
     assert h.run_sd_worker_step()
-    h.ui_tick(1, 0)
-    h.push_stereo(frames[1024:2048])
-    h.ui_tick(1, 0)
+    h.svc_tick()
+    h.push_stereo(frames[2048:4096])
+    h.svc_tick()
+    assert h.sd_queue, "Expected svc_tick() alone to post 2nd 4 KB async SD write"
     assert h.run_sd_worker_step()
-    h.ui_tick(1, 0)
-    h.push_stereo(frames[2048:])  # 252-sample partial tail left in ring
+    h.svc_tick()
+    h.push_stereo(frames[4096:])  # 254-sample partial tail left in ring
 
     # 4. Press Record again -> stops, async drains tail, finalizes WAV, atomic per-chunk Mode-0 Y-SDRAM DMA upload
     h.events.clear()
@@ -660,12 +665,13 @@ def main():
     h.first_bulk_addr = None
     h.y_sdram.clear()
     h.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
-    for step in range(40):
-        h.set_ms(4600 + step * 10)
-        h.ui_tick(1, 0)
-        h.run_sd_worker_step()
+    for step in range(80):
+        h.set_ms(4600 + step)
         h.svc_tick()
+        h.run_sd_worker_step()
+    h.ui_tick(1, 0)
     assert "SVC_CONT" in h.stock_hits, "SVC_CONT must resume after bulk Y-SDRAM upload finishes"
+    assert len(h.dma_bytes) == 9288, f"Expected 18 paced 516 B DMA bursts (9288 B), got {len(h.dma_bytes)} B"
 
     wav = bytes(h.files["1:/RSMP_00.WAV"])
     assert wav[:4] == b"RIFF" and wav[8:16] == b"WAVEfmt " and wav[36:40] == b"data"
@@ -678,28 +684,35 @@ def main():
     assert got_samples == mono_expected, "WAV PCM16 payload mismatch"
     print(f"[ok] 3. Valid 48 kHz mono PCM16 WAV written ({len(wav)} B, {nsamp} samples, bit-exact downmix, 0 blocking posts)")
 
-    # Verify atomic per-chunk Mode-0 Y-SDRAM DMA ordering & bit-exact Y-SDRAM contents
+    # Verify atomic per-chunk Mode-0 Y-SDRAM DMA ordering + normalization, DC block, and anti-click fades
     base_addr = h.first_bulk_addr
     assert base_addr is not None and base_addr >= 0x5C4200 and (base_addr & 0xFF) == 0, f"Bad SDRAM addr: {base_addr}"
-    # Verify every single sample 0..2299 AND all 256 trailing zero guard words 2300..2555!
-    bad_samp = []
-    for i, exp_s in enumerate(mono_expected):
-        got_s = h.y_sdram.get(base_addr + i)
-        if got_s != exp_s:
-            bad_samp.append((i, got_s, exp_s))
-            if len(bad_samp) >= 5:
-                break
-    assert not bad_samp, f"Y-SDRAM sample mismatch (first few): {bad_samp}"
+    uploaded = [h.y_sdram.get(base_addr + i) for i in range(nsamp)]
+    assert all(v is not None for v in uploaded), "Missing Y-SDRAM samples"
+    ul_peak = max(abs(v) for v in uploaded)
+    assert 26000 <= ul_peak <= 31000, f"Expected normalized peak in [26000, 31000], got {ul_peak}"
+    assert uploaded[0] == 0, f"Expected fade-in start == 0, got {uploaded[0]}"
+    assert uploaded[-1] == 0, f"Expected fade-out end == 0, got {uploaded[-1]}"
+    # Measure DC mean over 50 exact 1 kHz cycles (48 samp/cycle) after HPF settling
+    mid = uploaded[1008:1008 + 48 * 50]
+    mid_raw = mono_expected[1008:1008 + 48 * 50]
+    mid_mean = sum(mid) / len(mid)
+    assert abs(mid_mean) < 100.0, f"Expected DC-blocked steady mean < 100, got {mid_mean:.2f}"
+    raw_ac_mean = sum(mid_raw) / len(mid_raw)
+    num = sum((a - mid_mean) * (b - raw_ac_mean) for a, b in zip(mid, mid_raw))
+    den = math.sqrt(sum((a - mid_mean) ** 2 for a in mid) * sum((b - raw_ac_mean) ** 2 for b in mid_raw))
+    corr = num / den if den > 0 else 0.0
+    assert corr >= 0.99, f"Expected steady-region correlation >= 0.99, got {corr:.5f}"
     bad_pad = [(i, h.y_sdram.get(base_addr + nsamp + i)) for i in range(256) if h.y_sdram.get(base_addr + nsamp + i) != 0]
     assert not bad_pad, f"Y-SDRAM zero guard mismatch (first few): {bad_pad[:5]}"
     assert h.last_cmd7 is not None
     assert h.last_cmd7["slot"] == 0 and h.last_cmd7["start"] == base_addr and h.last_cmd7["len"] == nsamp and h.last_cmd7["inc"] == 0x400000
     assert h.mu.mem_read(RAM_STATE + O_IN_BULK, 1)[0] == 0, "O_IN_BULK must return to 0"
     assert h.rec_led() == 0x17, f"Expected green completion LED, got {h.rec_led():#x}"
-    print(f"[ok] 4. Atomic per-chunk Mode-0 Y-SDRAM upload verified (addr={base_addr:#x}, {nsamp} samp + 256 zero guard bit-exact, cmd7 OK)")
+    print(f"[ok] 4. Atomic per-sub-chunk Mode-0 Y-SDRAM upload verified (addr={base_addr:#x}, dma_total={len(h.dma_bytes)}B = 18x516B, peak={ul_peak}, dc={mid_mean:+.1f}, corr={corr:.5f}, fade 0->0, 256 zero guard, cmd7 OK)")
 
     # 5. Verify Core 0 DSP56300 P:$1C53..$1CCF cmd 7 handler
-    ok_dsp, info_dsp = test_core0_cmd7_and_playback(bin_path, h.last_cmd7, mono_expected)
+    ok_dsp, info_dsp = test_core0_cmd7_and_playback(bin_path, h.last_cmd7, uploaded)
     assert ok_dsp, f"Core 0 DSP cmd 7 failed: {info_dsp}"
     print(f"[ok] 5. Core 0 DSP56300 P:$1C53..$1CCF updated X:$1D8D & cleared Y:$002C ({info_dsp})")
 
@@ -753,19 +766,75 @@ def main():
     h.ui_tick(1, 0)
     h.set_ms(20510 + 4 * 428 + 10)
     h.ui_tick(1, 0)
+    h.svc_tick()
     assert h.sd_queue, "Expected async subcmd 10 posted at 140 BPM beat 4"
     assert h.run_sd_worker_step()
+    h.svc_tick()
     h.set_ms(20510 + 4 * 428 + 15)
     h.ui_tick(1, 0)
     assert h.tap_read()[1] == 1, "Expected 140 BPM count-in to start recording at 4*428 ms"
     h.call(DE_RSMP_EVENT, 5, 0, 0, 0)
-    # Drain deferred async close cleanly
-    h.ui_tick(1, 0)
+    # Drain deferred async close cleanly (Main svc_tick owns rsmp_sd_pump)
+    h.svc_tick()
     h.run_sd_worker_step()
-    h.ui_tick(1, 0)
+    h.svc_tick()
     print("[ok] 8. 140 BPM count-in timing (428 ms/beat) & deferred async close verified")
 
-    print("\n[+] ALL 8 RESAMPLER END-TO-END TESTS PASSED!")
+    # 10. Unicorn ARM verification of c_sd_wait_prog_coop on BOTH W* and S* binaries
+    def test_sd_wait_prog_coop(fw_path: Path, label: str):
+        img = fw_path.read_bytes()
+        mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        mu.mem_map(BASE, 0x80000)
+        mu.mem_write(BASE, img)
+        mu.mem_map(0x20000000, 0x50000)
+        sd_obj = 0x20010000
+        stop_addr = 0x0807FE00
+        mu.mem_write(stop_addr, b"\x00\xbf\x00\xbf")
+        state = {"probes": 0, "ready_at": 1, "yields": 0, "delays": []}
+
+        def hook_stub(uc, addr, size, user_data):
+            a = addr & ~1
+            if a == dual_drum.SD_WAIT_PROG_FN:
+                assert uc.reg_read(UC_ARM_REG_R0) == sd_obj
+                assert uc.reg_read(UC_ARM_REG_R1) == 1, "Must probe exactly 1 CMD13 per iteration"
+                state["probes"] += 1
+                ready = 1 if state["probes"] >= state["ready_at"] else 0
+                uc.mem_write(sd_obj + 0x2C, struct.pack("<I", ready << 8))
+                uc.reg_write(UC_ARM_REG_R0, 0 if ready else 1)
+                uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR) | 1)
+            elif a == dual_drum.RTOS_YIELD_FN:
+                state["yields"] += 1
+                uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR) | 1)
+            elif a == dual_drum.RTOS_DELAY_MS_FN:
+                state["delays"].append(uc.reg_read(UC_ARM_REG_R0))
+                uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR) | 1)
+
+        mu.hook_add(UC_HOOK_CODE, hook_stub)
+
+        def call_site(ready_at: int) -> int:
+            state.update(probes=0, ready_at=ready_at, yields=0, delays=[])
+            mu.mem_write(sd_obj, b"\x00" * 0x40)
+            mu.reg_write(UC_ARM_REG_SP, 0x2004F000)
+            mu.reg_write(UC_ARM_REG_R0, sd_obj)
+            mu.reg_write(UC_ARM_REG_R1, 131070)
+            mu.reg_write(UC_ARM_REG_LR, stop_addr | 1)
+            mu.emu_start(dual_drum.SD_WAIT_PROG_SITE | 1, dual_drum.SD_WAIT_PROG_SITE + 4)
+            return mu.reg_read(UC_ARM_REG_R0)
+
+        # (a) Ready on 1st CMD13: returns 0, 0 yields, 0 delays
+        assert call_site(1) == 0 and state["probes"] == 1 and state["yields"] == 0 and state["delays"] == [], state
+        # (b) Busy for 5 probes (ready on 6th): 2 yields then 3 x osDelay_ms(1), returns 0
+        assert call_site(6) == 0 and state["probes"] == 6 and state["yields"] == 2 and state["delays"] == [1, 1, 1], state
+        return label
+
+    for lbl, path in (
+        ("W*", bin_path),
+        ("S*", ROOT / "build/dual_drum/circuittracks-4486-stock-s1-lxr.bin"),
+    ):
+        test_sd_wait_prog_coop(path, lbl)
+    print("[ok] 9. c_sd_wait_prog_coop verified on W* & S* (1st-try ready: 0 yields; 5x busy: 2 yields + 3x osDelay(1))")
+
+    print("\n[+] ALL 9 RESAMPLER END-TO-END TESTS PASSED!")
 
 
 if __name__ == "__main__":

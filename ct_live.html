@@ -244,7 +244,7 @@
   </header>
 
   <div id="iosWarn" class="banner banner-info"></div>
-  <div id="saveBanner" class="banner banner-save">PRESET SAVE ARMED — Tap any pad in Preset View (Pages 1–3) on hardware to save</div>
+  <div id="saveBanner" class="banner banner-save">PRESET SAVE ARMED — Tap any user pad in Preset View (Pages 4–5 for S1, Pages 3–5 for S2) on hardware to save</div>
   <div id="viewBanner" class="banner banner-info"></div>
 
   <section class="hud">
@@ -386,7 +386,7 @@ function warpsKnobMeta(page, k, sh, extSrc, trk) {
   const pbK0 = {
     8:  { l:"Wave",       fmt:v=>fmtPct(v)+" Tri" },
     9:  { l:"Slave Wave", fmt:v=>fmtPct(v)+" Tri" },
-    10: { l:"Chord",      fmt:v=>fmtList(W_CHORDS, Math.min(10, Math.floor(v * 11 / 128))) },
+    10: { l:"Chord",      fmt:v=>fmtList(W_CHORDS, Math.min(10, Math.floor(v * 11 / 127))) },
     11: { l:"Odd / Even", fmt:fmtPct },
     12: { l:"PD Wave",    fmt:v=>fmtPct(v)+" Res" },
     13: { l:"Grains",     fmt:fmtPct }
@@ -410,7 +410,7 @@ function warpsKnobMeta(page, k, sh, extSrc, trk) {
   const pbP2K6 = { 9:"Slave Detune", 12:"Stereo Spread" };
   const specs = {
     "0": [
-      { l:(pbK0[alg]?.l || "Carr Shape"), sl:"Osc1 Drive", s:0, fmt:(pbK0[alg]?.fmt || (v=>v)), sfmt:v=>(1 + (v*3/127)).toFixed(2)+"x" },
+      { l:(pbK0[alg]?.l || "Carr Shape"), sl:"Osc1 Drive", s:0, fmt:(pbK0[alg]?.fmt || (v=>v)), sfmt:v=>(0.75 + (v*2.25/127)).toFixed(2)+"x" },
       { l:"Algorithm", sl:"Bias", s:13, fmt:v=>fmtList(W_ALGOS,v), sfmt:fmtBi64 },
       { l:"Decay / Rel", s:0, fmt:v=>v },
       { l:"Env > Mod", s:0, fmt:fmtBi64 },
@@ -430,7 +430,7 @@ function warpsKnobMeta(page, k, sh, extSrc, trk) {
       { l:"Dry / Wet", s:0, fmt:fmtPct }
     ],
     "2": [
-      { l:"Voice Mode", s:3, fmt:v=>fmtList(W_VMODE,v) },
+      { l:"Voice Mode", s:3, fmt:v=>{ const mv = (alg === 3 || (alg >= 8 && alg !== 9)) ? 3 : 4; return ["Poly " + mv, "Mono", "Legato", "Unison " + mv][Math.max(0, Math.min(3, v))]; } },
       { l:"Glide", s:0, fmt:v=>v===0?"Off":v },
       { l:"LFO Rate", s:0, fmt:v=>v },
       { l:"LFO Wave", s:3, fmt:v=>fmtList(W_LFO_W,v) },

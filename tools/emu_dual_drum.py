@@ -191,6 +191,7 @@ def test_dual_drum_firmware():
         (dual_drum.PRESET_PAD_ENTRY,  "bl",  "Preset View Pad Press"),
         (dual_drum.BTN_PRESS_ENTRY,   "b.w", "Button Press (Save Arm)"),
         (dual_drum.STORAGE_SW_SITE,   "b.w", "Storage Task Ext Hook"),
+        (dual_drum.SD_WAIT_PROG_SITE, "bl",  "SD Card Wait Coop Hook"),
         (dual_drum.PACK_START_DEL,    "bl",  "Components Bank Write Start"),
         (dual_drum.PACK_ITEM_DEL,     "bl",  "Components Bank Delete"),
         (dual_drum.PACK_END_CALL,     "bl",  "Components Bank Write End"),

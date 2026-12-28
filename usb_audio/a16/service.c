@@ -9,7 +9,7 @@ enum { BOOT, WAIT_IDLE, PAUSED, STREAM, STOPPED };
 #else
 enum { DSP_PROBE_DONE=68 };
 #endif
-enum { RUN_ADDR=0x3749u, IDLE_ADDR=0x374au, SR_ADDR=0x374bu, SR_SA=1u<<17 };
+enum { RUN_ADDR=0x3749u, IDLE_ADDR=0x374au, SR_ADDR=0x374bu, GAIN_ADDR=0x374eu, SR_SA=1u<<17 };
 typedef struct {
  Feed feed;
  unsigned epoch,late,last_service_ms,last_service_end_ms,max_service_gap_ms;
@@ -143,6 +143,9 @@ int service(Worker *s){
 #endif
    if(!active)return 0;
    s->epoch=epoch;
+#ifdef TARGET_4486
+   (void)s->command(f->ctx,GAIN_ADDR,0);
+#endif
    if(!s->command(f->ctx,RUN_ADDR,1)){note_fault(&f->engine->ep.g.a.board,DSP_COMMAND);stop_producer(s);return -1;}
    s->phase=STREAM;return 0;
  }
@@ -199,11 +202,11 @@ static int stock_read4486(void *ctx,unsigned address,uint32_t *v){
 static int stock_command(void *ctx,unsigned address,unsigned value){
  (void)ctx;
 #ifdef A17_CAPTURE_TARGET
- if(address!=RUN_ADDR){
-   if(value||!wide_ready_address(address))return 0;
- }else if(value>1)return 0;
+ if(address==RUN_ADDR||address==GAIN_ADDR){
+   if(value>1)return 0;
+ }else if(value||!wide_ready_address(address))return 0;
 #else
- if(!(address==RUN_ADDR&&value<=1)&&!(!value&&wide_ready_address(address)))return 0;
+ if(!((address==RUN_ADDR||address==GAIN_ADDR)&&value<=1)&&!(!value&&wide_ready_address(address)))return 0;
 #endif
  typedef void (*Write)(unsigned,unsigned,unsigned);
  if(address==RUN_ADDR)value|=0x5a6cu;

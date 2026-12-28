@@ -189,6 +189,70 @@ static int compare_payload(Feed *f){
  t->burst=1;
  return 1;
 }
+/* Standalone resampler drain using A36's fast direct36 burst SPI reader so
+   non-USB capture doesn't stall the main loop on 44x stock_read4486 calls.
+   Uses a local CaptureTiming so s->w.timing is never disturbed. */
+static int rsmp_drain_standalone_fast(unsigned max_blocks){
+ RsmpTap *tap=(RsmpTap*)RSMP_TAP_ADDR;
+ if(tap->magic!=RSMP_TAP_MAGIC||tap->req!=1u||!tap->cap_armed)return 0;
+ if((SPI2_4486->cr1&127u)!=0x47u)return 0;
+ CaptureTiming timing;
+ for(unsigned z=0u;z<sizeof(timing);z++)((uint8_t*)&timing)[z]=0u;
+ int use_fast=0;
+#ifdef A18_LOW_OVERHEAD
+ use_fast=(CAPTURE_SYSTICK_RELOAD>=1000u&&capture_spi2_idle());
+#else
+ use_fast=((*(volatile const uint32_t*)0xe0001000u&1u)&&capture_spi2_idle());
+#endif
+ unsigned drained=0u;
+ for(unsigned blk=0u;blk<max_blocks;blk++){
+   unsigned slot=tap->cap_slot;
+   if(slot>=DSP_CAPTURE_SLOTS)return (int)drained;
+   unsigned flag=slot_ready(slot),base=slot_payload(slot);
+   uint32_t v=0u;
+   int ok_flag=0;
+   if(use_fast){
+     timing.fault=0;
+     ok_flag=spi_read4486(&timing,flag,&v);
+   }
+   if(!ok_flag){
+     if(!stock_read4486(0,flag,&v))return (int)drained;
+   }
+   if(v!=1u)break;
+   int16_t pcm[64];
+   int ok_pcm=0;
+   if(use_fast){
+     CaptureSpi bus;
+     bus.mmio=(DspSpiMmio){SPI2_4486,DWT_CYCLES_4486};
+     bus.timing=&timing;
+     bus.period=CAPTURE_SYSTICK_RELOAD+1u;
+     bus.poll.cycle_limit=bus.period/8u;
+     DspWire wire={&bus,spi_capture_begin,BURST_EXCHANGE,spi_capture_end,DSP_WRITE_ADDRESS_4486};
+     uint8_t bytes[129];
+     timing.fault=0;
+     if(read_slot_burst(&wire,slot,bytes)&&decode_burst_pcm(bytes,pcm)){
+       ok_pcm=1;
+     }
+   }
+   if(!ok_pcm){
+     for(unsigned k=0u;k<DSP_PACKED_WORDS-1u;k+=2u){
+       uint32_t a,b;
+       if(!stock_read4486(0,base+k,&a)||!stock_read4486(0,base+k+1u,&b))return (int)drained;
+       unsigned i=(k>>1)*3u;
+       pcm[i]=(int16_t)(a>>8);
+       pcm[i+1u]=(int16_t)(((a&255u)<<8)|(b>>16));
+       pcm[i+2u]=(int16_t)(uint16_t)b;
+     }
+     if(!stock_read4486(0,base+DSP_PACKED_WORDS-1u,&v))return (int)drained;
+     pcm[63]=(int16_t)(v>>8);
+   }
+   (void)stock_ack(0,flag);
+   tap->cap_slot=(slot+1u)%DSP_CAPTURE_SLOTS;
+   rsmp_push_stereo32(pcm);
+   drained++;
+ }
+ return (int)drained;
+}
 #endif
 /* Caller must own zeroed memory and run before peripheral initialization.
    Keep the worker offline until the DSP loader and service are connected. */
@@ -282,7 +346,8 @@ int request_reference(State *s){
 }
 #ifdef TARGET_4486
 static unsigned timing_status4486(const volatile State *s,uint8_t *p){
- CaptureTiming timing={0};
+ CaptureTiming timing;
+ for(unsigned z=0u;z<sizeof(timing);z++)((uint8_t*)&timing)[z]=0u;
  if(s){
    uint32_t mask;
    __asm__ volatile("mrs %0, primask\n\tcpsid i":"=r"(mask)::"memory");
