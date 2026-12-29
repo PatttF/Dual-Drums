@@ -4912,6 +4912,19 @@ def test_v52182_audit_fixes(labels: dict[str, int]) -> None:
     run(mu, de_pack_comp, SENTINEL, {UC_ARM_REG_R0: 2, UC_ARM_REG_R1: CTX, UC_ARM_REG_LR: SENTINEL | 1})
     check(rbyte(mu, syms["pack_scanned"]) == 0, "de_pack_components(op=2) clears pack_scanned")
 
+    # 29c. v5.2.183: de_telemetry_poll packs live 4-bit Warps algo into pkt[13] bits 2..5 even on Page -1
+    SYX = 0x2004F200
+    msg_alg = bytes([0xF0, 0x7D, 0x57, 0x4C, 0x02, 0, 2, 0, 1, 12, 0, 0xF7]) # trk=0, pg=0, kb=1 -> ALGO 12
+    msg_pg = bytes([0xF0, 0x7D, 0x57, 0x4C, 0x03, 0, 1, 0, 0xF7])             # trk=0, pg=-1 (pg2=1)
+    msg_em = bytes([0xF0, 0x7D, 0x57, 0x4C, 0x02, 0, 1, 0, 1, 1, 0, 0xF7])    # ext_role=1
+    for m in (msg_alg, msg_pg, msg_em):
+        mu.mem_write(SYX, m)
+        run(mu, dual_drum.DE_TELEM_RX, SENTINEL, {UC_ARM_REG_R0: SYX, UC_ARM_REG_R1: len(m), UC_ARM_REG_LR: SENTINEL | 1})
+    run(mu, dual_drum.DE_TELEM_POLL, SENTINEL, {UC_ARM_REG_R0: SYX, UC_ARM_REG_R1: 1, UC_ARM_REG_LR: SENTINEL | 1})
+    pkt13 = rbyte(mu, SYX + 13)
+    check(((pkt13 >> 2) & 15) == 12 and (pkt13 & 3) == 1 and pkt13 < 0x80,
+          f"Telemetry pkt[13] packs live Warps algo=12 & ext_mode=1 on Page -1 (got {pkt13:#04x})")
+
 
 if __name__ == "__main__":
     import json

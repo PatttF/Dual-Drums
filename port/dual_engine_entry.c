@@ -2546,7 +2546,7 @@ uint32_t de_telemetry_poll(uint8_t *out_syx, uint32_t force)
     pkt[10] = s1_pre & 127u;
     pkt[11] = s2_pre & 127u;
     pkt[12] = ext_src & 15u;
-    pkt[13] = ext_mode & 3u;
+    pkt[13] = (uint8_t)((ext_mode & 3u) | (STOCK_S1_MODE ? 0u : ((warps_get_knob_raw(0, 1u, 0u) & 15u) << 2)));
     pkt[14] = shift & 1u;
     pkt[15] = (uint8_t)((psave_arm & 1u)
                       | (((s1_pre >> 7) & 1u) << 1)

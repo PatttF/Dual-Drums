@@ -1,4 +1,4 @@
-# Novation Circuit Tracks — Native DSP56300 Dual Engine Mod (`v5.2.182` / `W3676` + `S8028`)
+# Novation Circuit Tracks — Native DSP56300 Dual Engine Mod (`v5.2.183` / `W0FFB` + `SE0A4`)
 
 Custom firmware modification for **Novation Circuit Tracks** (`1.2.1 build 4486`) that ships **two selectable builds** in [`ct_uploader.html`](ct_uploader.html) while keeping stock **PCM Drums 1–4**, **MIDI Tracks 1–2**, **sequences**, **Master FX**, and sample data intact. User synth records live in unused patch-bank padding inside the current native pack:
 
@@ -27,7 +27,7 @@ Custom firmware modification for **Novation Circuit Tracks** (`1.2.1 build 4486`
 ## Quick Start (Patch & Flash in Browser)
 
 1. **Download stock firmware**: Grab [`circuittracks-firmware-4486.syx`](https://components.novationmusic.com/api/v2/firmwares/168/file) (`432,961 bytes`, SHA-256 `bd2d294bafa88fdec7ae1f5fcaaa13158323969c5a40f83405a72e4ad329a0bd`) from Novation Components.
-2. **Patch locally**: Open [`ct_uploader.html`](ct_uploader.html) in Google Chrome or Microsoft Edge (Web MIDI enabled), select `circuittracks-firmware-4486.syx`, choose either **v5.2.182 [`W3676`] Warps Parasites + 16-Pad LXR-02 + USB Audio** *(recommended)* or **v5.2.182 [`S8028`] Stock Synth 1 + 16-Pad LXR-02 + USB Audio** (or **`STOCK`** to restore official `1.2.1`), and optionally save a personal patched `.syx` backup.
+2. **Patch locally**: Open [`ct_uploader.html`](ct_uploader.html) in Google Chrome or Microsoft Edge (Web MIDI enabled), select `circuittracks-firmware-4486.syx`, choose either **v5.2.183 [`W0FFB`] Warps Parasites + 16-Pad LXR-02 + USB Audio** *(recommended)* or **v5.2.183 [`SE0A4`] Stock Synth 1 + 16-Pad LXR-02 + USB Audio** (or **`STOCK`** to restore official `1.2.1`), and optionally save a personal patched `.syx` backup.
 3. **Enter bootloader & flash**: Power on Circuit Tracks while holding **Scales + Preset + Note**, connect USB, and click **Flash** in `ct_uploader.html`.
 4. **Live companion (optional)**: Open [`ct_live.html`](ct_live.html) over USB-MIDI (SysEx enabled) to inspect active presets, pages, selected LXR-02 pad, Warps external routing, and all 8 staggered encoders live.
 
@@ -56,7 +56,7 @@ Custom firmware modification for **Novation Circuit Tracks** (`1.2.1 build 4486`
   - **Pad 28 (Red)** — **Tape Stop** (`400 ms` vinyl brake to silence; release slams back to beat-locked live mix)
   - **Pad 29 (Orange)** — **Resonant Filter Sweep** (stereo Cytomic ZDF HP12 riser `41 Hz → 2.8 kHz`)
   - **Pad 30 (Green)** — **Chopper Gate 1/16** (tempo-synced `1/16` 50% duty slicer with click-free edges; hardware `LA-1` `Tcc` hazard, `mpysu`, and 6-bit `and` opcodes fixed in `v5.2.137`)
-  - **Pad 31 (Yellow)** — **Dub Echo Throw**: on **Warps (`W3676`)**, a built-in tempo-synced **dotted-1/8 tape dub echo** (24 kHz mono SDRAM line `X:$74000..$77FFF`, 682.67 ms, warm LP+HP damped feedback, click-free send ramp; hold to throw hits in, release to trail off naturally). On **Stock Synth 1 (`S8028`)**, a **Stock Delay Send Throw** that pushes all 8 tracks' Delay sends into Circuit Tracks' own stock Delay while held/latched and restores each track's live send on release.
+  - **Pad 31 (Yellow)** — **Dub Echo Throw**: on **Warps (`W0FFB`)**, a built-in tempo-synced **dotted-1/8 tape dub echo** (24 kHz mono SDRAM line `X:$74000..$77FFF`, 682.67 ms, warm LP+HP damped feedback, click-free send ramp; hold to throw hits in, release to trail off naturally). On **Stock Synth 1 (`SE0A4`)**, a **Stock Delay Send Throw** that pushes all 8 tracks' Delay sends into Circuit Tracks' own stock Delay while held/latched and restores each track's live send on release.
 - **Momentary, Shift-Latch & Stacking**: Press and hold for momentary drop-in (`Bright White`), or hold **Shift + Pad** to latch (pulsing bright color — persists when switching views; tap without Shift to unlatch). Time FX (`25..28`) chain directly in series into Filter Sweep (`29`) → Gate (`30`) → Dub Echo Throw (`31`); leaving FX View auto-releases held momentary pads cleanly while keeping latched pads active.
 
 ### Stock Drums 1–4 — Per-Pad Controls (`4×64`) & On-Device Master Audio Resampling
@@ -68,6 +68,7 @@ Custom firmware modification for **Novation Circuit Tracks** (`1.2.1 build 4486`
   - **`Clear + Pad`**: on a resampled bottom sample pad in Normal Drum 1–4 view, reverts it to the original pack sample (white pad flash).
 
 ### Hardware Integration, Saving & Telemetry
+- **Live Monitor & Telemetry Fixes (`v5.2.183`)**: Packs the live 4-bit Warps algorithm into `pkt[13]` bits `2..5` so `ct_live.html` stays accurate on Pages `-1`, `+1`, and `+2`, consumes DSP Probe readback across all views without corrupting Knob 8, refreshes Plaits/Braids labels live while dragging K2, and updates port connection status/sync on manual `inSel`/`outSel` changes.
 - **Audit Hardening (`v5.2.182`)**: Fixes LXR-02 `LP 24` (`F_LP2`) stage-2 `+6 dB` passband boost (`L_SH_C = $080000` unity gain), extends LXR sidecar user kit slots `96–159` through `lxr_set_kit_slot`, `lxr_deserialize_full_kit`, and `WL51` project save/load (`tail1000[59]` bit 7), invalidates `pack_scanned` after Components pack writes/deletes, aborts resampler uploads cleanly with red error flash on mid-upload SD read error or `cmd7` timeout, fixes the 15-byte bootloader pull-request decoder (`nib(s)`), and fixes the `#elif defined(AUDIO_PACE30)` typo in `usb_audio/a17/target.c`.
 - **Audit Hardening (`v5.2.181`)**: Fixes Preset Save/Delete flash & clean swallow (`ppe_save` -> `ppe_flash` -> `ppe_oob`), aborts `pack_save_slot` on bank read failure instead of writing `0xFF`, bounds-checks `O_PREV_EXTSRC` in `c_extsrc_dirty_sync`, clears LXR drum mutes on Project Load/New, stops USB Audio streaming cleanly before standalone resampler arming, adds MSB bits for Page 5 (`128..159`) presets/kits in telemetry, fixes `lxr_set_knob_raw` Factory Kit A reload from User Kits, makes DSP Probe SysEx strictly 7-bit MIDI-legal, fixes the missing Thumb bit on `DSP_READ_X_ADDR` (`0x08029345u`), and fixes legacy sidecar delete gap-fill offset.
 - **Plaits/Braids Live FX Overhaul (`v5.2.178`, `WFFB2`)**: Rewrites `w_algo_pb_ext` into true stereo FX writing directly to `Y_SHP_L/R` (preserving external `Dry/Wet = 0%` passthrough across both roles and Open/Keyed), adds a Voice-3 Open-FX drone with smooth `25% -> 0%` release crossfade (zero bleed on silent ext or held chords), makes Role 0 a **Ring/AM Modulator** (+6 dB makeup) and Role 1 a **Modulated Wavefolder**, raises `w_poly_ext` `+6 dB`, skips `W_OSC2_MIX` external scaling on `ALGO 8..13`, applies Mid/Side width to processed output, and compacts 64-word stereo loops in `warps_dsp.py` (freeing `51 w` in Core 0 P-RAM).
@@ -121,18 +122,18 @@ See [`manual.html`](manual.html) for complete per-page knob tables, shifted func
 
 ---
 
-## Verified Build Metadata (`v5.2.182`, Markers `W3676` / `S8028`)
+## Verified Build Metadata (`v5.2.183`, Markers `W0FFB` / `SE0A4`)
 
-| Metric | Warps Dual Engine (`W3676`, Recommended) | Stock Synth 1 + LXR-02 (`S8028`) |
+| Metric | Warps Dual Engine (`W0FFB`, Recommended) | Stock Synth 1 + LXR-02 (`SE0A4`) |
 | :--- | :--- | :--- |
 | **Base Firmware** | Official Novation Circuit Tracks `1.2.1 (build 4486)` | Official Novation Circuit Tracks `1.2.1 (build 4486)` |
-| **Patched `.bin` (Local)** | `444,300 B` (`0x6c78c`, end `0x0807C78C`) · CRC32 `0xe7e896df` | `436,456 B` (`0x6a8e8`, end `0x0807A8E8`) · CRC32 `0xa8f917bf` |
-| **Patched `.bin` SHA-256** | `f2e80fbddd79cbb2b0a057db2219eff0783626b2c396e1edb96f76f36882a9e5` | `1a53713614b9feb25f1006beaabac2f53d55dc2ea1ab8c361f8289f22dfda660` |
-| **Patched `.syx` (Local)** | `610,985 B` (`circuittracks-4486-WARPS-LXR-NATIVE.syx`) | `600,205 B` (`circuittracks-4486-STOCK-S1-LXR.syx`) |
-| **Patched `.syx` SHA-256** | `85bd14a5f61e246deacb358f670c0fd58e7ad8318da9d3be7406998c0a9338e6` | `5dce7481bef3da700e3fe45dcfa09e4e5c7f64329c119a23b907a7bdb92026ec` |
+| **Patched `.bin` (Local)** | `444,324 B` (`0x6c7a4`, end `0x0807C7A4`) · CRC32 `0x30668219` | `436,480 B` (`0x6a900`, end `0x0807A900`) · CRC32 `0x8c5d370b` |
+| **Patched `.bin` SHA-256** | `5cc85e53ee7bc8e61d443f4013df4a9250859171d3fe8054345636c8ca257e35` | `a351cd8db9e2e40b779d44d07165474f98e9a17e2091e665ba91eb81067b887f` |
+| **Patched `.syx` (Local)** | `611,029 B` (`circuittracks-4486-WARPS-LXR-NATIVE.syx`) | `600,205 B` (`circuittracks-4486-STOCK-S1-LXR.syx`) |
+| **Patched `.syx` SHA-256** | `cab447b7ff3d40aa942aa36eba5c6497055315b55c694107b73ec84fb55df3b2` | `f6584143c6b1e87526d5062d9cfc33db29952a70cb08d454be3d14d0625a6b6b` |
 | **Core 0 DSP56300 Footprint** | Warps + 6 Plaits/Braids `3,322 w` + LXR `1,674 w` + Perf FX `815 w` + Drum SE `76 w` + USB Audio `354 w` = `16,333 / 16,384 w` (`51 w` free; `P:$22A3..$25D1`, Dub Echo `X:$74000..$77FFF`, LP24 `X:$36E0..$36EB`, USB capture `X:$3740..$3B43` & `X:$3C10..$3CEB`) | Stock S1 (`0 w`) + LXR `1,674 w` + Perf FX `684 w` + Drum SE `76 w` + USB Audio `354 w` = `13,665 / 16,384 w` (`2,719 w` free; Nova wavetables `X:$72000..$7BBFF` untouched) |
-| **STM32 Flash Layout** | USB Audio A36 `19,677 B` (`0x080101F0`) · ARM Hooks `4,094 B` (`0x0805D000`) · C Engine `71,532 B` (`0x0805E000`, `.data = 0 B`, `.bss = 30,916 B`) · end `0x0807C78C` (`13,940 B` free before `0x0807FE00`) | USB Audio A36 `19,677 B` (`0x080101F0`) · ARM Hooks `3,970 B` (`0x0805D000`) · C Engine `71,532 B` (`0x0805E000`, `.data = 0 B`, `.bss = 30,916 B`) · end `0x0807A8E8` (`21,784 B` free before `0x0807FE00`) |
-| **Legal Patcher (`ct_uploader.html`)** | `copy=313,929 B`, `fill=13,146 B`, `add=117,225 B`, `leaks8=0`, `unchanged_stock=0`, `unchanged_dsp=0` | `copy=315,874 B`, `fill=13,272 B`, `add=107,310 B`, `leaks8=0`, `unchanged_stock=0`, `unchanged_dsp=0` |
+| **STM32 Flash Layout** | USB Audio A36 `19,677 B` (`0x080101F0`) · ARM Hooks `4,094 B` (`0x0805D000`) · C Engine `71,556 B` (`0x0805E000`, `.data = 0 B`, `.bss = 30,916 B`) · end `0x0807C7A4` (`13,916 B` free before `0x0807FE00`) | USB Audio A36 `19,677 B` (`0x080101F0`) · ARM Hooks `3,970 B` (`0x0805D000`) · C Engine `71,556 B` (`0x0805E000`, `.data = 0 B`, `.bss = 30,916 B`) · end `0x0807A900` (`21,760 B` free before `0x0807FE00`) |
+| **Legal Patcher (`ct_uploader.html`)** | `copy=313,929 B`, `fill=13,146 B`, `add=117,249 B`, `leaks8=0`, `unchanged_stock=0`, `unchanged_dsp=0` | `copy=315,874 B`, `fill=13,272 B`, `add=107,334 B`, `leaks8=0`, `unchanged_stock=0`, `unchanged_dsp=0` |
 
 ---
 

@@ -227,7 +227,7 @@
   <header class="topbar">
     <div class="brand">
       <span id="connDot" class="dot"></span>
-      <h1>CT Live Monitor <span style="color:var(--muted);font-weight:500">v5.2.182</span></h1>
+      <h1>CT Live Monitor <span style="color:var(--muted);font-weight:500">v5.2.183</span></h1>
       <span id="connTxt" style="font-size:12px;color:var(--dim)">Disconnected</span>
     </div>
     <div class="conn-row">
@@ -310,7 +310,7 @@
   </section>
 
   <footer>
-    Novation Circuit Tracks v5.2.182 USB-MIDI Live Telemetry ·
+    Novation Circuit Tracks v5.2.183 USB-MIDI Live Telemetry ·
     <a href="index.html">Home</a> ·
     <a href="manual.html">Mod Manual</a> ·
     <a href="ct_uploader.html">Firmware Patcher</a> ·
@@ -760,7 +760,8 @@ function attachKnobDrag(card, k) {
       if (trk === 0 && !st.stockS1 && pg === 0 && k === 1) st.s1Algo = nv & 15;
     }
     st.txStamp[k] = now;
-    renderKnob(k);
+    if (trk === 0 && !st.stockS1 && pg === 0 && k === 1) render();
+    else renderKnob(k);
     if (now - lastSent > 28) {
       lastSent = now;
       sendKnob(trk, pg, st.s2Vc, k, nv, sh);
@@ -928,7 +929,7 @@ function render() {
     el("sdBadge").className = "badge badge-cyan";
     extPill.style.display = "inline-block";
     extPill.textContent = `Macros 1–8 · Ch ${st.s1Ch + 1} CC 80–87`;
-    pr.innerHTML = `<span class="badge badge-cyan">Stock Synth 1 (S8028 detected) · Macros 1–8 · Bidirectional Ch ${st.s1Ch + 1} CC 80–87</span>`;
+    pr.innerHTML = `<span class="badge badge-cyan">Stock Synth 1 (SE0A4 detected) · Macros 1–8 · Bidirectional Ch ${st.s1Ch + 1} CC 80–87</span>`;
   } else {
     hitBtn.style.display = "none";
     el("chassisLegend").textContent = "Top Row: K2 · K4 · K6 · K8   |   Bottom Row: K1 · K3 · K5 · K7";
@@ -1120,7 +1121,7 @@ function probeRead() {
       st.probeWait = null;
       if (!st.probePending) return;
       st.probePending = false;
-      probeLog("R " + st.probeAddr + " — no packet in 2 s. Select a Drum track view (Drum 1–4) on the hardware; if the SE badge shows ✗ the device may be on older firmware.");
+      probeLog("R " + st.probeAddr + " — no packet in 2 s; check connection / firmware version.");
     }, 2000);
   };
   const gap = 120 - (performance.now() - st.probeWriteAt);
@@ -1188,6 +1189,19 @@ function onMidiMsg(ev) {
     }
   }
   const now = performance.now();
+  // DSP probe readback (cmd 0x08): de_telemetry_poll always packs the 16-bit
+  // result into pkt[24]/pkt[32] and pkt[15] bits 3..4 regardless of active view.
+  let probeConsumed = false;
+  if (st.probePending) {
+    st.probePending = false;
+    probeConsumed = true;
+    if (st.probeWait) { clearTimeout(st.probeWait); st.probeWait = null; }
+    const res = (d[24] & 127) | ((d[32] & 127) << 7) | (((d[15] >> 3) & 3) << 14);
+    probeLog("R " + st.probeAddr + " → 0x" + res.toString(16).toUpperCase().padStart(4, "0"), true);
+  }
+  if (!st.stockS1 && !(st.qTrk === 0 && st.s1Pg === 0 && now - st.txStamp[1] <= 180)) {
+    st.s1Algo = (d[13] >> 2) & 15;
+  }
   if (st.qTrk >= 4 && st.qTrk <= 7) {
     const di = st.qTrk - 4;
     const dp = di ^ 1;
@@ -1204,18 +1218,7 @@ function onMidiMsg(ev) {
       if (now - st.drumTxStamp[di][j] > 180) st.drumRaw[di][j] = d[17 + j] & 127;
       if (now - st.drumTxStamp[dp][j] > 180) st.drumRaw[dp][j] = d[25 + j] & 127;
     }
-    // DSP probe readback: while a cmd 0x08 read is in flight, this packet's
-    // pkt[24]/pkt[32] carry the 16-bit Core 0 result instead of SE echo —
-    // consume it here and skip the SE mirroring for this packet so the
-    // Sample Start/End knobs don't flicker to probe bytes.
-    let probeConsumed = false;
-    if (st.probePending) {
-      st.probePending = false;
-      probeConsumed = true;
-      if (st.probeWait) { clearTimeout(st.probeWait); st.probeWait = null; }
-      const res = (d[24] & 127) | ((d[32] & 127) << 7) | (((d[15] >> 3) & 3) << 14);
-      probeLog("R " + st.probeAddr + " → 0x" + res.toString(16).toUpperCase().padStart(4, "0"), true);
-    } else if (now - st.drumTxStampSE[di][0] > 180) {
+    if (!probeConsumed && now - st.drumTxStampSE[di][0] > 180) {
       st.drumSE[di][0] = d[24] & 127;
     }
     if (!probeConsumed && now - st.drumTxStampSE[di][1] > 180) {
@@ -1232,12 +1235,12 @@ function onMidiMsg(ev) {
     updateSeLink();
   } else {
     for (let k = 0; k < 8; k++) {
+      if (probeConsumed && k === 7) continue;
       if (now - st.txStamp[k] > 180) {
         st.raw[k] = d[17 + k] & 127;
         st.shRaw[k] = d[25 + k] & 127;
       }
     }
-    if (!st.stockS1 && st.qTrk === 0 && st.s1Pg === 0) st.s1Algo = st.raw[1] & 15;
   }
   render();
 }
@@ -1330,16 +1333,21 @@ el("tabD1").addEventListener("click", () => selectWebTrack(4));
 el("tabD2").addEventListener("click", () => selectWebTrack(5));
 el("tabD3").addEventListener("click", () => selectWebTrack(6));
 el("tabD4").addEventListener("click", () => selectWebTrack(7));
+function syncPortStatus() {
+  st.connected = !!(inPort && outPort);
+  el("connDot").className = "dot " + (st.connected ? "ok" : "warn");
+  el("connTxt").textContent = st.connected ? outPort.name : "Select Circuit Tracks MIDI port";
+  if (st.connected) sendSyncReq();
+}
 el("inSel").addEventListener("change", () => {
   if (inPort) inPort.onmidimessage = null;
   inPort = midi.inputs.get(el("inSel").value) || null;
   if (inPort) inPort.onmidimessage = onMidiMsg;
-  st.connected = !!(inPort && outPort);
+  syncPortStatus();
 });
 el("outSel").addEventListener("change", () => {
   outPort = midi.outputs.get(el("outSel").value) || null;
-  st.connected = !!(inPort && outPort);
-  if (st.connected) sendSyncReq();
+  syncPortStatus();
 });
 
 el("btnProbeToggle").addEventListener("click", () => {
