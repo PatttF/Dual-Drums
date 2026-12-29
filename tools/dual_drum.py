@@ -1,4 +1,4 @@
-"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.187 (dual_drum.py).
+"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.188 (dual_drum.py).
 
 Synth 1 Engine: Native DSP56300 Mutable Instruments Warps (Parasites Firmware) + ZDF Filter
                 (14 engines (8 Warps + 6 Plaits/Braids), 4-voice + Mono/Legato/Unison4, 96 factory presets, 10-source Audio Input Matrix).

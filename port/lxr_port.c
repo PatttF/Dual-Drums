@@ -2250,11 +2250,23 @@ uint32_t lxr_serialize_full_kit(uint8_t *dst)
 
 void lxr_deserialize_full_kit(const uint8_t *src, uint8_t slot)
 {
+    uint32_t i;
+    for (i = 0u; i < NVOICE; i++) slot_choke[i] = 1u;
+    for (i = 0u; i < NPAD; i++) {
+        pad_vc[i].aeg.state = EG_STOPPED;
+        pad_vc[i].aeg.value = 0;
+        pad_vc[i].aeg.hold = 0;
+        pad_vc[i].choking = 0u;
+        pad_vc[i].lfo.rnd = 32768;
+        pad_vc[i].lfo.phase = 0x40000000u;
+    }
+    memset(bank_mod_touched, 0, sizeof(bank_mod_touched));
+
     lxr_cur_slot = (slot < 160u) ? slot : 0u;
     kit_a = (src[1] < FACTORY_NKITS) ? src[1] : 0u;
     kit_b = (src[2] < FACTORY_NKITS) ? src[2] : 1u;
     morph_amt = src[3];
-    lxr_load_kit_b(kit_b);
+    unpack_16pad_kit(kit_b, bank_morph[0], bank_morph[1], bank_morph[2], 0);
     memcpy(bank_par, src + 4u, sizeof(bank_par));
     bank_par[1][PAR_VOICE_DECIMATION_ALL] = bank_par[2][PAR_VOICE_DECIMATION_ALL] = bank_par[0][PAR_VOICE_DECIMATION_ALL];
     snd_refresh_all();

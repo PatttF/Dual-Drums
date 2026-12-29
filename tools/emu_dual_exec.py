@@ -5044,6 +5044,84 @@ def test_v52184_audit_fixes(labels: dict[str, int]):
           "c_proj_new resets O_S1_OCT_POS to 2")
 
 
+def test_v52188_audit_fixes(labels: dict[str, int]):
+    import subprocess
+    print("\n=== 31. v5.2.188 Audit Fixes (LXR 96-159 Save Fallback, LX51 Collision, Kit Choke) ===")
+    sym_out = subprocess.check_output(
+        ["arm-none-eabi-nm", str(ROOT / "port/build/dual_engine.elf")], text=True
+    )
+    syms = {}
+    for line in sym_out.splitlines():
+        parts = line.split()
+        if len(parts) == 3:
+            syms[parts[2]] = int(parts[0], 16)
+
+    mu = make_mu()
+    pack_files = attach_pack_api(mu, current_pack=1)
+    # Fake STORAGE_WORKER and WORKER_POST hook
+    STORAGE_WORKER_PTR = 0x20006794
+    WORKER_POST = 0x08022A46
+    mu.mem_write(STORAGE_WORKER_PTR, (0x20044000).to_bytes(4, "little"))
+    mu.mem_write(WORKER_POST, b"\x70\x47\x00\xbf")
+    posts: list[tuple[int, int]] = []
+
+    def _wp_hook(uc: Uc, addr: int, size: int, user_data):
+        req_ptr = uc.reg_read(UC_ARM_REG_R1)
+        _, subcmd, arg1 = struct.unpack("<III", uc.mem_read(req_ptr, 12))
+        posts.append((subcmd, arg1))
+        uc.reg_write(UC_ARM_REG_R0, 0)
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR) | 1)
+
+    mu.hook_add(UC_HOOK_CODE, _wp_hook, begin=WORKER_POST, end=WORKER_POST)
+    run(mu, labels["ensure_init"], SENTINEL, {UC_ARM_REG_LR: SENTINEL | 1})
+
+    # 31a-i: LXR-02 user kit slot 105 (96..159) with active pack falls back to SD sidecar (subcmd 3, slot 105)
+    posts.clear()
+    run(mu, dual_drum.DE_SD_OP, SENTINEL, {
+        UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 1, UC_ARM_REG_R2: 105, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(mu.reg_read(UC_ARM_REG_R0) == 0 and posts == [(3, 105)],
+          f"LXR slot 105 save with active pack falls back to SD sidecar (rc={mu.reg_read(UC_ARM_REG_R0)}, posts={posts})")
+
+    # 31a-ii: Bank 4 row 0 holds 'LX51' -> Warps slot 128 save falls back to SD sidecar (subcmd 1, slot 128)
+    b4 = bytearray(b"\xFF" * 4096)
+    b4[340:344] = b"LX51"
+    pack_files[(1, 4)] = b4
+    posts.clear()
+    run(mu, dual_drum.DE_SD_OP, SENTINEL, {
+        UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 128, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(mu.reg_read(UC_ARM_REG_R0) == 0 and posts == [(1, 128)] and bytes(pack_files[(1, 4)][340:344]) == b"LX51",
+          f"Warps slot 128 falls back to SD sidecar on bank 4 LX51 collision (rc={mu.reg_read(UC_ARM_REG_R0)}, posts={posts})")
+
+    # 31a-iii: Bank 5 row 2 holds raw 'LX\x00\x00' (NOT row 0 LX51) -> Warps slot 136 saves into pack bank 5 row 0
+    b5 = bytearray(b"\xFF" * 4096)
+    b5[2 * 512 + 340:2 * 512 + 344] = b"LX\x00\x00"
+    pack_files[(1, 5)] = b5
+    posts.clear()
+    run(mu, dual_drum.DE_SD_OP, SENTINEL, {
+        UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 136, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(mu.reg_read(UC_ARM_REG_R0) == 0 and posts == [] and bytes(pack_files[(1, 5)][340:344]) == b"WP51",
+          f"Bank 5 row 2 stray 'LX' does not cause false Warps collision (rc={mu.reg_read(UC_ARM_REG_R0)}, posts={posts})")
+
+    # 31b: lxr_deserialize_full_kit chokes active voices (slot_choke=1) & clears bank_mod_touched
+    KITBUF = 0x2004F000
+    lxr_ser_full = syms["lxr_serialize_full_kit"] | 1
+    lxr_deser_full = syms["lxr_deserialize_full_kit"] | 1
+    run(mu, dual_drum.DE_NOTE, SENTINEL, {
+        UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 36, UC_ARM_REG_R2: 120, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    run(mu, lxr_ser_full, SENTINEL, {UC_ARM_REG_R0: KITBUF, UC_ARM_REG_LR: SENTINEL | 1})
+    mu.mem_write(syms["bank_mod_touched"], (0x1234).to_bytes(4, "little"))
+    mu.mem_write(syms["slot_choke"], bytes(6))
+    run(mu, lxr_deser_full, SENTINEL, {UC_ARM_REG_R0: KITBUF, UC_ARM_REG_R1: 105, UC_ARM_REG_LR: SENTINEL | 1})
+    chokes = list(mu.mem_read(syms["slot_choke"], 6))
+    bmt = rword(mu, syms["bank_mod_touched"])
+    check(chokes == [1, 1, 1, 1, 1, 1] and bmt == 0,
+          f"lxr_deserialize_full_kit chokes all 6 slots & clears bank_mod_touched (chokes={chokes}, bmt={bmt:#x})")
+
+
 if __name__ == "__main__":
     import json
     man_patches = json.loads((ROOT / "build/dual_drum/manifest.json").read_text())["report"]["arm_patches"]
@@ -5079,6 +5157,7 @@ if __name__ == "__main__":
     test_v52179_audit_fixes(labels)
     test_v52182_audit_fixes(labels)
     test_v52184_audit_fixes(labels)
+    test_v52188_audit_fixes(labels)
     print(f"\n{'[+] ALL UNICORN EXEC & NATIVE DSP56300 AUDIO TESTS PASSED' if FAIL == 0 else f'[-] {FAIL} FAILURES'} "
           f"({PASS} ok)\n")
     sys.exit(1 if FAIL else 0)

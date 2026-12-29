@@ -302,6 +302,7 @@ static volatile uint8_t  rsmp_dsp_next_cmd;
 static void rsmp_ov_clear_all(uint32_t mark_dirty);
 static void rsmp_sync_drum_dsp(uint32_t d);
 static void rsmp_flush_pad_params(uint32_t d);
+static void rsmp_reapply_after_proj_load(void);
 
 static void rsmp_reset_all(void)
 {
@@ -1445,6 +1446,7 @@ void de_project_load(const uint8_t *tail1000)
     drum_se_dirty = 1u;
     drum_pad_reset_all();
     rsmp_ov_dirty = 0x0Fu;
+    rsmp_par_push_mask = 0u;
     auto_map_reset();
     if (!STOCK_S1_MODE) warps_reset_perf_state();
     if (tail1000 && tail1000[0] == 'W' && tail1000[1] == 'L' && tail1000[2] == '5' && tail1000[3] == '1') {
@@ -1510,8 +1512,7 @@ void de_project_load(const uint8_t *tail1000)
                 if (s < 160u) lxr_set_kit_slot(s);
             }
             lxr_dirty = 1u;
-            for (d = 0u; d < 4u; d++)
-                drum_pad_switch(d, (uint32_t)stock_drum_get(7u * d) & 63u);
+            rsmp_reapply_after_proj_load();
             telem_force = 1u;
             return;
         }
@@ -1522,6 +1523,7 @@ void de_project_load(const uint8_t *tail1000)
     }
     lxr_load_kit(0u);
     lxr_dirty = 1u;
+    rsmp_reapply_after_proj_load();
     telem_force = 1u;
 }
 
@@ -1716,13 +1718,13 @@ static int pack_bank_collides(uint8_t bank, uint8_t saving_lxr)
 {
     uint32_t row;
     if (bank < PACK_LXR_BANK_FIRST || bank >= PACK_WARPS_BANKS) return 0;
+    if (!saving_lxr) {
+        const uint8_t *pad0 = pack_bank + PACK_PAD_OFFSET;
+        return (pad0[0] == 'L' && pad0[1] == 'X' && pad0[2] == '5' && pad0[3] == '1') ? 1 : 0;
+    }
     for (row = 0u; row < 7u; row++) {
         const uint8_t *pad = pack_bank + row * PACK_PATCH_STRIDE + PACK_PAD_OFFSET;
-        if (saving_lxr) {
-            if (rec_valid(pad, 'W', 'P', 52u)) return 1;
-        } else if (pad[0] == 'L' && pad[1] == 'X') {
-            return 1;
-        }
+        if (rec_valid(pad, 'W', 'P', 52u)) return 1;
     }
     return 0;
 }
@@ -1752,7 +1754,8 @@ static int pack_save_slot(uint32_t track, uint32_t slot)
             /* Existing bank failed to read — abort to avoid wiping stock patches. */
             return 2;
         }
-        if (pack_bank_collides(bank, 0u)) return 5;
+        if (pack_bank_collides(bank, 0u))
+            return (post_storage_op(1u, slot) == 0u) ? 0 : 5;
         warps_get_state(sd_rec + 8u);
         sd_rec[8] = (uint8_t)slot;
         crc = crc16_ccitt(sd_rec + 8u, 52u);
@@ -1765,13 +1768,16 @@ static int pack_save_slot(uint32_t track, uint32_t slot)
         return 0;
     }
 
-    if (slot < PACK_LXR_FIRST || slot >= PACK_LXR_FIRST + PACK_LXR_BANKS) return 1;
+    if (slot < PACK_LXR_FIRST || slot >= 160u) return 1;
+    if (slot >= PACK_LXR_FIRST + PACK_LXR_BANKS)
+        return (post_storage_op(3u, slot) == 0u) ? 0 : 1;
     bank = (uint8_t)(PACK_LXR_BANK_FIRST + slot - PACK_LXR_FIRST);
     if (!pack_read_bank(pack_id, bank, &size)) {
         /* Existing bank failed to read — abort to avoid wiping stock patches. */
         return 2;
     }
-    if (pack_bank_collides(bank, 1u)) return 5;
+    if (pack_bank_collides(bank, 1u))
+        return (post_storage_op(3u, slot) == 0u) ? 0 : 5;
     memset(sd_rec, 0xFF, sizeof(sd_rec));
     {
         uint32_t klen = lxr_serialize_full_kit(sd_rec + 8u);
@@ -2917,6 +2923,46 @@ static void rsmp_flush_pad_params(uint32_t d)
     telem_force = 1u;
 }
 
+static void rsmp_reapply_after_proj_load(void)
+{
+    uint32_t d, s;
+    for (d = 0u; d < 4u; d++)
+        drum_pad_switch(d, (uint32_t)stock_drum_get(7u * d) & 63u);
+    for (d = 0u; d < 4u; d++) {
+        for (s = 0u; s < 64u; s++) {
+            uint8_t idx = rsmp_slot_idx[d][s];
+            uint8_t *p;
+            if (idx == 0u || idx > RSMP_POOL_MAX) continue;
+            p = RSMP_POOL[idx - 1u];
+            if ((p[3] | p[4] | p[5]) == 0u) continue;
+            if (!drum_pad_is_mod(d, s)) {
+                uint8_t *dp = DRUM_PAD_PAR[d][s];
+                p[6] = dp[1] & 127u;
+                p[7] = dp[2] & 127u;
+                p[8] = dp[5] & 127u;
+                p[9] = dp[6] & 127u;
+                dp[1] = 64u;
+                dp[2] = 127u;
+                dp[5] = 0u;
+                dp[6] = 127u;
+                drum_pad_set_mod(d, s);
+                rsmp_par_push_mask |= (uint8_t)(1u << d);
+            } else {
+                p[6] = DRUM_PAD_DEF[1];
+                p[7] = DRUM_PAD_DEF[2];
+                p[8] = DRUM_PAD_DEF[5];
+                p[9] = DRUM_PAD_DEF[6];
+            }
+        }
+    }
+    if (rsmp_par_push_mask != 0u) {
+        for (d = 0u; d < 4u; d++) {
+            if (rsmp_par_push_mask & (1u << d))
+                rsmp_flush_pad_params(d);
+        }
+    }
+}
+
 static void rsmp_sync_drum_dsp(uint32_t d)
 {
     uint32_t dd = d & 3u;
@@ -3420,7 +3466,6 @@ static void rsmp_ui_tick(uint16_t *out_buf, uint32_t in_drum_normal, uint32_t cu
 {
     uint32_t now = RSMP_HAL_TICK;
     uint8_t pid = pack_current_id();
-    (void)cur_drum;
 
     if (rsmp_pack_seen == 0u) {
         rsmp_pack_seen = pid;
@@ -3440,8 +3485,9 @@ static void rsmp_ui_tick(uint16_t *out_buf, uint32_t in_drum_normal, uint32_t cu
     }
 
     if (rsmp_hold_active) {
-        if (!in_drum_normal) {
+        if (!in_drum_normal || (cur_drum & 3u) != rsmp_hold_drum) {
             rsmp_hold_active = 0u;
+            rsmp_hold_swallow_rel = 1u;
         } else if ((uint32_t)(now - rsmp_hold_start_ms) >= RSMP_HOLD_MS) {
             uint32_t slot = (uint32_t)stock_drum_get(7u * (uint32_t)rsmp_hold_drum) & 63u;
             drum_pad_ensure_seeded(rsmp_hold_drum, slot);

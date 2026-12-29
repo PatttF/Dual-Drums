@@ -1143,7 +1143,86 @@ def main():
     )
     print("[ok] 14. v5.2.187 auto (Pitch=64, Decay=127, Start=0, End=127), backup/preserve, Clear+Pad restore & 2.08s full sustain verified")
 
-    print("\n[+] ALL 14 RESAMPLER END-TO-END TESTS PASSED!")
+    # 15. v5.2.188 Audit Regressions:
+    #     (a) de_project_load preserves active RSMP_POOL recording params & refreshes backup to new project's stock
+    #     (b) Mid-hold view exit & drum switch cancel cleanly and swallow Record release
+    h15 = ResamplerHarness(bin_path)
+    def rec_h15(drum_idx: int, slot: int, amp: int, ns: int, t0: int):
+        h15.drum_sample_idx[drum_idx] = slot
+        h15.mu.mem_write(CTRL_MGR + 0x152, bytes([37 + 8 * drum_idx]))
+        h15.set_ms(t0)
+        h15.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+        h15.set_ms(t0 + 500)
+        h15.ui_tick(1, drum_idx)
+        for _ in range(6):
+            h15.svc_tick()
+        h15.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
+        h15.set_ms(t0 + 510)
+        h15.ui_tick(1, drum_idx)
+        h15.set_ms(t0 + 510 + 4 * 500 + 10)
+        h15.ui_tick(1, drum_idx)
+        h15.svc_tick()
+        h15.run_sd_worker_step()
+        h15.svc_tick()
+        h15.set_ms(t0 + 510 + 4 * 500 + 15)
+        h15.ui_tick(1, drum_idx)
+        h15.push_stereo([(amp, amp)] * ns)
+        h15.svc_tick()
+        h15.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+        for s in range(60):
+            h15.set_ms(t0 + 3000 + s)
+            h15.svc_tick()
+            h15.run_sd_worker_step()
+        h15.ui_tick(1, drum_idx)
+
+    # (a) Record Drum 1 Pad 0 with stock Decay=40 -> becomes 127
+    h15.drum_sample_idx[0] = 0
+    h15.drum_params[(0x10, 2)] = 48
+    h15.drum_params[(0x10, 3)] = 40
+    rec_h15(0, 0, 6000, 600, 1000)
+    assert h15.drum_params[(0x10, 3)] == 127
+
+    # Simulate loading a new/stock project whose Drum 1 Pad 0 has Decay=45
+    h15.drum_params[(0x10, 3)] = 45
+    h15.call(dual_drum.DE_PROJ_LOAD, 0, 0, 0, 0)
+    dp15 = list(h15.mu.mem_read(0x2004B600, 7))
+    assert (dp15[1], dp15[2], dp15[5], dp15[6]) == (64, 127, 0, 127), f"de_project_load clobbered active RSMP params: {dp15}"
+    assert h15.drum_params[(0x10, 3)] == 127, f"de_project_load failed to flush Decay=127 to stock: {h15.drum_params[(0x10, 3)]}"
+    pool15 = list(h15.mu.mem_read(0x2004DD20, 10))
+    assert pool15[7] == 45, f"Expected pool backup Decay refreshed to new project's 45, got {pool15[7]}"
+    # Clear + Pad 16 restores the new project's Decay=45
+    h15.clr_held = 1
+    h15.drum_page = 0
+    h15.mu.mem_write(CTRL_MGR + 0x152, bytes([37]))
+    h15.call(PAD_ENTRY, FAKE_MGR, 16, 100)
+    dp15_r = list(h15.mu.mem_read(0x2004B600, 7))
+    assert dp15_r[2] == 45 and h15.drum_params[(0x10, 3)] == 45, f"Clear+Pad restore mismatch after project load: dp={dp15_r}, stk={h15.drum_params[(0x10, 3)]}"
+    h15.clr_held = 0
+
+    # (b1) Leave Normal Drum view mid-hold (< 500 ms) -> cancel hold & swallow Release
+    h15.set_ms(20000)
+    h15.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+    h15.set_ms(20200)
+    h15.ui_tick(0, 0)  # left Normal Drum view
+    h15.stock_hits.clear()
+    h15.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
+    assert "BTN_REL_CONT" not in h15.stock_hits, "Mid-hold view exit leaked unpaired stock Record release!"
+    assert h15.mu.mem_read(syms["rsmp_state"], 1)[0] == 0
+
+    # (b2) Switch drum track mid-hold (< 500 ms) -> cancel hold, do NOT start count-in on old drum, swallow Release
+    h15.set_ms(21000)
+    h15.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+    h15.set_ms(21200)
+    h15.ui_tick(1, 1)  # switched from Drum 1 (0) to Drum 2 (1)
+    h15.set_ms(21600)
+    h15.ui_tick(1, 1)
+    assert h15.mu.mem_read(syms["rsmp_state"], 1)[0] == 0, "Mid-hold drum switch started count-in on stale drum!"
+    h15.stock_hits.clear()
+    h15.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
+    assert "BTN_REL_CONT" not in h15.stock_hits, "Mid-hold drum switch leaked unpaired stock Record release!"
+    print("[ok] 15. v5.2.188 de_project_load active-RSMP preserve/refresh & mid-hold view/drum cancel verified")
+
+    print("\n[+] ALL 15 RESAMPLER END-TO-END TESTS PASSED!")
 
 
 if __name__ == "__main__":
