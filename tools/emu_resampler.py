@@ -97,6 +97,7 @@ DSP_BOOT_MODE = 0x08029260
 
 DE_INIT = dual_drum.ENGINE_BASE + 0x00
 DE_SD_EXEC = dual_drum.ENGINE_BASE + 0x28
+DE_AUTO_EVENT = dual_drum.ENGINE_BASE + 0x38
 DE_RSMP_EVENT = dual_drum.ENGINE_BASE + 0x3C
 
 # Fake stock heap / param object addresses
@@ -190,6 +191,7 @@ class ResamplerHarness:
             DSP_DMA_WRITE: self._h_dsp_dma_write,
             PARAM_GET: self._h_param_get,
             STOCK_GETTER: self._h_stock_getter,
+            0x08029A1C: lambda: self.mu.reg_write(UC_ARM_REG_PC, self.mu.reg_read(UC_ARM_REG_LR) | 1),
             BTN_PRESS_CONT: lambda: self._stock_ret("BTN_PRESS_CONT"),
             BTN_REL_CONT: lambda: self._stock_ret("BTN_REL_CONT"),
             PAD_CONT: lambda: self._stock_ret("PAD_CONT"),
@@ -449,7 +451,7 @@ class ResamplerHarness:
         self._ret(0)
 
     def call(self, addr: int, r0=0, r1=0, r2=0, r3=0) -> int:
-        self.mu.reg_write(UC_ARM_REG_SP, 0x2004E000)
+        self.mu.reg_write(UC_ARM_REG_SP, 0x2004E600)
         self.mu.reg_write(UC_ARM_REG_LR, STOP_ADDR | 1)
         self.mu.reg_write(UC_ARM_REG_R0, r0)
         self.mu.reg_write(UC_ARM_REG_R1, r1)
@@ -491,9 +493,13 @@ class ResamplerHarness:
         self.mu.mem_write(RSMP_TAP + 12, struct.pack("<I", wr))
 
 
-def test_core0_cmd7_and_playback(bin_path: Path, cmd7: dict[str, int], mono_samples: list[int]):
-    """Run stock Core 0 P:$1C53..$1CCF on dsptool to verify cmd 7 updates X:$1D8D[4*slot],
-    then trigger stock drum voice func_0020b3 to verify real Y-SDRAM waveform playback."""
+def test_core0_override_and_playback(bin_path: Path, ov_addr: int, ov_len: int, mono_samples: list[int]):
+    """Run Core 0 func_0020b3 (incl. drum_se_hook at P:$20D7) on dsptool to verify:
+      - Drum 0 (r1=$9F, X:$36EC..$36ED override active) plays the uploaded 48 kHz sine
+        with base_inc=$400000 (from X:$36F4) even when stock X:$1D8D[2] is $200000, AND
+        honors Start/End trim (0x400000 midpoint shift).
+      - Drum 1 (r1=$A0, X:$36EE..$36EF == 0) triggering the EXACT SAME slot=0 plays the
+        untouched stock X:$1D8D waveform and preserves stock base_inc=$200000."""
     import dspemu
     img = bin_path.read_bytes()
     dsp_ptr = struct.unpack_from("<I", img, dual_drum.DSP_TABLE - BASE)[0]
@@ -503,39 +509,17 @@ def test_core0_cmd7_and_playback(bin_path: Path, cmd7: dict[str, int], mono_samp
         int.from_bytes(img[dsp_off + 6 + 3 * i:dsp_off + 9 + 3 * i], "big")
         for i in range(nwords)
     ]
-    slot_b = 0x1D8D + 4 * cmd7["slot"]
-    # 1. Execute P:$1C53 (Y:$2C cmd 7 dispatcher) via jsr from stub
-    res, ran = dspemu.run(
-        p_words,
-        0x1C53,
-        mem=[
-            ("x", 0x0C00, [cmd7["slot"], cmd7["start"], cmd7["len"], cmd7["inc"]]),
-            ("y", 0x002C, [cmd7["y2c"]]),
-            ("x", 0x1B15, [0]),  # no suspended sample operation
-        ],
-        dumps=[("x", slot_b, 3), ("y", 0x002C, 1)],
-        maxins=50_000,
-    )
-    desc = res.get(("x", slot_b), [])
-    y2c = res.get(("y", 0x002C), [-1])[0]
-    ok = (
-        desc == [cmd7["start"], cmd7["len"], cmd7["inc"]]
-        and y2c == 0x800000
-    )
-    if not ok:
-        return False, f"ran={ran} desc={[hex(x) for x in desc]} y2c={y2c:#x}"
+    slot_b = 0x1D8D  # slot 0 stock descriptor
+    y_ov_wave = [((s & 0xFFFF) << 8) for s in mono_samples] + [0] * 256
+    # Distinct stock waveform (constant +0.25 amplitude ramp) at Y:$018000 with base_inc=$200000
+    y_stk_wave = [0x200000] * 2048
 
-    # 2. Verify real Y-SDRAM playback through stock drum voice func_0020b3 (incl. drum_se_hook!)
-    # Remap sample start to 0x010000 for dsptool Y-RAM range with the exact uploaded mono sine waveform.
-    y_wave = [((s & 0xFFFF) << 8) for s in mono_samples] + [0] * 256
-    # Use a 32-bit full-scale test helper to verify real non-zero sine output at X:$2C46..$2C65
-    # and verify drum_se_hook Start=0x400000 (midpoint) shifts playback start cleanly.
-    def run_voice(start_q23: int, end_q23: int):
+    def run_voice(r1_addr: int, start_q23: int, end_q23: int, ov0_pair: list[int]):
         regs_code = [
-            0x61F400, 0x00009F,  # move #>$9f, r1 (drum 0)
-            0x62F400, 0x003700,  # move #>$3700, r2 (param ptr)
-            0x63F400, 0x003720,  # move #>$3720, r3 (voice state)
-            0x05F424, 0xFFFFFF,  # move #>$ffffff, m4
+            0x61F400, r1_addr,     # move #>$9f/$a0, r1 (drum 0 or drum 1)
+            0x62F400, 0x003700,    # move #>$3700, r2 (param ptr)
+            0x63F400, 0x003720,    # move #>$3720, r3 (voice state)
+            0x05F424, 0xFFFFFF,    # move #>$ffffff, m4
         ]
         r_v, ran_v = dspemu.run(
             p_words,
@@ -543,38 +527,46 @@ def test_core0_cmd7_and_playback(bin_path: Path, cmd7: dict[str, int], mono_samp
             mem=[
                 ("x", 0x003A, [32]),
                 ("x", 0x0039, [5]),
-                ("x", 0x009F, [0x7FFFFF]),                 # trigger vel
+                ("x", r1_addr, [0x7FFFFF]),                # trigger vel
                 ("x", 0x1ED7, [0x3700]),
                 ("x", 0x1ED8, [0x3720]),
-                ("x", 0x3700, [cmd7["slot"], 0x000100, 0x000100, 0, 0, 0, 0x7FFFFF, 0x7FFFFF, 0]),
+                ("x", 0x3700, [0, 0x000100, 0x000100, 0, 0, 0, 0x7FFFFF, 0x7FFFFF, 0]),
                 ("x", 0x3720, [0] * 24),                   # fresh voice state
-                ("x", 0x3730, [start_q23, end_q23]),       # drum_se_hook: [start, end]
-                ("x", slot_b, [0x010000, cmd7["len"], cmd7["inc"]]),
-                ("y", 0x010000, y_wave),
+                ("x", 0x36EC, ov0_pair + [0, 0, 0, 0, 0, 0, 0]),  # Drum 0 override, Drum 1..3 stock (0)
+                ("x", 0x3730, [start_q23, end_q23, start_q23, end_q23]),
+                ("x", slot_b, [0x018000, 1024, 0x200000]), # untouched stock descriptor (base_inc=$200000)
+                ("y", 0x010000, y_ov_wave),
+                ("y", 0x018000, y_stk_wave),
             ],
-            dumps=[("x", 0x2C46, 32), ("x", 0x3720, 2)],
+            dumps=[("x", 0x2C46, 32), ("x", 0x3720, 3)],
             maxins=50_000,
             regs_code=regs_code,
         )
         out_v = r_v.get(("x", 0x2C46), [])
-        st_v = r_v.get(("x", 0x3720), [0, 0])
+        st_v = r_v.get(("x", 0x3720), [0, 0, 0])
         signed = [v - 0x1000000 if v >= 0x800000 else v for v in out_v]
         peak_v = max(abs(x) for x in signed) if signed else 0
         return ran_v, peak_v, signed, st_v
 
-    ran2, peak, sig_full, st_full = run_voice(0, 0x7FFFFF)
-    ran3, peak_mid, sig_mid, st_mid = run_voice(0x400000, 0x7FFFFF)
+    ran0, peak0, _, st0_full = run_voice(0x9F, 0, 0x7FFFFF, [0x010000, ov_len])
+    ran0m, peak0m, _, st0_mid = run_voice(0x9F, 0x400000, 0x7FFFFF, [0x010000, ov_len])
+    ran1, peak1, _, st1_stk = run_voice(0xA0, 0, 0x7FFFFF, [0x010000, ov_len])
     ok_play = (
-        ran2 is not None
-        and peak > 100000
-        and ran3 is not None
-        and peak_mid > 100000
-        and st_full[0] == 0x010000
-        and st_mid[0] == 0x010000 + (cmd7["len"] >> 1)  # shifted cleanly by len/2!
+        ran0 is not None and peak0 > 100000
+        and ran0m is not None and peak0m > 100000
+        and ran1 is not None and peak1 > 100000
+        and st0_full[0] == 0x010000
+        and st0_full[1] == ov_len
+        and st0_full[2] == 0x400000  # override base_inc $400000 preserved identically
+        and st0_mid[0] == 0x010000 + (ov_len >> 1)
+        and st1_stk[0] == 0x018000   # Drum 1 untouched stock start!
+        and st1_stk[1] == 1024       # Drum 1 untouched stock len!
+        and st1_stk[2] == 0x200000   # Drum 1 untouched stock base_inc $200000!
     )
-    return ok and ok_play, (
-        f"desc={[hex(x) for x in desc]} y2c={y2c:#x} "
-        f"full(start={st_full[0]:#x},peak={peak}) mid(start={st_mid[0]:#x},peak={peak_mid})"
+    return ok_play, (
+        f"d0_full(st={st0_full[0]:#x},len={st0_full[1]},inc={st0_full[2]:#x},pk={peak0}) "
+        f"d0_mid(st={st0_mid[0]:#x},pk={peak0m}) "
+        f"d1_stk(st={st1_stk[0]:#x},len={st1_stk[1]},inc={st1_stk[2]:#x},pk={peak1})"
     )
 
 
@@ -632,8 +624,8 @@ def main():
     h.set_ms(2510 + 4 * 500 + 15)
     h.ui_tick(1, 0)
     assert h.tap_read()[1] == 1, "Expected RsmpTap.req == 1 after async WAV open completes"
-    assert "1:/RSMP_00.WAV" in h.files, "Expected 1:/RSMP_00.WAV created on SD"
-    print(f"[ok] 2. Long-press Record runs 120 BPM 4-flash count-in & async-opens 1:/RSMP_00.WAV (max {h.max_spi_per_tick} SPI/tick)")
+    assert "1:/R1_00.WAV" in h.files, "Expected 1:/R1_00.WAV created on SD"
+    print(f"[ok] 2. Long-press Record runs 120 BPM 4-flash count-in & async-opens 1:/R1_00.WAV (max {h.max_spi_per_tick} SPI/tick)")
 
     # 3. Push 4,350 frames of quiet (~-18 dBFS) stereo sine with +40 DC offset
     #    (2 full 2,048-sample / 4 KB SD chunks + 254-sample partial tail!)
@@ -673,7 +665,7 @@ def main():
     assert "SVC_CONT" in h.stock_hits, "SVC_CONT must resume after bulk Y-SDRAM upload finishes"
     assert len(h.dma_bytes) == 9288, f"Expected 18 paced 516 B DMA bursts (9288 B), got {len(h.dma_bytes)} B"
 
-    wav = bytes(h.files["1:/RSMP_00.WAV"])
+    wav = bytes(h.files["1:/R1_00.WAV"])
     assert wav[:4] == b"RIFF" and wav[8:16] == b"WAVEfmt " and wav[36:40] == b"data"
     riff_sz = struct.unpack_from("<I", wav, 4)[0]
     fmt, ch, sr, br, ba, bps = struct.unpack_from("<HHIIHH", wav, 20)
@@ -705,18 +697,21 @@ def main():
     assert corr >= 0.99, f"Expected steady-region correlation >= 0.99, got {corr:.5f}"
     bad_pad = [(i, h.y_sdram.get(base_addr + nsamp + i)) for i in range(256) if h.y_sdram.get(base_addr + nsamp + i) != 0]
     assert not bad_pad, f"Y-SDRAM zero guard mismatch (first few): {bad_pad[:5]}"
-    assert h.last_cmd7 is not None
-    assert h.last_cmd7["slot"] == 0 and h.last_cmd7["start"] == base_addr and h.last_cmd7["len"] == nsamp and h.last_cmd7["inc"] == 0x400000
+    assert h.last_cmd7 is None and not h.cmd7_history, "Stock X:$1D8D must NOT be overwritten via cmd 7!"
+    assert h.dsp_x.get(0x36EC) == base_addr and h.dsp_x.get(0x36ED) == nsamp, (
+        f"Expected Drum 1 mailbox X:$36EC..$36ED={(base_addr, nsamp)}, got {(h.dsp_x.get(0x36EC), h.dsp_x.get(0x36ED))}"
+    )
+    assert h.dsp_x.get(0x36EE, 0) == 0 and h.dsp_x.get(0x36EF, 0) == 0, "Drum 2 mailbox must stay untouched (0, 0)!"
     assert h.mu.mem_read(RAM_STATE + O_IN_BULK, 1)[0] == 0, "O_IN_BULK must return to 0"
     assert h.rec_led() == 0x17, f"Expected green completion LED, got {h.rec_led():#x}"
-    print(f"[ok] 4. Atomic per-sub-chunk Mode-0 Y-SDRAM upload verified (addr={base_addr:#x}, dma_total={len(h.dma_bytes)}B = 18x516B, peak={ul_peak}, dc={mid_mean:+.1f}, corr={corr:.5f}, fade 0->0, 256 zero guard, cmd7 OK)")
+    print(f"[ok] 4. Atomic per-sub-chunk Mode-0 Y-SDRAM upload verified (addr={base_addr:#x}, dma_total={len(h.dma_bytes)}B = 18x516B, peak={ul_peak}, dc={mid_mean:+.1f}, corr={corr:.5f}, fade 0->0, 256 zero guard, X:$36EC..$36ED OK)")
 
-    # 5. Verify Core 0 DSP56300 P:$1C53..$1CCF cmd 7 handler
-    ok_dsp, info_dsp = test_core0_cmd7_and_playback(bin_path, h.last_cmd7, uploaded)
-    assert ok_dsp, f"Core 0 DSP cmd 7 failed: {info_dsp}"
-    print(f"[ok] 5. Core 0 DSP56300 P:$1C53..$1CCF updated X:$1D8D & cleared Y:$002C ({info_dsp})")
+    # 5. Verify Core 0 DSP56300 drum_se_hook per-drum override vs untouched stock Drum 1
+    ok_dsp, info_dsp = test_core0_override_and_playback(bin_path, base_addr, nsamp, uploaded)
+    assert ok_dsp, f"Core 0 DSP per-drum override failed: {info_dsp}"
+    print(f"[ok] 5. Core 0 DSP56300 P:$20D7 plays override on Drum 1 & untouched stock X:$1D8D on Drum 2 ({info_dsp})")
 
-    # 6. Clear + non-resampled pad (pad 17 -> slot 1) passes through to stock
+    # 6. Clear + non-resampled pad (pad 17 -> slot 1 on Drum 1) AND Clear + pad 16 on Drum 2 both pass through!
     h.clr_held = 1
     h.drum_page = 0
     h.stock_hits.clear()
@@ -726,21 +721,27 @@ def main():
     h.call(PADUP_ENTRY, FAKE_MGR, 17)
     assert "PADUP_CONT" in h.stock_hits
 
-    # 7. Clear + resampled pad (pad 16 -> slot 0) swallows press/release and reverts X:$1D8D
-    orig0 = (0x001000, 0x1800, 0x400000)
+    # Switch to Normal Drum 2 view (S_CUR = 45): Clear + Pad 16 MUST NOT revert Drum 1 Pad 0!
+    h.mu.mem_write(CTRL_MGR + 0x152, bytes([45]))
     h.stock_hits.clear()
-    h.cmd7_history.clear()
+    h.call(PAD_ENTRY, FAKE_MGR, 16, 100)
+    assert "PAD_CONT" in h.stock_hits, "Clear + Pad 16 on Drum 2 must pass through without touching Drum 1!"
+    assert h.dsp_x.get(0x36EC) == base_addr and h.dsp_x.get(0x36ED) == nsamp
+
+    # 7. Switch back to Normal Drum 1 view (S_CUR = 37): Clear + Pad 16 reverts Drum 1 mailbox to (0, 0)
+    h.mu.mem_write(CTRL_MGR + 0x152, bytes([37]))
+    h.stock_hits.clear()
     h.call(PAD_ENTRY, FAKE_MGR, 16, 100)
     assert "PAD_CONT" not in h.stock_hits, "Clear + resampled pad press must be swallowed"
     h.svc_tick()
-    assert len(h.cmd7_history) == 1
-    rev = h.cmd7_history[0]
-    assert (rev["start"], rev["len"], rev["inc"]) == orig0, f"Bad revert desc: {rev}"
+    assert h.dsp_x.get(0x36EC) == 0 and h.dsp_x.get(0x36ED) == 0, (
+        f"Expected Drum 1 mailbox cleared to (0, 0), got {(h.dsp_x.get(0x36EC), h.dsp_x.get(0x36ED))}"
+    )
     h.call(PADUP_ENTRY, FAKE_MGR, 16)
     assert "PADUP_CONT" not in h.stock_hits, "Clear + resampled pad release must be swallowed"
     h.ui_tick(1, 0)
     assert h.pad_led(16) == 0x01, f"Expected white revert flash on pad 16, got {h.pad_led(16):#x}"
-    print("[ok] 6. Clear + Pad revert restores exact original X:$1D8D descriptor & swallows press/release")
+    print("[ok] 6. Clear + Pad revert isolates Drum 1 vs Drum 2, clears X:$36EC..$36ED to (0, 0) & swallows press/release")
 
     # 8. Core 0 Mode-0 reboot aborts active resample safely
     h.clr_held = 0
@@ -759,8 +760,8 @@ def main():
     h.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
     h.set_ms(20500)
     h.ui_tick(1, 0)
-    h.svc_tick()
-    h.svc_tick()
+    for _ in range(6):
+        h.svc_tick()  # fresh X:$1D8D rescan after op=5 Mode-0 reboot
     h.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
     h.set_ms(20510)
     h.ui_tick(1, 0)
@@ -845,12 +846,13 @@ def main():
         if len(parts) == 3:
             syms[parts[2]] = int(parts[0], 16)
     h_reg.mu.mem_write(syms["rsmp_state"], b"\x00")       # RSMP_IDLE
-    h_reg.mu.mem_write(syms["rsmp_dsp_cmd"], b"\x06")     # RSMP_DSP_REVERT_SLOT (in-flight!)
-    h_reg.mu.mem_write(syms["rsmp_revert_slot"], b"\x05") # original in-flight slot 5
-    h_reg.mu.mem_write(syms["rsmp_override_mask"], struct.pack("<Q", 1 << 7))
+    h_reg.mu.mem_write(syms["rsmp_dsp_cmd"], b"\x05")     # RSMP_DSP_UL_FINISH (in-flight!)
+    # Populate slot_idx[0][7] = 1 with non-zero len in pool entry 0
+    h_reg.mu.mem_write(syms["rsmp_slot_idx"] + 7, b"\x01")
+    h_reg.mu.mem_write(0x2004DD20, bytes([0x00, 0x00, 0x5C, 0x00, 0x04, 0x00]))
     rv = h_reg.call(DE_RSMP_EVENT, 2, 16, 1, 7)
     assert rv == 0, f"Clear+Pad must refuse while rsmp_dsp_cmd != RSMP_DSP_NONE, got {rv}"
-    assert h_reg.mu.mem_read(syms["rsmp_revert_slot"], 1)[0] == 5, "In-flight rsmp_revert_slot was overwritten!"
+    assert h_reg.mu.mem_read(syms["rsmp_slot_idx"] + 7, 1)[0] == 1, "In-flight slot was erroneously cleared!"
     h_reg.mu.mem_write(syms["rsmp_dsp_cmd"], b"\x00")
 
     # Simulate RSMP_UL_READ_W completion with error (rc=1) when rsmp_sd_post_async(15u) returns 0
@@ -906,7 +908,120 @@ def main():
     assert h_err.mu.mem_read(syms["rsmp_flash_kind"], 1)[0] == 2, "Mid-upload read error must flash red (kind=2)"
     print("[ok] 11. v5.2.182 mid-upload RSMP_UL_READ_W error aborts cleanly and flashes red")
 
-    print("\n[+] ALL 11 RESAMPLER END-TO-END TESTS PASSED!")
+    # 12. Per-track, per-pad simultaneous recordings + Sample Flip + independent Clear+Pad revert
+    h12 = ResamplerHarness(bin_path)
+    def rec_drum_pad(drum_idx: int, slot: int, amp: int, ns: int, t0: int):
+        h12.drum_sample_idx[drum_idx] = slot
+        h12.mu.mem_write(CTRL_MGR + 0x152, bytes([37 + 8 * drum_idx]))
+        h12.set_ms(t0)
+        h12.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+        h12.set_ms(t0 + 500)
+        h12.ui_tick(1, drum_idx)
+        for _ in range(6):
+            h12.svc_tick()
+        h12.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
+        h12.set_ms(t0 + 510)
+        h12.ui_tick(1, drum_idx)
+        h12.set_ms(t0 + 510 + 4 * 500 + 10)
+        h12.ui_tick(1, drum_idx)
+        h12.svc_tick()
+        h12.run_sd_worker_step()
+        h12.svc_tick()
+        h12.set_ms(t0 + 510 + 4 * 500 + 15)
+        h12.ui_tick(1, drum_idx)
+        h12.push_stereo([(amp, amp)] * ns)
+        h12.svc_tick()
+        h12.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+        for s in range(60):
+            h12.set_ms(t0 + 3000 + s)
+            h12.svc_tick()
+            h12.run_sd_worker_step()
+        h12.ui_tick(1, drum_idx)
+
+    rec_drum_pad(0, 0, 5000, 600, 1000)
+    rec_drum_pad(1, 0, 9000, 900, 6000)
+    assert "1:/R1_00.WAV" in h12.files and "1:/R2_00.WAV" in h12.files
+    d1_a, d1_l = h12.dsp_x.get(0x36EC, 0), h12.dsp_x.get(0x36ED, 0)
+    d2_a, d2_l = h12.dsp_x.get(0x36EE, 0), h12.dsp_x.get(0x36EF, 0)
+    assert d1_l == 600 and d2_l == 900 and d2_a > d1_a + 600, (
+        f"Expected distinct simultaneous Drum 1 & 2 recordings: d1={(hex(d1_a), d1_l)} d2={(hex(d2_a), d2_l)}"
+    )
+    # Sample Flip Drum 1: slot 0 -> slot 1 -> slot 0 via de_auto_event(op=6)
+    h12.drum_sample_idx[0] = 1
+    h12.call(DE_AUTO_EVENT, 6, 0, 0, 0)
+    assert h12.dsp_x.get(0x36EC) == 0 and h12.dsp_x.get(0x36ED) == 0, "Flip to unrecorded slot 1 must clear Drum 1 mailbox"
+    assert h12.dsp_x.get(0x36EE) == d2_a and h12.dsp_x.get(0x36EF) == d2_l, "Drum 1 flip must NOT touch Drum 2!"
+    h12.drum_sample_idx[0] = 0
+    h12.call(DE_AUTO_EVENT, 6, 0, 0, 0)
+    assert h12.dsp_x.get(0x36EC) == d1_a and h12.dsp_x.get(0x36ED) == d1_l, "Flip back to slot 0 must restore Drum 1 mailbox"
+    # Clear + Pad 16 on Drum 1 leaves Drum 2 Pad 0 untouched
+    h12.clr_held = 1
+    h12.drum_page = 0
+    h12.mu.mem_write(CTRL_MGR + 0x152, bytes([37]))
+    h12.call(PAD_ENTRY, FAKE_MGR, 16, 100)
+    h12.svc_tick()
+    assert h12.dsp_x.get(0x36EC) == 0 and h12.dsp_x.get(0x36ED) == 0
+    assert h12.dsp_x.get(0x36EE) == d2_a and h12.dsp_x.get(0x36EF) == d2_l
+    print(f"[ok] 12. Per-track/per-pad simultaneous R1_00/R2_00, Sample Flip & independent revert verified (d1={d1_l}, d2={d2_l})")
+
+    # 13. v5.2.186 Audit Regressions:
+    #     (a) Mode-0 reboot (op=5) clears rsmp_sdram_base & rsmp_sdram_cursor (forces fresh X:$1D8D scan)
+    #     (b) Y-SDRAM wraparound evicts overlapping older RSMP_POOL entries & clears their mailbox
+    #     (c) de_project_load(NULL) marks rsmp_ov_dirty = 0x0F so next svc_tick re-syncs mailboxes
+    h13 = ResamplerHarness(bin_path)
+    def rec_h13(drum_idx: int, slot: int, amp: int, ns: int, t0: int):
+        h13.drum_sample_idx[drum_idx] = slot
+        h13.mu.mem_write(CTRL_MGR + 0x152, bytes([37 + 8 * drum_idx]))
+        h13.set_ms(t0)
+        h13.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+        h13.set_ms(t0 + 500)
+        h13.ui_tick(1, drum_idx)
+        for _ in range(6):
+            h13.svc_tick()
+        h13.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
+        h13.set_ms(t0 + 510)
+        h13.ui_tick(1, drum_idx)
+        h13.set_ms(t0 + 510 + 4 * 500 + 10)
+        h13.ui_tick(1, drum_idx)
+        h13.svc_tick()
+        h13.run_sd_worker_step()
+        h13.svc_tick()
+        h13.set_ms(t0 + 510 + 4 * 500 + 15)
+        h13.ui_tick(1, drum_idx)
+        h13.push_stereo([(amp, amp)] * ns)
+        h13.svc_tick()
+        h13.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+        for s in range(60):
+            h13.set_ms(t0 + 3000 + s)
+            h13.svc_tick()
+            h13.run_sd_worker_step()
+        h13.ui_tick(1, drum_idx)
+
+    # (b) Record Drum 1 Pad 0 at rsmp_sdram_base, wrap cursor back to base, record Drum 2 Pad 0 over it
+    rec_h13(0, 0, 5000, 600, 1000)
+    base_val = struct.unpack("<I", h13.mu.mem_read(syms["rsmp_sdram_base"], 4))[0]
+    assert base_val != 0 and h13.dsp_x.get(0x36ED) == 600
+    h13.mu.mem_write(syms["rsmp_sdram_cursor"], struct.pack("<I", base_val))
+    rec_h13(1, 0, 8000, 700, 6000)
+    assert h13.mu.mem_read(syms["rsmp_slot_idx"] + 0, 1)[0] == 0, "Overlapped Drum 1 Pad 0 must be evicted on wrap!"
+    assert h13.dsp_x.get(0x36EC, 0) == 0 and h13.dsp_x.get(0x36ED, 0) == 0, "Evicted Drum 1 mailbox must clear to (0, 0)!"
+    assert h13.dsp_x.get(0x36EF) == 700, "New Drum 2 Pad 0 recording must stay active!"
+
+    # (c) de_project_load(NULL) marks rsmp_ov_dirty = 0x0F so next svc_tick re-syncs changed drum_sample_idx
+    h13.mu.mem_write(syms["rsmp_ov_dirty"], b"\x00")
+    h13.call(dual_drum.DE_PROJ_LOAD, 0, 0, 0, 0)
+    assert h13.mu.mem_read(syms["rsmp_ov_dirty"], 1)[0] == 0x0F, "de_project_load must set rsmp_ov_dirty=0x0F!"
+    h13.drum_sample_idx[1] = 2  # unrecorded slot
+    h13.svc_tick()
+    assert h13.dsp_x.get(0x36EE, 0) == 0 and h13.dsp_x.get(0x36EF, 0) == 0, "svc_tick must sync cleared Drum 2 mailbox!"
+
+    # (a) Mode-0 reboot (op=5) clears rsmp_sdram_base & rsmp_sdram_cursor
+    h13.call(DE_RSMP_EVENT, 5, 0, 0, 0)
+    assert struct.unpack("<I", h13.mu.mem_read(syms["rsmp_sdram_base"], 4))[0] == 0, "op=5 must clear rsmp_sdram_base!"
+    assert struct.unpack("<I", h13.mu.mem_read(syms["rsmp_sdram_cursor"], 4))[0] == 0, "op=5 must clear rsmp_sdram_cursor!"
+    print("[ok] 13. v5.2.186 Mode-0 base reset, Y-SDRAM wrap eviction & de_project_load rsmp_ov_dirty verified")
+
+    print("\n[+] ALL 13 RESAMPLER END-TO-END TESTS PASSED!")
 
 
 if __name__ == "__main__":

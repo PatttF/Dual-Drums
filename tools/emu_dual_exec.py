@@ -4926,6 +4926,124 @@ def test_v52182_audit_fixes(labels: dict[str, int]) -> None:
           f"Telemetry pkt[13] packs live Warps algo=12 & ext_mode=1 on Page -1 (got {pkt13:#04x})")
 
 
+def test_v52184_audit_fixes(labels: dict[str, int]):
+    print("\n=== 30. v5.2.184 Audit Fixes (Non-Track View Guard, r6 Preserve, idx<4) ===")
+    mu = make_mu(hw_shift=0)
+    mu.mem_write(dual_drum.CTRL_MGR + 0x2C, dual_drum.CONT_OBJ.to_bytes(4, "little"))
+    # Non-track top-level view (FX View 0x200447D4 != track_view CONT_OBJ)
+    mu.mem_write(dual_drum.CTRL_MGR + 0x6C, (0x200447D4).to_bytes(4, "little"))
+    mu.mem_write(dual_drum.CTRL_MGR + 0x0C, SHIFT_STORE.to_bytes(4, "little"))
+    mu.mem_write(SHIFT_STORE + 0x04, (0).to_bytes(4, "little"))
+    mu.mem_write(SHIFT_STORE + 0x0C, SHIFT_BYTE.to_bytes(4, "little"))
+    mu.mem_write(SHIFT_BYTE, bytes(4))
+    mu.mem_write(dual_drum.CONT_OBJ + 0x18C, bytes([1]))
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS, bytes([2]))
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S2_SWAL, (0).to_bytes(4, "little"))
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S2_RSWAL, (0).to_bytes(4, "little"))
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S2_MUTE, (0xFFFF).to_bytes(2, "little"))
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S2_MSWAL, (0).to_bytes(2, "little"))
+
+    # 30a. S_CUR == 1 (S1 Note View retained after switching to FX View): pads 16 & 24 hit stock PAD_CONT
+    mu.mem_write(dual_drum.CTRL_MGR + 0x152, bytes([dual_drum.S1_NOTE_SUB]))
+    for pad in (16, 24):
+        _, pc = run(mu, labels["c_pad"], dual_drum.PAD_CONT, {
+            UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: pad, UC_ARM_REG_R2: 100,
+            UC_ARM_REG_LR: SENTINEL | 1,
+        })
+        check(pc == dual_drum.PAD_CONT and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS) == 2,
+              f"FX View (S_CUR=1) pad {pad} passes through to stock PAD_CONT without touching S1 octave")
+
+    # 30b. S_CUR == 10 (S2 Note View retained after switching to FX View):
+    #      c_pad passes 0/25/31 to stock; Shift+c_pad_ext(25) does NOT toggle mute; c_led_wrap paints 0 red LEDs
+    mu.mem_write(dual_drum.CTRL_MGR + 0x152, bytes([dual_drum.S2_NOTE_SUB]))
+    for pad in (0, 25, 31):
+        _, pc = run(mu, labels["c_pad"], dual_drum.PAD_CONT, {
+            UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: pad, UC_ARM_REG_R2: 100,
+            UC_ARM_REG_LR: SENTINEL | 1,
+        })
+        swal = rword(mu, dual_drum.RAM_STATE + dual_drum.O_S2_SWAL)
+        check(pc == dual_drum.PAD_CONT and swal == 0,
+              f"FX View (S_CUR=10) pad {pad} passes through to stock PAD_CONT (swal={swal})")
+
+    mu.mem_write(SHIFT_BYTE, bytes([1]))  # Shift held
+    # Set O_S2_MUTE after ensure_init already ran in the c_pad calls above
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S2_MUTE, (0xFFFF).to_bytes(2, "little"))
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S2_MSWAL, (0).to_bytes(2, "little"))
+    _, pc_ext = run(mu, labels["c_pad_ext"], dual_drum.PAD_CONT, {
+        UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: 25, UC_ARM_REG_R2: 100,
+        UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(pc_ext == dual_drum.PAD_CONT
+          and rhalf(mu, dual_drum.RAM_STATE + dual_drum.O_S2_MUTE) == 0xFFFF
+          and rhalf(mu, dual_drum.RAM_STATE + dual_drum.O_S2_MSWAL) == 0,
+          "FX View (S_CUR=10) Shift+Pad 25 reaches stock PAD_CONT without toggling S2 mute")
+    mu.mem_write(SHIFT_BYTE, bytes([0]))
+
+    mu.mem_write(FRAME, bytes(69 * 2))
+    run(mu, labels["c_led_wrap"], SENTINEL, {
+        UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: FRAME, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    bot_reds = [p for p in range(16, 32) if rhalf(mu, FRAME + 2 * p) == dual_drum.COL_RED]
+    check(bot_reds == [], f"FX View (S_CUR=10) c_led_wrap paints 0 muted-drum red LEDs (got {bot_reds})")
+
+    # 30c. S_CUR == 12 & 17 (S2 Ratchet Views retained after switching to FX View): pads 0, 16, 25 hit stock
+    for sub in (dual_drum.S2_GATE_SUB, dual_drum.S2_MICRO_SUB):
+        mu.mem_write(dual_drum.CTRL_MGR + 0x152, bytes([sub]))
+        for pad in (0, 16, 25):
+            _, pc = run(mu, labels["c_pad"], dual_drum.PAD_CONT, {
+                UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: pad, UC_ARM_REG_R2: 100,
+                UC_ARM_REG_LR: SENTINEL | 1,
+            })
+            rswal = rword(mu, dual_drum.RAM_STATE + dual_drum.O_S2_RSWAL)
+            check(pc == dual_drum.PAD_CONT and rswal == 0,
+                  f"FX View (S_CUR={sub}) pad {pad} passes through to stock PAD_CONT (rswal={rswal})")
+
+    # 30d. c_s1_note_leds preserves callee-saved r6 even on live CONT_OBJ+0x18C==1 path
+    mu.mem_write(dual_drum.CTRL_MGR + 0x6C, dual_drum.CONT_OBJ.to_bytes(4, "little"))
+    mu.mem_write(dual_drum.CTRL_MGR + 0x152, bytes([dual_drum.S1_NOTE_SUB]))
+    mu.mem_write(dual_drum.CONT_OBJ + 0x18C, bytes([1]))
+    mu.mem_write(FRAME, bytes(69 * 2))
+    run(mu, labels["c_s1_note_leds"], SENTINEL, {
+        UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: FRAME,
+        UC_ARM_REG_R6: 0xCAFEBABE, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(mu.reg_read(UC_ARM_REG_R6) == 0xCAFEBABE,
+          f"c_s1_note_leds preserves callee-saved r6 (got {mu.reg_read(UC_ARM_REG_R6):#x})")
+
+    # 30e. c_s1_note_leds rejects invalid track slot idx==3 (only 4..7 valid)
+    OCT_IDX_ST, OCT_IDX_VAL = 0x2004D050, 0x2004D060
+    OCT_MODEL, OCT_STORE, OCT_VAL = 0x2004D000, 0x2004D020, 0x2004D040
+    mu.mem_write(OCT_IDX_ST + 0x04, (0).to_bytes(4, "little"))
+    mu.mem_write(OCT_IDX_ST + 0x0C, OCT_IDX_VAL.to_bytes(4, "little"))
+    mu.mem_write(OCT_IDX_VAL, bytes([3]) + bytes(7))
+    mu.mem_write(OCT_STORE + 0x04, (0).to_bytes(4, "little"))
+    mu.mem_write(OCT_STORE + 0x0C, OCT_VAL.to_bytes(4, "little"))
+    mu.mem_write(OCT_VAL, bytes([0]) + bytes(7))
+    mu.mem_write(OCT_MODEL + 0x10, OCT_STORE.to_bytes(4, "little"))
+    mu.mem_write(dual_drum.CONT_OBJ + 0x188, OCT_IDX_ST.to_bytes(4, "little"))
+    mu.mem_write(dual_drum.CONT_OBJ + 0x124 + 3 * 4, OCT_MODEL.to_bytes(4, "little"))
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS, bytes([2]))
+    run(mu, labels["c_s1_note_leds"], SENTINEL, {
+        UC_ARM_REG_R0: dual_drum.CTRL_MGR, UC_ARM_REG_R1: FRAME, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS) == 2
+          and rhalf(mu, FRAME + 2 * 16) == dual_drum.COL_GREEN_NEUTRAL,
+          "c_s1_note_leds rejects invalid track slot idx=3 and keeps echo=2")
+
+    # 30f. v5.2.186: c_proj_load and c_proj_new reset O_S1_OCT_POS to 2 (middle octave)
+    mu.mem_write(dual_drum.SESSION_OBJ + 0x14, (0).to_bytes(4, "little"))
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS, bytes([4]))
+    fake_sp = 0x2004EF80
+    mu.mem_write(fake_sp, struct.pack("<10I", 0, 0, 0, 0, 0, 0, 0, 0, 0, SENTINEL | 1))
+    run(mu, labels["c_proj_load"], SENTINEL, {UC_ARM_REG_SP: fake_sp, UC_ARM_REG_LR: SENTINEL | 1})
+    check(rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS) == 2,
+          "c_proj_load resets O_S1_OCT_POS to 2")
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS, bytes([0]))
+    run(mu, labels["c_proj_new"], 0x08029A00, {UC_ARM_REG_LR: SENTINEL | 1})
+    check(rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S1_OCT_POS) == 2,
+          "c_proj_new resets O_S1_OCT_POS to 2")
+
+
 if __name__ == "__main__":
     import json
     man_patches = json.loads((ROOT / "build/dual_drum/manifest.json").read_text())["report"]["arm_patches"]
@@ -4960,6 +5078,7 @@ if __name__ == "__main__":
     test_warps_unison_3v_retune_and_algo3_cap()
     test_v52179_audit_fixes(labels)
     test_v52182_audit_fixes(labels)
+    test_v52184_audit_fixes(labels)
     print(f"\n{'[+] ALL UNICORN EXEC & NATIVE DSP56300 AUDIO TESTS PASSED' if FAIL == 0 else f'[-] {FAIL} FAILURES'} "
           f"({PASS} ok)\n")
     sys.exit(1 if FAIL else 0)

@@ -148,7 +148,7 @@ class DrumPerPadHarness:
             uc.reg_write(UC_ARM_REG_LR, lr)
 
     def call(self, addr: int, r0=0, r1=0, r2=0, r3=0, s0=None, s1=None) -> int:
-        sp = 0x2004E000
+        sp = 0x2004E600
         if s0 is not None or s1 is not None:
             sp -= 8
             self.mu.mem_write(sp, struct.pack("<ii", s0 or 0, s1 or 0))

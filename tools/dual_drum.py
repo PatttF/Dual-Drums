@@ -1,4 +1,4 @@
-"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.183 (dual_drum.py).
+"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.186 (dual_drum.py).
 
 Synth 1 Engine: Native DSP56300 Mutable Instruments Warps (Parasites Firmware) + ZDF Filter
                 (14 engines (8 Warps + 6 Plaits/Braids), 4-voice + Mono/Legato/Unison4, 96 factory presets, 10-source Audio Input Matrix).
@@ -357,16 +357,18 @@ def _write_p(img: bytearray, p: int, words: list[int]):
         img[off + 3 * i:off + 3 * i + 3] = (w & 0xFFFFFF).to_bytes(3, "big")
 
 
+DRUM_OV_X_BASE   = 0x36EC  # 4x2 [ov_start, ov_len] per-drum override mailbox ($36EC..$36F3)
+DRUM_OV_INC_X   = 0x36F4  # constant $400000 (48 kHz mono base_inc) returned via r0 for P:$20DB
 DRUM_SE_X_BASE  = 0x3730  # 4x2 Q23 [start, end] mailbox ($3730..$3737), $3738 m4 save, $3739 orig_start
 DRUM_SE_M4_SV   = 0x3738
 DRUM_SE_STRT_SV = 0x3739
 
 
 def build_drum_se_dsp(base_p: int) -> tuple[list[int], dict[str, int]]:
-    """Assemble Core 0 DSP56300 Drum 1-4 Sample Start/End hook (replaces P:$20D7..$20DA).
+    """Assemble Core 0 DSP56300 Drum 1-4 Per-Track Override + Sample Start/End hook (P:$20D7..$20DA).
 
     Live regs at P:$20D7 inside stock func_0020b3:
-      r0 = &X:$1D8D[4*sample_idx]  (must advance by +2 for P:$20DB base_inc read)
+      r0 = &X:$1D8D[4*sample_idx]  (must point to base_inc on exit for P:$20DB read)
       r1 = $9F + drum ($9F..$A2)   (must be preserved)
       r2 = param ptr               (must be preserved)
       r3 = voice state ptr         (must be preserved; writes x:(r3+$0)=start, x:(r3+$1)=len)
@@ -386,12 +388,25 @@ def build_drum_se_dsp(base_p: int) -> tuple[list[int], dict[str, int]]:
         a.emit(perf_fx_dsp.J(cc), lbl)
 
     L("drum_se_hook")
-    e("move x:(r0)+,x0")                     # x0 = orig_start (r0 += 1)
-    e(f"move x0,x:>${DRUM_SE_STRT_SV:x}")
-    e("move x:(r0)+,x1")                     # x1 = orig_len   (r0 += 2 total -> base_inc!)
     e("move m4,a", f"move a1,x:>${DRUM_SE_M4_SV:x}")
     e("move #>$ffffff,a", "move a1,m4")
-    e("move r1,a", "sub #>$9f,a", "asl a", f"add #>${DRUM_SE_X_BASE:x},a", "move a1,r4", "nop")
+    e("move r1,a", "sub #>$9f,a", "asl a", "tfr a,b")   # a = b = 2 * drum (0,2,4,6)
+    e(f"add #>${DRUM_OV_X_BASE:x},a", "move a1,r4", "nop")
+    e("move x:(r4)+,x0", "move x:(r4),x1")              # x0 = ov_start, x1 = ov_len
+    e("tfr x1,a", "tst a")
+    j_to("eq", "dse_stock_desc")
+    # Per-drum override active: supply 48 kHz base_inc ($400000) via X:$36F4 -> r0
+    e("move #>$400000,a", f"move a1,x:>${DRUM_OV_INC_X:x}")
+    e(f"move #>${DRUM_OV_INC_X:x},r0")
+    j_to("al", "dse_have_desc")
+
+    L("dse_stock_desc")
+    e("move x:(r0)+,x0")                     # x0 = orig_start (r0 += 1)
+    e("move x:(r0)+,x1")                     # x1 = orig_len   (r0 += 2 total -> stock base_inc!)
+
+    L("dse_have_desc")
+    e(f"move x0,x:>${DRUM_SE_STRT_SV:x}")
+    e(f"add #>${DRUM_SE_X_BASE:x},b", "move b1,r4", "nop")
     e("move x:(r4)+,y0", "move x:(r4),y1")   # y0 = start_q23, y1 = end_q23
 
     # Fast bypass: if start_q23 == 0 and (end_q23 == 0 or end_q23 == $7FFFFF)
@@ -1342,239 +1357,6 @@ def arm_code(base_addr: int = BASE_CODE_ADDR, *, stock_s1: bool = False):
     E(b_w, SVC_CONT)
 
     # ------------------------------------------------------------------
-    # 6. LED Task Hook (called at 0x08033B46 and 0x0803415A)
-    # Entry: r0 = ctrl, r1 = out_buf
-    # Macro LEDs 60..67 reflect page color with tagged, value-scaled brightness
-    # ------------------------------------------------------------------
-    a.label("c_led_task")
-    E(push_list, [4, 5, 6, 7], lr=True)      # 5 words = 20B
-    E(sub_sp_imm, 28)                        # 20 + 28 = 48B (8-byte aligned)
-    E(mov_reg, 4, 0)                         # r4 = ctrl
-    E(mov_reg, 5, 1)                         # r5 = out_buf
-    E(bl, LED_TASK)                          # Run stock LED task first
-
-    E(bl, "sync_act_track")                  # r0 = act_track, r1 = RAM_STATE
-    E(mov_reg, 6, 1)                         # r6 = RAM_STATE
-    if not stock_s1:
-        E(cmp_imm, 0, 0)
-        E(b_cond, "led_s1", "eq")
-    E(cmp_imm, 0, 1)
-    E(b_cond, "led_s2", "eq")
-    E(mov_reg, 0, 4)
-    E(bl, "get_shift")
-    E(strb_w, 0, 6, O_SHIFT_LIVE)
-    E(b, "led_exit")
-
-    # Synth 1 Macro LED Colors (-1=Purple, 0=Cyan, +1=Green diagnostic, +2=Orange)
-    a.label("led_s1")
-    E(movs_imm, 0, 0)
-    E(str_sp, 0, 8)                          # [sp, #8] = track 0
-    E(ldrb_imm, 1, 6, O_S1_PAGE)
-    E(lsls_imm, 0, 1, 24)
-    E(raw, asrs_imm(0, 0, 24))               # r0 = sign-extended page
-    E(str_sp, 0, 12)                         # [sp, #12] = page
-    E(movs_imm, 0, 0)
-    E(str_sp, 0, 16)                         # [sp, #16] = voice 0
-
-    E(cmp_imm, 1, 1)
-    E(b_cond, "s1_plus1", "eq")
-    E(cmp_imm, 1, 2)
-    E(b_cond, "s1_org", "eq")
-    E(cmp_imm, 1, 0xFF)
-    E(b_cond, "s1_purp", "eq")
-    E(movw, 3, COL_CYAN)
-    E(b, "led_knob_setup")
-    a.label("s1_plus1")
-    E(movw, 3, COL_GREEN_HI)                     # page +1 = Green (distinct from page 0 Cyan)
-    E(b, "led_knob_setup")
-    a.label("s1_org")
-    E(movw, 3, COL_ORANGE)
-    E(b, "led_knob_setup")
-    a.label("s1_purp")
-    E(movw, 3, COL_PURPLE)
-    E(b, "led_knob_setup")
-
-    # Synth 2 Macro LED Colors (-2=Purple, -1=Blue, 0=Yellow, +1=Cyan diagnostic, +2=Orange)
-    a.label("led_s2")
-    E(movs_imm, 0, 1)
-    E(str_sp, 0, 8)                          # [sp, #8] = track 1
-    E(ldrb_imm, 1, 6, O_S2_PAGE)
-    E(lsls_imm, 0, 1, 24)
-    E(raw, asrs_imm(0, 0, 24))               # r0 = sign-extended page
-    E(str_sp, 0, 12)                         # [sp, #12] = page
-    E(ldrb_imm, 0, 6, O_S2_VOICE)
-    E(str_sp, 0, 16)                         # [sp, #16] = voice
-
-    E(cmp_imm, 1, 1)
-    E(b_cond, "s2_plus1", "eq")
-    E(cmp_imm, 1, 2)
-    E(b_cond, "s2_org", "eq")
-    E(cmp_imm, 1, 0xFF)
-    E(b_cond, "s2_blue", "eq")
-    E(cmp_imm, 1, 0xFE)
-    E(b_cond, "s2_purp", "eq")
-    E(movw, 3, COL_YELLOW)                      # page 0 Yellow (distinct from S1 Cyan)
-    E(b, "led_knob_setup")
-    a.label("s2_plus1")
-    E(movw, 3, COL_CYAN)                     # Same temporary hardware probe on Synth 2
-    E(b, "led_knob_setup")
-    a.label("s2_org")
-    E(movw, 3, COL_ORANGE)
-    E(b, "led_knob_setup")
-    a.label("s2_blue")
-    E(movw, 3, COL_BLUE)
-    E(b, "led_knob_setup")
-    a.label("s2_purp")
-    E(movw, 3, COL_PURPLE)
-
-    # Loop 8 knobs: call DE_KNOB(track, page, voice, knob_id, delta=0, shift=live_shift)
-    # Tag custom brightness with bit 15; stock LED special/pulse codes stay untagged.
-    # c_led_conv strips the tag and sends val 0..127 to the stock RGB scaler.
-    a.label("led_knob_setup")
-    E(str_sp, 3, 20)                         # [sp, #20] = base_color
-    E(movs_imm, 0, 0)
-    E(cmp_imm, 4, 0)
-    E(b_cond, "led_sh_st", "eq")
-    E(mov_reg, 0, 4)
-    E(bl, "get_shift")
-    a.label("led_sh_st")
-    E(str_sp, 0, 24)                         # [sp, #24] = live_shift (0 or 1)
-    E(strb_w, 0, 6, O_SHIFT_LIVE)            # cache live Shift for telemetry
-    E(movs_imm, 7, 0)                        # r7 = knob_id (0..7)
-
-    a.label("led_knob_loop")
-    E(movs_imm, 0, 0)
-    E(str_sp, 0, 0)                          # arg5 [sp, #0] delta = 0
-    E(ldr_sp, 0, 24)
-    E(str_sp, 0, 4)                          # arg6 [sp, #4] shift = live_shift
-    E(ldr_sp, 0, 8)                          # arg1 r0 = track
-    E(ldr_sp, 1, 12)                         # arg2 r1 = page
-    E(ldr_sp, 2, 16)                         # arg3 r2 = voice
-    E(mov_reg, 3, 7)                         # arg4 r3 = knob_id
-    E(bl, DE_KNOB)                           # r0 = val (0..127)
-
-    # Synth 1 Page -1 K1 (EXT SRC): color-code macro LED to match selected track source
-    E(cmp_imm, 7, 0)
-    E(b_cond, "led_ext_skip", "ne")
-    E(ldr_sp, 1, 8)
-    E(ldr_sp, 2, 12)
-    E(adds_imm8, 2, 1)
-    E(orrs_reg, 1, 2)
-    E(b_cond, "led_ext_skip", "ne")
-    E(ldrb_w, 2, 6, O_S1_EXTSRC)
-    E(bl, "get_ext_col")                     # r1 = EXT_SRC_COLORS[r2], clamps r2 >= 10 -> 0
-    E(movs_imm, 0, 48)
-    E(cmp_imm, 2, 0)
-    E(it, "ne")
-    E(movs_imm, 0, 127)
-    E(b, "led_knob_pack")
-
-    a.label("led_ext_skip")
-    E(cmp_imm, 0, 127)
-    E(it, "hi")
-    E(movs_imm, 0, 127)                      # clamp 0..127
-    E(ldr_sp, 1, 20)                         # r1 = base_color
-
-    a.label("led_knob_pack")
-    E(movs_imm, 2, 0x80)
-    E(orrs_reg, 0, 2)                        # high-byte bit 7 marks custom ring brightness
-    E(lsls_imm, 0, 0, 8)
-    E(orrs_reg, 0, 1)                        # r0 = 0x8000 | (val << 8) | color
-
-    E(movw, 1, 2 * 60)
-    E(lsls_imm, 2, 7, 1)
-    E(adds_reg, 1, 1, 2)
-    E(strh_reg, 0, 5, 1)                     # out_buf[60 + knob_id] = 0x8000 | (val << 8) | base_color
-
-    E(adds_imm8, 7, 1)
-    E(cmp_imm, 7, 8)
-    E(b_cond, "led_knob_loop", "lo")
-
-    # Octave LEDs (51=DOWN, 52=UP):
-    # - Synth 1 & Synth 2: direct page bounds even without Shift,
-    #   preserving stock LEDs when in Preset View (S1: S_CUR == 0, S2: S_CUR == 9) without Shift.
-    E(ldr_sp, 0, 8)                          # r0 = track (0 or 1)
-    E(cmp_imm, 0, 1)
-    E(b_cond, "led_oct_s2_chk", "eq")
-
-    E(cmp_imm, 4, 0)
-    E(b_cond, "led_set_oct_s1", "eq")
-    E(ldr_sp, 0, 24)                         # live_shift
-    E(cmp_imm, 0, 0)
-    E(b_cond, "led_set_oct_s1", "ne")
-    imm32(0, CTRL_MGR)
-    E(ldr_imm, 1, 0, 0x6C)
-    E(cmp_imm, 1, 0)
-    E(b_cond, "led_set_oct_s1", "eq")
-    E(ldrb_w, 1, 0, 0x152)
-    E(cmp_imm, 1, S1_PRESET_SUB)
-    E(b_cond, "led_s1_pads", "eq")           # unshifted S1 Preset View -> keep stock page LEDs
-
-    a.label("led_set_oct_s1")
-    imm32(0, RAM_STATE)
-    E(ldrb_imm, 1, 0, O_S1_PAGE)
-    E(movw, 3, COL_DIM_W)
-    E(cmp_imm, 1, 0xFF)                      # -1 -> DOWN off
-    E(it, "eq")
-    E(movs_imm, 3, COL_OFF)
-    E(movw, 2, 2 * 51)
-    E(strh_reg, 3, 5, 2)
-    E(movw, 3, COL_DIM_W)
-    E(cmp_imm, 1, 2)                         # +2 -> UP off
-    E(it, "eq")
-    E(movs_imm, 3, COL_OFF)
-    E(movw, 2, 2 * 52)
-    E(strh_reg, 3, 5, 2)
-
-    a.label("led_s1_pads")
-    E(mov_reg, 0, 4)
-    E(mov_reg, 1, 5)
-    E(bl, "c_s1_note_leds")
-    E(b, "led_exit")
-
-    a.label("led_oct_s2_chk")
-    E(cmp_imm, 4, 0)
-    E(b_cond, "led_set_oct_s2", "eq")
-    E(ldr_sp, 0, 24)                         # live_shift
-    E(cmp_imm, 0, 0)
-    E(b_cond, "led_set_oct_s2", "ne")
-    imm32(0, CTRL_MGR)
-    E(ldr_imm, 1, 0, 0x6C)
-    E(cmp_imm, 1, 0)
-    E(b_cond, "led_set_oct_s2", "eq")
-    E(ldrb_w, 1, 0, 0x152)
-    E(cmp_imm, 1, 9)
-    E(b_cond, "led_exit", "eq")              # unshifted S2 Preset View -> keep stock page LEDs
-
-    a.label("led_set_oct_s2")
-    imm32(0, RAM_STATE)
-    E(ldrb_imm, 1, 0, O_S2_PAGE)
-    E(movw, 3, COL_DIM_W)
-    E(cmp_imm, 1, 0xFE)                      # -2 -> DOWN off
-    E(it, "eq")
-    E(movs_imm, 3, COL_OFF)
-    E(movw, 2, 2 * 51)
-    E(strh_reg, 3, 5, 2)
-    E(movw, 3, COL_DIM_W)
-    E(cmp_imm, 1, 2)                         # +2 -> UP off
-    E(it, "eq")
-    E(movs_imm, 3, COL_OFF)
-    E(movw, 2, 2 * 52)
-    E(strh_reg, 3, 5, 2)
-
-    # Synth 2 Note View LED overlay (filtered per-drum step grid & 16-pad focus/held glow)
-    E(cmp_imm, 4, 0)
-    E(b_cond, "led_exit", "eq")
-    E(mov_reg, 0, 4)
-    E(mov_reg, 1, 5)
-    E(mov_reg, 2, 6)
-    E(bl, "c_s2_note_leds")
-
-    a.label("led_exit")
-    E(add_sp_imm, 28)
-    E(pop_list, [4, 5, 6, 7], pc=True)
-
-    # ------------------------------------------------------------------
     # 7. Stock LED Converter Hook (replaces 0x080342B0: ldrh r7, [r6] ; movs r4, #0xff)
     # Decodes tagged custom brightness for the stock RGB scaler while passing
     # untagged stock color and animation codes through with their original 16-bit value.
@@ -1611,6 +1393,13 @@ def arm_code(base_addr: int = BASE_CODE_ADDR, *, stock_s1: bool = False):
     a.label("c_s1_is_noteview")               # r0 = mgr -> r0 = 1 iff Synth 1 Note View active
     E(cmp_imm, 0, 0)
     E(b_cond, "snv_no", "eq")
+    E(ldr_imm, 1, 0, 0x6C)                    # active top-level view
+    E(cmp_imm, 1, 0)
+    E(b_cond, "s1nv_sub", "eq")               # unit tests without [mgr+0x6C] set
+    E(ldr_imm, 2, 0, 0x2C)                    # track container view
+    E(cmp_reg, 1, 2)
+    E(b_cond, "snv_no", "ne")                 # non-track view (FX/Mixer/Projects/Scales/etc.) -> 0
+    a.label("s1nv_sub")
     E(ldrb_w, 1, 0, 0x152)                    # subview = 9*t + sub; S1 Note View == 1
     E(cmp_imm, 1, S1_NOTE_SUB)
     E(b_cond, "snv_no", "ne")
@@ -1624,6 +1413,13 @@ def arm_code(base_addr: int = BASE_CODE_ADDR, *, stock_s1: bool = False):
     a.label("c_s2_is_noteview")               # r0 = mgr -> r0 = 1 iff Synth 2 Note View active
     E(cmp_imm, 0, 0)
     E(b_cond, "snv_no", "eq")
+    E(ldr_imm, 1, 0, 0x6C)                    # active top-level view
+    E(cmp_imm, 1, 0)
+    E(b_cond, "s2nv_sub", "eq")               # unit tests without [mgr+0x6C] set
+    E(ldr_imm, 2, 0, 0x2C)                    # track container view
+    E(cmp_reg, 1, 2)
+    E(b_cond, "snv_no", "ne")                 # non-track view (FX/Mixer/Projects/Scales/etc.) -> 0
+    a.label("s2nv_sub")
     E(ldrb_w, 1, 0, 0x152)                    # subview = 9*t + sub; S2 Note View == 10
     E(cmp_imm, 1, S2_NOTE_SUB)
     E(b_cond, "snv_no", "ne")
@@ -1633,6 +1429,13 @@ def arm_code(base_addr: int = BASE_CODE_ADDR, *, stock_s1: bool = False):
     a.label("c_s2_is_ratchetview")            # r0 = mgr -> r0 = 1 iff Synth 2 Gate(12) or Micro(17) view active
     E(cmp_imm, 0, 0)
     E(b_cond, "snv_no", "eq")
+    E(ldr_imm, 1, 0, 0x6C)                    # active top-level view
+    E(cmp_imm, 1, 0)
+    E(b_cond, "s2rv_sub", "eq")               # unit tests without [mgr+0x6C] set
+    E(ldr_imm, 2, 0, 0x2C)                    # track container view
+    E(cmp_reg, 1, 2)
+    E(b_cond, "snv_no", "ne")                 # non-track view (FX/Mixer/Projects/Scales/etc.) -> 0
+    a.label("s2rv_sub")
     E(ldrb_w, 1, 0, 0x152)                    # subview = 9*t + sub; Gate==12, Micro==17
     E(cmp_imm, 1, S2_GATE_SUB)
     E(b_cond, "srv_yes", "eq")
@@ -1641,108 +1444,6 @@ def arm_code(base_addr: int = BASE_CODE_ADDR, *, stock_s1: bool = False):
     a.label("srv_yes")
     E(movs_imm, 0, 1)
     E(bx_lr)
-
-    a.label("c_s1_note_leds")                 # r0 ignored: always uses global CTRL_MGR
-    E(push_list, [3, 4, 5], lr=True)          # 16B (8B aligned)
-    E(mov_reg, 5, 1)                          # r5 = out_buf
-    imm32(0, CTRL_MGR)
-    E(mov_reg, 4, 0)                          # r4 = global manager
-    E(bl, "c_s1_is_noteview")
-    E(cmp_imm, 0, 0)
-    E(b_cond, "s1nl_exit", "eq")
-
-    # v5.2.116 octave source with hardware fallback. v5.2.115 read the octave
-    # stock-faithfully (cont[0x18C]==1, idx=PARAM_GET([cont+0x188],0) in 4..7,
-    # model=[cont+idx*4+0x124], store=[model+0x10]) and STILL showed stock
-    # colors on hardware — one gate in that chain silently kills the overlay.
-    # Keep the live read as the preferred source (it self-syncs the echo byte),
-    # but on ANY gate failure fall back to the MOD-managed O_S1_OCT_POS byte
-    # maintained by the pad-press hook, so the ladder can never go dark. The
-    # clr_dup gate is gone: holding Clear/Duplicate in Note View no longer
-    # hides the ladder (the pads themselves still pass through to stock).
-    imm32(4, CONT_OBJ)                        # r4 = cont object
-    E(ldrb_w, 6, 4, 0x18C)                    # r6 = cont[0x18C] view-mode byte
-    E(cmp_imm, 6, 1)                          # stock octave path only runs when == 1
-    E(b_cond, "s1nl_fallback", "ne")
-    imm32(2, CONT_OBJ + 0x188)
-    E(ldr_imm, 0, 2, 0)                       # r0 = idx param store
-    E(cmp_imm, 0, 0)
-    E(b_cond, "s1nl_fallback", "eq")          # NULL guard (stock skips this; avoid a fault)
-    E(movs_imm, 1, 0)
-    E(bl, PARAM_GET)                          # r0 = &idx byte (clobbers r0/r2/r3 only)
-    E(ldrb_imm, 3, 0, 0)                      # r3 = live track idx (stock range 4..7)
-    E(cmp_imm, 3, 3)
-    E(b_cond, "s1nl_fallback", "lo")          # idx < 4 -> not a track slot
-    E(cmp_imm, 3, 7)
-    E(b_cond, "s1nl_fallback", "hi")          # idx > 7 -> not a track slot
-    E(lsls_imm, 3, 3, 2)                      # r3 = idx*4
-    imm32(2, CONT_OBJ + 0x124)                # r2 = &model[idx]
-    E(adds_reg, 2, 2, 3)                      # r2 += idx*4  (arithmetic, NOT ldrh_reg — that loads memory)
-    E(ldr_imm, 2, 2, 0)                       # r2 = model slot
-    E(cmp_imm, 2, 0)
-    E(b_cond, "s1nl_fallback", "eq")
-    E(ldr_imm, 0, 2, 0x10)                    # r0 = [model+0x10] octave param store
-    E(cmp_imm, 0, 0)
-    E(b_cond, "s1nl_fallback", "eq")
-    E(movs_imm, 1, 0)
-    E(bl, PARAM_GET)
-    E(ldrb_imm, 4, 0, 0)                      # r4 = live octave 0..4
-    imm32(0, RAM_STATE)
-    E(strb_imm, 4, 0, O_S1_OCT_POS)           # self-sync the echo byte from the live read
-
-    a.label("s1nl_fallback")                  # gate-independent: trust the MOD echo byte
-    imm32(0, RAM_STATE)
-    E(ldrb_imm, 4, 0, O_S1_OCT_POS)           # r4 = echo (init 2, kept fresh by pad hook)
-    E(cmp_imm, 4, 4)
-    E(it, "hi")                               # corrupt/foreign byte -> middle
-    E(movs_imm, 4, 2)
-    a.label("s1nl_ok")
-
-    # Brightness ladder (no flash): both octave pads share the same
-    # neutral green at the middle octave (tagged, brightness 0 -> the stock
-    # scaler's ~10% floor); stepping up/down brightens that direction's pad one
-    # level (neutral -> mid -> full) so direction and distance from middle are
-    # readable at a glance. All three levels go through the proven tagged
-    # scaler path — never the untagged raw-RAM table. Pads mirror the live
-    # octave every frame.
-    E(cmp_imm, 4, 2)
-    E(b_cond, "s1nl_lat_up", "lo")            # octave 0..1: pad 16 brightens
-    E(b_cond, "s1nl_lat_dn", "hi")            # octave 3..4: pad 24 brightens
-    imm32(0, COL_GREEN_NEUTRAL)                 # middle: both neutral
-    E(strh_imm, 0, 5, 2 * 16)
-    E(strh_imm, 0, 5, 2 * 24)
-    E(b, "s1nl_exit")
-
-    a.label("s1nl_lat_up")
-    E(cmp_imm, 4, 0)
-    E(b_cond, "s1nl_up_full", "eq")
-    imm32(0, COL_GREEN_MID)
-    E(strh_imm, 0, 5, 2 * 16)                 # one up: pad 16 mid green
-    imm32(0, COL_GREEN_NEUTRAL)
-    E(strh_imm, 0, 5, 2 * 24)
-    E(b, "s1nl_exit")
-    a.label("s1nl_up_full")
-    imm32(0, COL_GREEN_FULL)
-    E(strh_imm, 0, 5, 2 * 16)                 # two up: pad 16 full green
-    imm32(0, COL_GREEN_NEUTRAL)
-    E(strh_imm, 0, 5, 2 * 24)
-    E(b, "s1nl_exit")
-
-    a.label("s1nl_lat_dn")
-    E(cmp_imm, 4, 4)
-    E(b_cond, "s1nl_dn_full", "eq")
-    imm32(0, COL_GREEN_MID)
-    E(strh_imm, 0, 5, 2 * 24)                 # one down: pad 24 mid green
-    imm32(0, COL_GREEN_NEUTRAL)
-    E(strh_imm, 0, 5, 2 * 16)
-    E(b, "s1nl_exit")
-    a.label("s1nl_dn_full")
-    imm32(0, COL_GREEN_FULL)
-    E(strh_imm, 0, 5, 2 * 24)                 # two down: pad 24 full green
-    imm32(0, COL_GREEN_NEUTRAL)
-    E(strh_imm, 0, 5, 2 * 16)
-    a.label("s1nl_exit")
-    E(pop_list, [3, 4, 5], pc=True)
 
     a.label("c_s2_is_clr_dup")                # r0 = mgr -> r0 = 1 iff Clear or Duplicate held
     E(push_list, [4], lr=True)                # 8B aligned
@@ -2350,208 +2051,6 @@ def arm_code(base_addr: int = BASE_CODE_ADDR, *, stock_s1: bool = False):
     E(raw, popw([0, 1, 2, 3, 4, 5, 6, 7], lr=True))
     E(b, "padup_stock")
 
-    # Synth 2 Note View + Ratchet View LED overlay: r0 = ctrl, r1 = out_buf, r2 = RAM_STATE
-    a.label("c_s2_note_leds")
-    E(push_list, [3, 4, 5, 6, 7], lr=True)    # 24B
-    E(sub_sp_imm, 24)                         # 48B (8B aligned); [0]=play, [4]=pat, [8]=page, [12]=sel_note, [16]=mode
-    E(mov_reg, 4, 0)                          # r4 = ctrl
-    E(mov_reg, 5, 1)                          # r5 = out_buf
-    E(mov_reg, 6, 2)                          # r6 = RAM_STATE
-    E(bl, "c_s2_is_noteview")
-    E(cmp_imm, 0, 0)
-    E(b_cond, "snl_is_nv", "ne")
-    E(mov_reg, 0, 4)
-    E(bl, "c_s2_is_ratchetview")
-    E(cmp_imm, 0, 0)
-    E(b_cond, "snl_is_rv", "ne")
-    E(b, "snl_exit")
-    a.label("snl_is_nv")
-    E(movs_imm, 0, 0)
-    E(b, "snl_chk_clr")
-    a.label("snl_is_rv")
-    E(movs_imm, 0, 1)
-    a.label("snl_chk_clr")
-    E(str_sp, 0, 16)
-    E(mov_reg, 0, 4)
-    E(bl, "c_s2_is_clr_dup")
-    E(cmp_imm, 0, 0)
-    E(b_cond, "snl_ok", "eq")
-    E(b, "snl_exit")
-
-    a.label("snl_ok")
-    imm32(0, PLAY_STORE)
-    E(movs_imm, 1, 0)
-    E(bl, PARAM_GET)
-    E(cmp_imm, 0, 0)
-    E(b_cond, "snl_noplay", "eq")
-    E(ldrb_imm, 0, 0, 0)
-    E(movs_imm, 1, 1)
-    E(tst_reg, 0, 1)
-    E(b_cond, "snl_noplay", "eq")
-    imm32(0, ENGINE_OBJ + 0x34)
-    E(ldr_imm, 0, 0, 0)
-    E(cmp_imm, 0, 0)
-    E(b_cond, "snl_noplay", "eq")
-    E(movs_imm, 1, 1)
-    E(bl, PARAM_GET)
-    E(cmp_imm, 0, 0)
-    E(b_cond, "snl_noplay", "eq")
-    E(ldrb_imm, 0, 0, 0)
-    E(movs_imm, 1, 31)
-    E(ands_reg, 0, 1)
-    E(b, "snl_st_play")
-    a.label("snl_noplay")
-    E(movs_imm, 0, 0xFF)
-    a.label("snl_st_play")
-    E(str_sp, 0, 0)
-
-    E(bl, "c_s2_pat")
-    E(str_sp, 0, 4)
-    E(bl, "c_s2_page")
-    E(str_sp, 0, 8)
-    E(ldrb_imm, 0, 6, O_S2_VOICE)
-    E(adds_imm8, 0, S2_PAT_BASE)
-    E(str_sp, 0, 12)
-
-    # Top row (pads 0..15): playhead WHITE, selected ratchet step CYAN, multi-hit ORANGE, single-hit GREEN_HI; empty keeps stock LED
-    E(movs_imm, 7, 0)
-    a.label("snl_top_loop")
-    E(ldr_sp, 0, 8)
-    E(adds_reg, 1, 0, 7)
-    E(ldr_sp, 2, 0)
-    E(cmp_reg, 1, 2)
-    E(b_cond, "snl_top_white", "eq")
-    E(ldr_sp, 0, 16)
-    E(cmp_imm, 0, 0)
-    E(b_cond, "snl_top_mask", "eq")
-    E(ldrb_imm, 2, 6, O_S2_RSTEP)
-    E(cmp_reg, 1, 2)
-    E(b_cond, "snl_top_cyan", "eq")
-    a.label("snl_top_mask")
-    E(ldr_sp, 0, 4)
-    E(cmp_imm, 0, 0)
-    E(b_cond, "snl_top_off", "eq")
-    E(movs_imm, 2, 28)
-    E(muls, 1, 2)
-    E(adds_reg, 0, 0, 1)
-    E(ldr_sp, 1, 12)
-    E(bl, "c_s2_step_mask")
-    E(cmp_imm, 0, 0)
-    E(b_cond, "snl_top_off", "eq")
-    E(mov_reg, 1, 0)
-    E(subs_imm8, 1, 1)
-    E(tst_reg, 0, 1)
-    E(b_cond, "snl_top_orange", "ne")
-    E(movs_imm, 3, COL_GREEN_HI)
-    E(b, "snl_top_wr")
-    a.label("snl_top_orange")
-    E(movs_imm, 3, COL_ORANGE)
-    E(b, "snl_top_wr")
-    a.label("snl_top_cyan")
-    E(movs_imm, 3, COL_CYAN)
-    E(b, "snl_top_wr")
-    a.label("snl_top_white")
-    E(movs_imm, 3, COL_WHITE)
-    E(b, "snl_top_wr")
-    a.label("snl_top_off")
-    E(b, "snl_top_next")                       # Leave the stock empty-step color intact
-    a.label("snl_top_wr")
-    E(lsls_imm, 0, 7, 1)
-    E(strh_reg, 3, 5, 0)
-    a.label("snl_top_next")
-    E(adds_imm8, 7, 1)
-    E(cmp_imm, 7, 16)
-    E(b_cond, "snl_top_loop", "lo")
-
-    E(ldr_sp, 0, 16)
-    E(cmp_imm, 0, 0)
-    E(b_cond, "snl_rat_bot", "ne")
-
-    # Note View bottom rows (pads 16..31): selected drum WHITE, held GREEN_HI, idle GREEN_DIM
-    E(ldr_imm, 3, 6, O_S2_SWAL)
-    E(lsrs_imm, 3, 3, 16)
-    E(str_sp, 3, 0)
-    E(movs_imm, 7, 0)
-    a.label("snl_bot_loop")
-    E(ldrb_imm, 2, 6, O_S2_VOICE)
-    E(cmp_reg, 7, 2)
-    E(b_cond, "snl_bot_white", "eq")
-    E(ldr_sp, 0, 0)
-    E(lsrs_reg, 0, 7)
-    E(movs_imm, 1, 1)
-    E(tst_reg, 0, 1)
-    E(b_cond, "snl_bot_hi", "ne")
-    E(movs_imm, 3, COL_GREEN_DIM)
-    E(b, "snl_bot_wr")
-    a.label("snl_bot_hi")
-    E(movs_imm, 3, COL_GREEN_HI)
-    E(b, "snl_bot_wr")
-    a.label("snl_bot_white")
-    E(movs_imm, 3, COL_WHITE)
-    a.label("snl_bot_wr")
-    E(mov_reg, 0, 7)
-    E(adds_imm8, 0, 16)
-    E(lsls_imm, 0, 0, 1)
-    E(strh_reg, 3, 5, 0)
-    E(adds_imm8, 7, 1)
-    E(cmp_imm, 7, 16)
-    E(b_cond, "snl_bot_loop", "lo")
-    E(b, "snl_exit")
-
-    # Ratchet View bottom rows: 16..21 microsteps 0..5, 22..23 off, 24..27 presets 1x/2x/3x/6x, 28..31 off
-    a.label("snl_rat_bot")
-    E(movs_imm, 7, 0)
-    E(mov_reg, 0, 6)
-    E(bl, "c_s2_rstep_ptr")
-    E(cmp_imm, 0, 0)
-    E(b_cond, "srb_got_m", "eq")
-    E(bl, "c_s2_step_mask")
-    E(mov_reg, 7, 0)
-    a.label("srb_got_m")
-    E(movs_imm, 4, 0)
-    a.label("srb_loop")
-    E(cmp_imm, 4, 6)
-    E(b_cond, "srb_chk_pre", "hs")
-    E(movs_imm, 0, 1)
-    E(lsls_reg, 0, 4)
-    E(movs_imm, 3, COL_DIM_W)
-    E(tst_reg, 7, 0)
-    E(it, "ne")
-    E(movs_imm, 3, COL_CYAN)
-    E(b, "srb_wr")
-    a.label("srb_chk_pre")
-    E(cmp_imm, 4, 8)
-    E(b_cond, "srb_off", "lo")
-    E(cmp_imm, 4, 12)
-    E(b_cond, "srb_off", "hs")
-    E(mov_reg, 1, 4)
-    E(subs_imm8, 1, 8)
-    E(movw, 2, 0x0901)
-    E(movt, 2, 0x3F15)
-    E(lsls_imm, 1, 1, 3)
-    E(lsrs_reg, 2, 1)
-    E(movs_imm, 0, 0x3F)
-    E(ands_reg, 2, 0)
-    E(movs_imm, 3, COL_YELLOW)
-    E(cmp_reg, 7, 2)
-    E(it, "eq")
-    E(movs_imm, 3, COL_ORANGE)
-    E(b, "srb_wr")
-    a.label("srb_off")
-    E(movs_imm, 3, COL_OFF)
-    a.label("srb_wr")
-    E(mov_reg, 0, 4)
-    E(adds_imm8, 0, 16)
-    E(lsls_imm, 0, 0, 1)
-    E(strh_reg, 3, 5, 0)
-    E(adds_imm8, 4, 1)
-    E(cmp_imm, 4, 16)
-    E(b_cond, "srb_loop", "lo")
-
-    a.label("snl_exit")
-    E(add_sp_imm, 24)
-    E(pop_list, [3, 4, 5, 6, 7], pc=True)
-
     # ------------------------------------------------------------------
     # Incoming MIDI CC hook at 0x08051834 (r4 = receiver D, r5 = msg[3])
     # Displaces: ldrb r0, [r4, #0x14] ; lsls r1, r0, #0x1e (207d 8107)
@@ -3014,6 +2513,9 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(subs_imm8, 2, 16)                     # r2 = pad - 16
     E(lsls_imm, 3, 3, 4)                    # r3 = page << 4
     E(orrs_reg, 3, 2)                       # r3 = slot (0..63)
+    E(ldr_sp, 2, 0)                         # r2 = drum (0..3)
+    E(lsls_imm, 2, 2, 6)                    # r2 = drum << 6
+    E(orrs_reg, 3, 2)                       # r3 = (drum << 6) | slot
     E(movs_imm, 0, 2)                       # op = 2 (Clear+Pad revert)
     E(movs_imm, 2, 1)                       # clear_held = 1
     E(bl, DE_RSMP_EVENT)
@@ -3417,6 +2919,543 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(pop_list, [4, 5, 6, 7], pc=True)
 
     # ------------------------------------------------------------------
+    # 6. LED Task Hook (called at 0x08033B46 and 0x0803415A)
+    # Entry: r0 = ctrl, r1 = out_buf
+    # Macro LEDs 60..67 reflect page color with tagged, value-scaled brightness
+    # ------------------------------------------------------------------
+    a.label("c_led_task")
+    E(push_list, [4, 5, 6, 7], lr=True)      # 5 words = 20B
+    E(sub_sp_imm, 28)                        # 20 + 28 = 48B (8-byte aligned)
+    E(mov_reg, 4, 0)                         # r4 = ctrl
+    E(mov_reg, 5, 1)                         # r5 = out_buf
+    E(bl, LED_TASK)                          # Run stock LED task first
+
+    E(bl, labels["sync_act_track"])                  # r0 = act_track, r1 = RAM_STATE
+    E(mov_reg, 6, 1)                         # r6 = RAM_STATE
+    if not stock_s1:
+        E(cmp_imm, 0, 0)
+        E(b_cond, "led_s1", "eq")
+    E(cmp_imm, 0, 1)
+    E(b_cond, "led_s2", "eq")
+    E(mov_reg, 0, 4)
+    E(bl, labels["get_shift"])
+    E(strb_w, 0, 6, O_SHIFT_LIVE)
+    E(b, "led_exit")
+
+    # Synth 1 Macro LED Colors (-1=Purple, 0=Cyan, +1=Green diagnostic, +2=Orange)
+    a.label("led_s1")
+    E(movs_imm, 0, 0)
+    E(str_sp, 0, 8)                          # [sp, #8] = track 0
+    E(ldrb_imm, 1, 6, O_S1_PAGE)
+    E(lsls_imm, 0, 1, 24)
+    E(raw, asrs_imm(0, 0, 24))               # r0 = sign-extended page
+    E(str_sp, 0, 12)                         # [sp, #12] = page
+    E(movs_imm, 0, 0)
+    E(str_sp, 0, 16)                         # [sp, #16] = voice 0
+
+    E(cmp_imm, 1, 1)
+    E(b_cond, "s1_plus1", "eq")
+    E(cmp_imm, 1, 2)
+    E(b_cond, "s1_org", "eq")
+    E(cmp_imm, 1, 0xFF)
+    E(b_cond, "s1_purp", "eq")
+    E(movw, 3, COL_CYAN)
+    E(b, "led_knob_setup")
+    a.label("s1_plus1")
+    E(movw, 3, COL_GREEN_HI)                     # page +1 = Green (distinct from page 0 Cyan)
+    E(b, "led_knob_setup")
+    a.label("s1_org")
+    E(movw, 3, COL_ORANGE)
+    E(b, "led_knob_setup")
+    a.label("s1_purp")
+    E(movw, 3, COL_PURPLE)
+    E(b, "led_knob_setup")
+
+    # Synth 2 Macro LED Colors (-2=Purple, -1=Blue, 0=Yellow, +1=Cyan diagnostic, +2=Orange)
+    a.label("led_s2")
+    E(movs_imm, 0, 1)
+    E(str_sp, 0, 8)                          # [sp, #8] = track 1
+    E(ldrb_imm, 1, 6, O_S2_PAGE)
+    E(lsls_imm, 0, 1, 24)
+    E(raw, asrs_imm(0, 0, 24))               # r0 = sign-extended page
+    E(str_sp, 0, 12)                         # [sp, #12] = page
+    E(ldrb_imm, 0, 6, O_S2_VOICE)
+    E(str_sp, 0, 16)                         # [sp, #16] = voice
+
+    E(cmp_imm, 1, 1)
+    E(b_cond, "s2_plus1", "eq")
+    E(cmp_imm, 1, 2)
+    E(b_cond, "s2_org", "eq")
+    E(cmp_imm, 1, 0xFF)
+    E(b_cond, "s2_blue", "eq")
+    E(cmp_imm, 1, 0xFE)
+    E(b_cond, "s2_purp", "eq")
+    E(movw, 3, COL_YELLOW)                      # page 0 Yellow (distinct from S1 Cyan)
+    E(b, "led_knob_setup")
+    a.label("s2_plus1")
+    E(movw, 3, COL_CYAN)                     # Same temporary hardware probe on Synth 2
+    E(b, "led_knob_setup")
+    a.label("s2_org")
+    E(movw, 3, COL_ORANGE)
+    E(b, "led_knob_setup")
+    a.label("s2_blue")
+    E(movw, 3, COL_BLUE)
+    E(b, "led_knob_setup")
+    a.label("s2_purp")
+    E(movw, 3, COL_PURPLE)
+
+    # Loop 8 knobs: call DE_KNOB(track, page, voice, knob_id, delta=0, shift=live_shift)
+    # Tag custom brightness with bit 15; stock LED special/pulse codes stay untagged.
+    # c_led_conv strips the tag and sends val 0..127 to the stock RGB scaler.
+    a.label("led_knob_setup")
+    E(str_sp, 3, 20)                         # [sp, #20] = base_color
+    E(movs_imm, 0, 0)
+    E(cmp_imm, 4, 0)
+    E(b_cond, "led_sh_st", "eq")
+    E(mov_reg, 0, 4)
+    E(bl, labels["get_shift"])
+    a.label("led_sh_st")
+    E(str_sp, 0, 24)                         # [sp, #24] = live_shift (0 or 1)
+    E(strb_w, 0, 6, O_SHIFT_LIVE)            # cache live Shift for telemetry
+    E(movs_imm, 7, 0)                        # r7 = knob_id (0..7)
+
+    a.label("led_knob_loop")
+    E(movs_imm, 0, 0)
+    E(str_sp, 0, 0)                          # arg5 [sp, #0] delta = 0
+    E(ldr_sp, 0, 24)
+    E(str_sp, 0, 4)                          # arg6 [sp, #4] shift = live_shift
+    E(ldr_sp, 0, 8)                          # arg1 r0 = track
+    E(ldr_sp, 1, 12)                         # arg2 r1 = page
+    E(ldr_sp, 2, 16)                         # arg3 r2 = voice
+    E(mov_reg, 3, 7)                         # arg4 r3 = knob_id
+    E(bl, DE_KNOB)                           # r0 = val (0..127)
+
+    # Synth 1 Page -1 K1 (EXT SRC): color-code macro LED to match selected track source
+    E(cmp_imm, 7, 0)
+    E(b_cond, "led_ext_skip", "ne")
+    E(ldr_sp, 1, 8)
+    E(ldr_sp, 2, 12)
+    E(adds_imm8, 2, 1)
+    E(orrs_reg, 1, 2)
+    E(b_cond, "led_ext_skip", "ne")
+    E(ldrb_w, 2, 6, O_S1_EXTSRC)
+    E(bl, labels["get_ext_col"])                     # r1 = EXT_SRC_COLORS[r2], clamps r2 >= 10 -> 0
+    E(movs_imm, 0, 48)
+    E(cmp_imm, 2, 0)
+    E(it, "ne")
+    E(movs_imm, 0, 127)
+    E(b, "led_knob_pack")
+
+    a.label("led_ext_skip")
+    E(cmp_imm, 0, 127)
+    E(it, "hi")
+    E(movs_imm, 0, 127)                      # clamp 0..127
+    E(ldr_sp, 1, 20)                         # r1 = base_color
+
+    a.label("led_knob_pack")
+    E(movs_imm, 2, 0x80)
+    E(orrs_reg, 0, 2)                        # high-byte bit 7 marks custom ring brightness
+    E(lsls_imm, 0, 0, 8)
+    E(orrs_reg, 0, 1)                        # r0 = 0x8000 | (val << 8) | color
+
+    E(movw, 1, 2 * 60)
+    E(lsls_imm, 2, 7, 1)
+    E(adds_reg, 1, 1, 2)
+    E(strh_reg, 0, 5, 1)                     # out_buf[60 + knob_id] = 0x8000 | (val << 8) | base_color
+
+    E(adds_imm8, 7, 1)
+    E(cmp_imm, 7, 8)
+    E(b_cond, "led_knob_loop", "lo")
+
+    # Octave LEDs (51=DOWN, 52=UP):
+    # - Synth 1 & Synth 2: direct page bounds even without Shift,
+    #   preserving stock LEDs when in Preset View (S1: S_CUR == 0, S2: S_CUR == 9) without Shift.
+    E(ldr_sp, 0, 8)                          # r0 = track (0 or 1)
+    E(cmp_imm, 0, 1)
+    E(b_cond, "led_oct_s2_chk", "eq")
+
+    E(cmp_imm, 4, 0)
+    E(b_cond, "led_set_oct_s1", "eq")
+    E(ldr_sp, 0, 24)                         # live_shift
+    E(cmp_imm, 0, 0)
+    E(b_cond, "led_set_oct_s1", "ne")
+    imm32(0, CTRL_MGR)
+    E(ldr_imm, 1, 0, 0x6C)
+    E(cmp_imm, 1, 0)
+    E(b_cond, "led_set_oct_s1", "eq")
+    E(ldrb_w, 1, 0, 0x152)
+    E(cmp_imm, 1, S1_PRESET_SUB)
+    E(b_cond, "led_s1_pads", "eq")           # unshifted S1 Preset View -> keep stock page LEDs
+
+    a.label("led_set_oct_s1")
+    imm32(0, RAM_STATE)
+    E(ldrb_imm, 1, 0, O_S1_PAGE)
+    E(movw, 3, COL_DIM_W)
+    E(cmp_imm, 1, 0xFF)                      # -1 -> DOWN off
+    E(it, "eq")
+    E(movs_imm, 3, COL_OFF)
+    E(movw, 2, 2 * 51)
+    E(strh_reg, 3, 5, 2)
+    E(movw, 3, COL_DIM_W)
+    E(cmp_imm, 1, 2)                         # +2 -> UP off
+    E(it, "eq")
+    E(movs_imm, 3, COL_OFF)
+    E(movw, 2, 2 * 52)
+    E(strh_reg, 3, 5, 2)
+
+    a.label("led_s1_pads")
+    E(mov_reg, 0, 4)
+    E(mov_reg, 1, 5)
+    E(bl, "c_s1_note_leds")
+    E(b, "led_exit")
+
+    a.label("led_oct_s2_chk")
+    E(cmp_imm, 4, 0)
+    E(b_cond, "led_set_oct_s2", "eq")
+    E(ldr_sp, 0, 24)                         # live_shift
+    E(cmp_imm, 0, 0)
+    E(b_cond, "led_set_oct_s2", "ne")
+    imm32(0, CTRL_MGR)
+    E(ldr_imm, 1, 0, 0x6C)
+    E(cmp_imm, 1, 0)
+    E(b_cond, "led_set_oct_s2", "eq")
+    E(ldrb_w, 1, 0, 0x152)
+    E(cmp_imm, 1, 9)
+    E(b_cond, "led_exit", "eq")              # unshifted S2 Preset View -> keep stock page LEDs
+
+    a.label("led_set_oct_s2")
+    imm32(0, RAM_STATE)
+    E(ldrb_imm, 1, 0, O_S2_PAGE)
+    E(movw, 3, COL_DIM_W)
+    E(cmp_imm, 1, 0xFE)                      # -2 -> DOWN off
+    E(it, "eq")
+    E(movs_imm, 3, COL_OFF)
+    E(movw, 2, 2 * 51)
+    E(strh_reg, 3, 5, 2)
+    E(movw, 3, COL_DIM_W)
+    E(cmp_imm, 1, 2)                         # +2 -> UP off
+    E(it, "eq")
+    E(movs_imm, 3, COL_OFF)
+    E(movw, 2, 2 * 52)
+    E(strh_reg, 3, 5, 2)
+
+    # Synth 2 Note View LED overlay (filtered per-drum step grid & 16-pad focus/held glow)
+    E(cmp_imm, 4, 0)
+    E(b_cond, "led_exit", "eq")
+    E(mov_reg, 0, 4)
+    E(mov_reg, 1, 5)
+    E(mov_reg, 2, 6)
+    E(bl, "c_s2_note_leds")
+
+    a.label("led_exit")
+    E(add_sp_imm, 28)
+    E(pop_list, [4, 5, 6, 7], pc=True)
+
+    a.label("c_s1_note_leds")                 # r0 ignored: always uses global CTRL_MGR
+    E(push_list, [3, 4, 5], lr=True)          # 16B (8B aligned)
+    E(mov_reg, 5, 1)                          # r5 = out_buf
+    imm32(0, CTRL_MGR)
+    E(mov_reg, 4, 0)                          # r4 = global manager
+    E(bl, labels["c_s1_is_noteview"])
+    E(cmp_imm, 0, 0)
+    E(b_cond, "s1nl_exit", "eq")
+
+    # v5.2.116 octave source with hardware fallback. v5.2.115 read the octave
+    # stock-faithfully (cont[0x18C]==1, idx=PARAM_GET([cont+0x188],0) in 4..7,
+    # model=[cont+idx*4+0x124], store=[model+0x10]) and STILL showed stock
+    # colors on hardware — one gate in that chain silently kills the overlay.
+    # Keep the live read as the preferred source (it self-syncs the echo byte),
+    # but on ANY gate failure fall back to the MOD-managed O_S1_OCT_POS byte
+    # maintained by the pad-press hook, so the ladder can never go dark. The
+    # clr_dup gate is gone: holding Clear/Duplicate in Note View no longer
+    # hides the ladder (the pads themselves still pass through to stock).
+    imm32(4, CONT_OBJ)                        # r4 = cont object
+    E(ldrb_w, 0, 4, 0x18C)                    # r0 = cont[0x18C] view-mode byte (do not clobber callee-saved r6)
+    E(cmp_imm, 0, 1)                          # stock octave path only runs when == 1
+    E(b_cond, "s1nl_fallback", "ne")
+    imm32(2, CONT_OBJ + 0x188)
+    E(ldr_imm, 0, 2, 0)                       # r0 = idx param store
+    E(cmp_imm, 0, 0)
+    E(b_cond, "s1nl_fallback", "eq")          # NULL guard (stock skips this; avoid a fault)
+    E(movs_imm, 1, 0)
+    E(bl, PARAM_GET)                          # r0 = &idx byte (clobbers r0/r2/r3 only)
+    E(ldrb_imm, 3, 0, 0)                      # r3 = live track idx (stock range 4..7)
+    E(cmp_imm, 3, 4)
+    E(b_cond, "s1nl_fallback", "lo")          # idx < 4 -> not a track slot
+    E(cmp_imm, 3, 7)
+    E(b_cond, "s1nl_fallback", "hi")          # idx > 7 -> not a track slot
+    E(lsls_imm, 3, 3, 2)                      # r3 = idx*4
+    imm32(2, CONT_OBJ + 0x124)                # r2 = &model[idx]
+    E(adds_reg, 2, 2, 3)                      # r2 += idx*4  (arithmetic, NOT ldrh_reg — that loads memory)
+    E(ldr_imm, 2, 2, 0)                       # r2 = model slot
+    E(cmp_imm, 2, 0)
+    E(b_cond, "s1nl_fallback", "eq")
+    E(ldr_imm, 0, 2, 0x10)                    # r0 = [model+0x10] octave param store
+    E(cmp_imm, 0, 0)
+    E(b_cond, "s1nl_fallback", "eq")
+    E(movs_imm, 1, 0)
+    E(bl, PARAM_GET)
+    E(ldrb_imm, 4, 0, 0)                      # r4 = live octave 0..4
+    imm32(0, RAM_STATE)
+    E(strb_imm, 4, 0, O_S1_OCT_POS)           # self-sync the echo byte from the live read
+
+    a.label("s1nl_fallback")                  # gate-independent: trust the MOD echo byte
+    imm32(0, RAM_STATE)
+    E(ldrb_imm, 4, 0, O_S1_OCT_POS)           # r4 = echo (init 2, kept fresh by pad hook)
+    E(cmp_imm, 4, 4)
+    E(it, "hi")                               # corrupt/foreign byte -> middle
+    E(movs_imm, 4, 2)
+    a.label("s1nl_ok")
+
+    # Brightness ladder (no flash): both octave pads share the same
+    # neutral green at the middle octave (tagged, brightness 0 -> the stock
+    # scaler's ~10% floor); stepping up/down brightens that direction's pad one
+    # level (neutral -> mid -> full) so direction and distance from middle are
+    # readable at a glance. All three levels go through the proven tagged
+    # scaler path — never the untagged raw-RAM table. Pads mirror the live
+    # octave every frame.
+    E(cmp_imm, 4, 2)
+    E(b_cond, "s1nl_lat_up", "lo")            # octave 0..1: pad 16 brightens
+    E(b_cond, "s1nl_lat_dn", "hi")            # octave 3..4: pad 24 brightens
+    imm32(0, COL_GREEN_NEUTRAL)                 # middle: both neutral
+    E(strh_imm, 0, 5, 2 * 16)
+    E(strh_imm, 0, 5, 2 * 24)
+    E(b, "s1nl_exit")
+
+    a.label("s1nl_lat_up")
+    E(cmp_imm, 4, 0)
+    E(b_cond, "s1nl_up_full", "eq")
+    imm32(0, COL_GREEN_MID)
+    E(strh_imm, 0, 5, 2 * 16)                 # one up: pad 16 mid green
+    imm32(0, COL_GREEN_NEUTRAL)
+    E(strh_imm, 0, 5, 2 * 24)
+    E(b, "s1nl_exit")
+    a.label("s1nl_up_full")
+    imm32(0, COL_GREEN_FULL)
+    E(strh_imm, 0, 5, 2 * 16)                 # two up: pad 16 full green
+    imm32(0, COL_GREEN_NEUTRAL)
+    E(strh_imm, 0, 5, 2 * 24)
+    E(b, "s1nl_exit")
+
+    a.label("s1nl_lat_dn")
+    E(cmp_imm, 4, 4)
+    E(b_cond, "s1nl_dn_full", "eq")
+    imm32(0, COL_GREEN_MID)
+    E(strh_imm, 0, 5, 2 * 24)                 # one down: pad 24 mid green
+    imm32(0, COL_GREEN_NEUTRAL)
+    E(strh_imm, 0, 5, 2 * 16)
+    E(b, "s1nl_exit")
+    a.label("s1nl_dn_full")
+    imm32(0, COL_GREEN_FULL)
+    E(strh_imm, 0, 5, 2 * 24)                 # two down: pad 24 full green
+    imm32(0, COL_GREEN_NEUTRAL)
+    E(strh_imm, 0, 5, 2 * 16)
+    a.label("s1nl_exit")
+    E(pop_list, [3, 4, 5], pc=True)
+
+    # Synth 2 Note View + Ratchet View LED overlay: r0 = ctrl, r1 = out_buf, r2 = RAM_STATE
+    a.label("c_s2_note_leds")
+    E(push_list, [3, 4, 5, 6, 7], lr=True)    # 24B
+    E(sub_sp_imm, 24)                         # 48B (8B aligned); [0]=play, [4]=pat, [8]=page, [12]=sel_note, [16]=mode
+    E(mov_reg, 4, 0)                          # r4 = ctrl
+    E(mov_reg, 5, 1)                          # r5 = out_buf
+    E(mov_reg, 6, 2)                          # r6 = RAM_STATE
+    E(bl, labels["c_s2_is_noteview"])
+    E(cmp_imm, 0, 0)
+    E(b_cond, "snl_is_nv", "ne")
+    E(mov_reg, 0, 4)
+    E(bl, labels["c_s2_is_ratchetview"])
+    E(cmp_imm, 0, 0)
+    E(b_cond, "snl_is_rv", "ne")
+    E(b, "snl_exit")
+    a.label("snl_is_nv")
+    E(movs_imm, 0, 0)
+    E(b, "snl_chk_clr")
+    a.label("snl_is_rv")
+    E(movs_imm, 0, 1)
+    a.label("snl_chk_clr")
+    E(str_sp, 0, 16)
+    E(mov_reg, 0, 4)
+    E(bl, labels["c_s2_is_clr_dup"])
+    E(cmp_imm, 0, 0)
+    E(b_cond, "snl_ok", "eq")
+    E(b, "snl_exit")
+
+    a.label("snl_ok")
+    imm32(0, PLAY_STORE)
+    E(movs_imm, 1, 0)
+    E(bl, PARAM_GET)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "snl_noplay", "eq")
+    E(ldrb_imm, 0, 0, 0)
+    E(movs_imm, 1, 1)
+    E(tst_reg, 0, 1)
+    E(b_cond, "snl_noplay", "eq")
+    imm32(0, ENGINE_OBJ + 0x34)
+    E(ldr_imm, 0, 0, 0)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "snl_noplay", "eq")
+    E(movs_imm, 1, 1)
+    E(bl, PARAM_GET)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "snl_noplay", "eq")
+    E(ldrb_imm, 0, 0, 0)
+    E(movs_imm, 1, 31)
+    E(ands_reg, 0, 1)
+    E(b, "snl_st_play")
+    a.label("snl_noplay")
+    E(movs_imm, 0, 0xFF)
+    a.label("snl_st_play")
+    E(str_sp, 0, 0)
+
+    E(bl, labels["c_s2_pat"])
+    E(str_sp, 0, 4)
+    E(bl, labels["c_s2_page"])
+    E(str_sp, 0, 8)
+    E(ldrb_imm, 0, 6, O_S2_VOICE)
+    E(adds_imm8, 0, S2_PAT_BASE)
+    E(str_sp, 0, 12)
+
+    # Top row (pads 0..15): playhead WHITE, selected ratchet step CYAN, multi-hit ORANGE, single-hit GREEN_HI; empty keeps stock LED
+    E(movs_imm, 7, 0)
+    a.label("snl_top_loop")
+    E(ldr_sp, 0, 8)
+    E(adds_reg, 1, 0, 7)
+    E(ldr_sp, 2, 0)
+    E(cmp_reg, 1, 2)
+    E(b_cond, "snl_top_white", "eq")
+    E(ldr_sp, 0, 16)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "snl_top_mask", "eq")
+    E(ldrb_imm, 2, 6, O_S2_RSTEP)
+    E(cmp_reg, 1, 2)
+    E(b_cond, "snl_top_cyan", "eq")
+    a.label("snl_top_mask")
+    E(ldr_sp, 0, 4)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "snl_top_off", "eq")
+    E(movs_imm, 2, 28)
+    E(muls, 1, 2)
+    E(adds_reg, 0, 0, 1)
+    E(ldr_sp, 1, 12)
+    E(bl, labels["c_s2_step_mask"])
+    E(cmp_imm, 0, 0)
+    E(b_cond, "snl_top_off", "eq")
+    E(mov_reg, 1, 0)
+    E(subs_imm8, 1, 1)
+    E(tst_reg, 0, 1)
+    E(b_cond, "snl_top_orange", "ne")
+    E(movs_imm, 3, COL_GREEN_HI)
+    E(b, "snl_top_wr")
+    a.label("snl_top_orange")
+    E(movs_imm, 3, COL_ORANGE)
+    E(b, "snl_top_wr")
+    a.label("snl_top_cyan")
+    E(movs_imm, 3, COL_CYAN)
+    E(b, "snl_top_wr")
+    a.label("snl_top_white")
+    E(movs_imm, 3, COL_WHITE)
+    E(b, "snl_top_wr")
+    a.label("snl_top_off")
+    E(b, "snl_top_next")                       # Leave the stock empty-step color intact
+    a.label("snl_top_wr")
+    E(lsls_imm, 0, 7, 1)
+    E(strh_reg, 3, 5, 0)
+    a.label("snl_top_next")
+    E(adds_imm8, 7, 1)
+    E(cmp_imm, 7, 16)
+    E(b_cond, "snl_top_loop", "lo")
+
+    E(ldr_sp, 0, 16)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "snl_rat_bot", "ne")
+
+    # Note View bottom rows (pads 16..31): selected drum WHITE, held GREEN_HI, idle GREEN_DIM
+    E(ldr_imm, 3, 6, O_S2_SWAL)
+    E(lsrs_imm, 3, 3, 16)
+    E(str_sp, 3, 0)
+    E(movs_imm, 7, 0)
+    a.label("snl_bot_loop")
+    E(ldrb_imm, 2, 6, O_S2_VOICE)
+    E(cmp_reg, 7, 2)
+    E(b_cond, "snl_bot_white", "eq")
+    E(ldr_sp, 0, 0)
+    E(lsrs_reg, 0, 7)
+    E(movs_imm, 1, 1)
+    E(tst_reg, 0, 1)
+    E(b_cond, "snl_bot_hi", "ne")
+    E(movs_imm, 3, COL_GREEN_DIM)
+    E(b, "snl_bot_wr")
+    a.label("snl_bot_hi")
+    E(movs_imm, 3, COL_GREEN_HI)
+    E(b, "snl_bot_wr")
+    a.label("snl_bot_white")
+    E(movs_imm, 3, COL_WHITE)
+    a.label("snl_bot_wr")
+    E(mov_reg, 0, 7)
+    E(adds_imm8, 0, 16)
+    E(lsls_imm, 0, 0, 1)
+    E(strh_reg, 3, 5, 0)
+    E(adds_imm8, 7, 1)
+    E(cmp_imm, 7, 16)
+    E(b_cond, "snl_bot_loop", "lo")
+    E(b, "snl_exit")
+
+    # Ratchet View bottom rows: 16..21 microsteps 0..5, 22..23 off, 24..27 presets 1x/2x/3x/6x, 28..31 off
+    a.label("snl_rat_bot")
+    E(movs_imm, 7, 0)
+    E(mov_reg, 0, 6)
+    E(bl, labels["c_s2_rstep_ptr"])
+    E(cmp_imm, 0, 0)
+    E(b_cond, "srb_got_m", "eq")
+    E(bl, labels["c_s2_step_mask"])
+    E(mov_reg, 7, 0)
+    a.label("srb_got_m")
+    E(movs_imm, 4, 0)
+    a.label("srb_loop")
+    E(cmp_imm, 4, 6)
+    E(b_cond, "srb_chk_pre", "hs")
+    E(movs_imm, 0, 1)
+    E(lsls_reg, 0, 4)
+    E(movs_imm, 3, COL_DIM_W)
+    E(tst_reg, 7, 0)
+    E(it, "ne")
+    E(movs_imm, 3, COL_CYAN)
+    E(b, "srb_wr")
+    a.label("srb_chk_pre")
+    E(cmp_imm, 4, 8)
+    E(b_cond, "srb_off", "lo")
+    E(cmp_imm, 4, 12)
+    E(b_cond, "srb_off", "hs")
+    E(mov_reg, 1, 4)
+    E(subs_imm8, 1, 8)
+    E(movw, 2, 0x0901)
+    E(movt, 2, 0x3F15)
+    E(lsls_imm, 1, 1, 3)
+    E(lsrs_reg, 2, 1)
+    E(movs_imm, 0, 0x3F)
+    E(ands_reg, 2, 0)
+    E(movs_imm, 3, COL_YELLOW)
+    E(cmp_reg, 7, 2)
+    E(it, "eq")
+    E(movs_imm, 3, COL_ORANGE)
+    E(b, "srb_wr")
+    a.label("srb_off")
+    E(movs_imm, 3, COL_OFF)
+    a.label("srb_wr")
+    E(mov_reg, 0, 4)
+    E(adds_imm8, 0, 16)
+    E(lsls_imm, 0, 0, 1)
+    E(strh_reg, 3, 5, 0)
+    E(adds_imm8, 4, 1)
+    E(cmp_imm, 4, 16)
+    E(b_cond, "srb_loop", "lo")
+
+    a.label("snl_exit")
+    E(add_sp_imm, 24)
+    E(pop_list, [3, 4, 5, 6, 7], pc=True)
+
+    # ------------------------------------------------------------------
     # c_led_wrap(r0 = ctrl, r1 = out_buf): Save-arm / SD-error LED + ext_src dirty sync
     # ------------------------------------------------------------------
     a.label("c_led_wrap")
@@ -3424,7 +3463,7 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(sub_sp_imm, 4)                         # 16B = 8B aligned
     E(mov_reg, 4, 0)                         # r4 = ctrl
     E(mov_reg, 5, 1)                         # r5 = out_buf
-    E(bl, labels["c_led_task"])
+    E(bl, "c_led_task")
     imm32(0, RAM_STATE)
     E(ldr_imm, 1, 0, O_MAGIC)
     imm32(2, MAGIC)
@@ -4056,6 +4095,8 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(strh_imm, 1, 0, O_S2_MSWAL)
     E(movs_imm, 1, 0xFF)
     E(strb_w, 1, 0, O_PREV_EXTSRC)
+    E(movs_imm, 1, 2)
+    E(strb_imm, 1, 0, O_S1_OCT_POS)          # reset S1 octave ladder echo to centered middle
     imm32(1, SESSION_OBJ)
     E(ldr_imm, 0, 1, 0x14)
     E(cmp_imm, 0, 0)
@@ -4082,6 +4123,8 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(strh_imm, 1, 0, O_S2_MSWAL)
     E(movs_imm, 1, 0xFF)
     E(strb_w, 1, 0, O_PREV_EXTSRC)
+    E(movs_imm, 1, 2)
+    E(strb_imm, 1, 0, O_S1_OCT_POS)          # reset S1 octave ladder echo to centered middle
     imm32(1, SESSION_OBJ)
     E(ldr_imm, 4, 1, 0x14)
     E(cmp_imm, 4, 0)
@@ -4153,12 +4196,12 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(movs_imm, 3, 0x7F)
     E(ands_reg, 1, 3)                      # r1 = brightness 0..127
     E(raw, bytes.fromhex("52f82730"))      # ldr.w r3, [r2, r7, lsl #2] — table word
-    E(sub_sp_imm, 4)
+    E(sub_sp_imm, 8)
     E(str_sp, 3, 0)                        # scratch copy (scaler rewrites [r0])
     E(mov_reg, 0, 13)                      # r0 = sp
     E(bl, LED_SCALER)                      # scale in place; preserves r4..r11
     E(ldr_sp, 3, 0)
-    E(add_sp_imm, 4)
+    E(add_sp_imm, 8)
     E(mov_reg, 8, 3)                       # r8 = scaled word; loop tail stores r8
     E(b_w, LED_LOOP1_TAIL)
     a.label("cl1_stock")
