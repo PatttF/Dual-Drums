@@ -157,6 +157,7 @@ class ResamplerHarness:
         self.dsp_x[0x1D8D + 4 * 63 + 1] = 0x004000  # max_end = 0x5C4000 -> base >= 0x5C4300
 
         self.drum_sample_idx = [0, 17, 2, 3]
+        self.drum_params: dict[tuple[int, int], int] = {}
         self.files: dict[str, bytearray] = {}
         self.open_path: str | None = None
         self.open_pos = 0
@@ -191,7 +192,7 @@ class ResamplerHarness:
             DSP_DMA_WRITE: self._h_dsp_dma_write,
             PARAM_GET: self._h_param_get,
             STOCK_GETTER: self._h_stock_getter,
-            0x08029A1C: lambda: self.mu.reg_write(UC_ARM_REG_PC, self.mu.reg_read(UC_ARM_REG_LR) | 1),
+            0x08029A1C: self._h_stock_setter,
             BTN_PRESS_CONT: lambda: self._stock_ret("BTN_PRESS_CONT"),
             BTN_REL_CONT: lambda: self._stock_ret("BTN_REL_CONT"),
             PAD_CONT: lambda: self._stock_ret("PAD_CONT"),
@@ -290,8 +291,18 @@ class ResamplerHarness:
         idx = self.mu.reg_read(UC_ARM_REG_R1)
         if grp == 0x10 and idx % 7 == 0 and (idx // 7) < 4:
             self._ret(self.drum_sample_idx[idx // 7])
+        elif (grp, idx) in self.drum_params:
+            self._ret(self.drum_params[(grp, idx)])
         else:
             self._ret(0)
+
+    def _h_stock_setter(self):
+        # stock_param_set(cb[1], grp, idx, val & 127)
+        grp = self.mu.reg_read(UC_ARM_REG_R1)
+        idx = self.mu.reg_read(UC_ARM_REG_R2)
+        val = self.mu.reg_read(UC_ARM_REG_R3) & 0x7F
+        self.drum_params[(grp, idx)] = val
+        self.mu.reg_write(UC_ARM_REG_PC, self.mu.reg_read(UC_ARM_REG_LR) | 1)
 
     def _h_f_open(self):
         path = self._read_cstr(self.mu.reg_read(UC_ARM_REG_R1))
@@ -1021,7 +1032,118 @@ def main():
     assert struct.unpack("<I", h13.mu.mem_read(syms["rsmp_sdram_cursor"], 4))[0] == 0, "op=5 must clear rsmp_sdram_cursor!"
     print("[ok] 13. v5.2.186 Mode-0 base reset, Y-SDRAM wrap eviction & de_project_load rsmp_ov_dirty verified")
 
-    print("\n[+] ALL 13 RESAMPLER END-TO-END TESTS PASSED!")
+    # 14. v5.2.187 Recorded sample auto-params (Pitch=64, Decay=127, Start=0, End=127),
+    #     original stock backup/preserve across re-records, Clear+Pad restore & dsptool t=2.08s sustain
+    h14 = ResamplerHarness(bin_path)
+    def rec_h14(drum_idx: int, slot: int, amp: int, ns: int, t0: int):
+        h14.drum_sample_idx[drum_idx] = slot
+        h14.mu.mem_write(CTRL_MGR + 0x152, bytes([37 + 8 * drum_idx]))
+        h14.set_ms(t0)
+        h14.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+        h14.set_ms(t0 + 500)
+        h14.ui_tick(1, drum_idx)
+        for _ in range(6):
+            h14.svc_tick()
+        h14.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
+        h14.set_ms(t0 + 510)
+        h14.ui_tick(1, drum_idx)
+        h14.set_ms(t0 + 510 + 4 * 500 + 10)
+        h14.ui_tick(1, drum_idx)
+        h14.svc_tick()
+        h14.run_sd_worker_step()
+        h14.svc_tick()
+        h14.set_ms(t0 + 510 + 4 * 500 + 15)
+        h14.ui_tick(1, drum_idx)
+        h14.push_stereo([(amp, amp)] * ns)
+        h14.svc_tick()
+        h14.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+        for s in range(60):
+            h14.set_ms(t0 + 3000 + s)
+            h14.svc_tick()
+            h14.run_sd_worker_step()
+        h14.ui_tick(1, drum_idx)
+
+    # Seed Drum 1 Pad 0 with stock Pitch=48, Decay=40, Start=30, End=80
+    h14.drum_sample_idx[0] = 0
+    h14.drum_params[(0x10, 2)] = 48  # Pitch
+    h14.drum_params[(0x10, 3)] = 40  # Decay
+    h14.mu.mem_write(syms["drum_se_ui"], bytes([30, 80]))
+    h14.mu.mem_write(syms["drum_se_raw"], struct.pack("<II", 30 << 16, 81 << 16))
+    rec_h14(0, 0, 6000, 600, 1000)
+
+    # Take 1 must set DRUM_PAD_PAR[0][0] & live stock/SE to (Pitch=64, Decay=127, Start=0, End=127)
+    dp0 = list(h14.mu.mem_read(0x2004B600, 7))
+    assert (dp0[1], dp0[2], dp0[5], dp0[6]) == (64, 127, 0, 127), f"Take 1 DRUM_PAD_PAR mismatch: {dp0}"
+    assert h14.drum_params[(0x10, 2)] == 64 and h14.drum_params[(0x10, 3)] == 127, (
+        f"Take 1 stock writes mismatch: {h14.drum_params}"
+    )
+    assert list(h14.mu.mem_read(syms["drum_se_ui"], 2)) == [0, 127], "Take 1 drum_se_ui must be (0, 127)"
+    pool0 = list(h14.mu.mem_read(0x2004DD20, 10))
+    assert tuple(pool0[6:10]) == (48, 40, 30, 80), f"Pool backup mismatch after Take 1: {pool0[6:10]}"
+
+    # Tweak Decay=90, then Take 2: must reset Decay=127 while preserving original backup (48, 40, 30, 80)
+    h14.drum_params[(0x10, 3)] = 90
+    h14.call(DE_AUTO_EVENT, 5, 0, 2, 90)
+    rec_h14(0, 0, 7000, 700, 7000)
+    dp0_2 = list(h14.mu.mem_read(0x2004B600, 7))
+    assert (dp0_2[1], dp0_2[2], dp0_2[5], dp0_2[6]) == (64, 127, 0, 127), f"Take 2 DRUM_PAD_PAR mismatch: {dp0_2}"
+    assert h14.drum_params[(0x10, 3)] == 127, f"Take 2 must reset stock Decay=127, got {h14.drum_params[(0x10, 3)]}"
+    pool0_2 = list(h14.mu.mem_read(0x2004DD20, 10))
+    assert tuple(pool0_2[6:10]) == (48, 40, 30, 80), f"Take 2 overwrote original backup: {pool0_2[6:10]}"
+
+    # Clear + Pad 16 restores original stock (48, 40, 30, 80) to both DRUM_PAD_PAR and stock/SE
+    h14.clr_held = 1
+    h14.drum_page = 0
+    h14.mu.mem_write(CTRL_MGR + 0x152, bytes([37]))
+    h14.call(PAD_ENTRY, FAKE_MGR, 16, 100)
+    dp0_r = list(h14.mu.mem_read(0x2004B600, 7))
+    assert (dp0_r[1], dp0_r[2], dp0_r[5], dp0_r[6]) == (48, 40, 30, 80), f"Clear+Pad DRUM_PAD_PAR mismatch: {dp0_r}"
+    assert h14.drum_params[(0x10, 2)] == 48 and h14.drum_params[(0x10, 3)] == 40, (
+        f"Clear+Pad stock restore mismatch: {h14.drum_params}"
+    )
+    assert list(h14.mu.mem_read(syms["drum_se_ui"], 2)) == [30, 80], "Clear+Pad drum_se_ui must restore (30, 80)"
+    assert list(h14.mu.mem_read(0x2004DD20, 10)) == [0] * 10, "Clear+Pad must zero all 10 pool bytes"
+
+    # Verify Core 0 DSP56300 plays 240,000-sample waveform at full amplitude at t=2.08 s (pos=100,000) with Decay=127 (X:$A5=0)
+    import dspemu
+    img_b = bin_path.read_bytes()
+    dsp_ptr_b = struct.unpack_from("<I", img_b, dual_drum.DSP_TABLE - BASE)[0]
+    dsp_off_b = dsp_ptr_b - BASE
+    nw_b = int.from_bytes(img_b[dsp_off_b:dsp_off_b + 3], "big")
+    pw_b = [int.from_bytes(img_b[dsp_off_b + 6 + 3 * i:dsp_off_b + 9 + 3 * i], "big") for i in range(nw_b)]
+    regs_code_14 = [
+        0x61F400, 0x00009F,  # r1 = $9F (no new trigger)
+        0x62F400, 0x0000A3,  # r2 = $A3 (Drum 0 params; r2+$2 = $A5 decay)
+        0x63F400, 0x003720,  # r3 = $3720 (voice state)
+        0x05F424, 0xFFFFFF,  # m4 = $FFFFFF
+    ]
+    # r3+$4 is shifted left by 2 in 0x20ec (25000 << 2 = 100,000 samples = 2.08 s @ 48 kHz)
+    st_14 = [0x010000, 240000, 0x400000, 0, 25000, 0, 1, 0x7FFFFF] + [0] * 16
+    r_14, ran_14 = dspemu.run(
+        pw_b,
+        0x20B3,
+        mem=[
+            ("x", 0x003A, [32]),
+            ("x", 0x0039, [5]),
+            ("x", 0x009F, [0]),
+            ("x", 0x1ED7, [0x00A3]),
+            ("x", 0x1ED8, [0x3720]),
+            ("x", 0x00A3, [0, 0x000100, 0x000000, 0, 0, 0, 0x7FFFFF, 0x7FFFFF, 0]),
+            ("x", 0x3720, st_14),
+            ("y", 0x010000 + 100000, [0x400000] * 64),
+        ],
+        dumps=[("x", 0x2C46, 32), ("x", 0x3720, 8)],
+        maxins=50_000,
+        regs_code=regs_code_14,
+    )
+    out_14 = r_14.get(("x", 0x2C46), [])
+    st_out_14 = r_14.get(("x", 0x3720), [0] * 8)
+    assert ran_14 is not None and out_14 and out_14[-1] == 0x3FFFFF and st_out_14[7] == 0x7FFFFF, (
+        f"Expected full sustain 0x3FFFFF at t=2.08s with Decay=127, got last={hex(out_14[-1]) if out_14 else None} env={hex(st_out_14[7])}"
+    )
+    print("[ok] 14. v5.2.187 auto (Pitch=64, Decay=127, Start=0, End=127), backup/preserve, Clear+Pad restore & 2.08s full sustain verified")
+
+    print("\n[+] ALL 14 RESAMPLER END-TO-END TESTS PASSED!")
 
 
 if __name__ == "__main__":

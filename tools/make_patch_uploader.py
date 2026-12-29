@@ -397,7 +397,7 @@ def _extract_version_prefix(manifest: dict[str, Any] | None) -> str:
         m = re.search(r"\bv(\d+\.\d+(?:\.\d+)?)\b", name)
         if m:
             return f"v{m.group(1)}"
-    return "v5.2.186"
+    return "v5.2.187"
 
 
 def build_patch_entry(
@@ -457,7 +457,7 @@ def collect_patches(
             marker,
             primary_bin_data,
             f"{ver} [{marker}] — Warps Parasites + 16-Pad LXR-02 + Perf FX (Recommended)",
-            "Synth 1: Warps Parasites + 6 Plaits/Braids Engines + ZDF Filter (14 engines · 96 factory + 64 user pack slots, Mixer Mute) · Synth 2: 16-Pad LXR-02 Drum Machine (85 factory + 11 native pack slots, 1:1 grid, ratchets) · FX Page: 7 One-Pad Master Performance FX (Pads 25–31) · Components-safe custom patch tails · Fixed stock project save with WL51 synth state · 4-Mode MIDI Thru · USB live telemetry (ct_live.html)",
+            "Synth 1: Warps Parasites + 6 Plaits/Braids Engines + ZDF Filter (14 engines · 96 factory + 64 user pack slots, Mixer Mute) · Synth 2: 16-Pad LXR-02 Drum Machine (85 factory + 11 native pack slots, 1:1 grid, ratchets) · Stock Drums 1–4: Per-Pad 7-knob controls (4×64) + On-Device Master Audio Resampling (long-press Rec) · FX Page: 7 One-Pad Master Performance FX (Pads 25–31) · 48 kHz Stereo USB Audio Out (MSD off by default) · WL51 project save · 4-Mode MIDI Thru · USB live telemetry (ct_live.html)",
             "circuittracks-4486-WARPS-LXR-NATIVE.syx",
         )
     ]
@@ -469,7 +469,7 @@ def collect_patches(
                 s1_marker,
                 stock_s1_bin_data,
                 f"{ver} [{s1_marker}] — Stock Synth 1 + 16-Pad LXR-02 + Perf FX",
-                "Synth 1: 100% Stock Novation Nova Poly (stock knobs, note view, factory/user packs, presets, MIDI CC & mixer) · Synth 2: 16-Pad LXR-02 Drum Machine (85 factory + 11 native pack slots, 1:1 grid, ratchets) · FX Page: 7 One-Pad Master Performance FX (Pads 25–31) · WL51 project save · 4-Mode MIDI Thru · Ch16 CC27 fix · USB live telemetry",
+                "Synth 1: 100% Stock Novation Nova Poly (stock knobs, note view, factory/user packs, presets, MIDI CC & mixer) · Synth 2: 16-Pad LXR-02 Drum Machine (85 factory + 11 native pack slots, 1:1 grid, ratchets) · Stock Drums 1–4: Per-Pad 7-knob controls (4×64) + On-Device Master Audio Resampling (long-press Rec) · FX Page: 7 One-Pad Master Performance FX (Pads 25–31) · 48 kHz Stereo USB Audio Out (MSD off by default) · WL51 project save · 4-Mode MIDI Thru · Ch16 CC27 fix · USB live telemetry",
                 "circuittracks-4486-STOCK-S1-LXR.syx",
             )
         )

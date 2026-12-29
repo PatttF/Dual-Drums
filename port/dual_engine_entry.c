@@ -137,10 +137,10 @@ static uint8_t  telem_force;        /* defined with the telemetry state below */
  *   0x2004B600..0x2004BCFF (1792 B): DRUM_PAD_PAR[4][64][7] (vol,pitch,decay,dist,eq,start,end)
  *   0x2004BD00..0x2004BD1F (  32 B): RSMP_TAP (shared with usb_audio/a16/)
  *   0x2004BD20..0x2004DD1F (8192 B): RSMP_RING[4096] (power-of-2, 85.3 ms @ 48 kHz mono)
- *   0x2004DD20..0x2004DFEF ( 720 B): RSMP_POOL[120][6] (packed 24-bit LE [addr, len] pool)
+ *   0x2004DD20..0x2004DFEF ( 720 B): RSMP_POOL[72][10] (packed 24-bit LE [addr, len] + orig [pitch, decay, start, end])
  * Kept strictly < 0x2004E000 so emulator test scratch RAM and USB Audio (0x2004E700) stay untouched. */
 #define DRUM_OV_DSP_BASE       0x36ECu
-#define RSMP_POOL_MAX          120u
+#define RSMP_POOL_MAX          72u
 #define RSMP_RING_SAMPLES      4096u
 #define RSMP_REC_CHUNK_SAMPLES 2048u
 #define RSMP_REC_CHUNK_BYTES   4096u
@@ -222,14 +222,14 @@ _Static_assert(sizeof(drum_pad_meta_t) == 64u, "drum_pad_meta_t must be 64 bytes
 #define DRUM_PAD_PAR  ((uint8_t (*)[64][7])0x2004B600u)
 #define RSMP_TAP      ((rsmp_tap_t *)0x2004BD00u)
 #define RSMP_RING     ((int16_t *)0x2004BD20u)
-#define RSMP_POOL     ((uint8_t (*)[6])0x2004DD20u)
+#define RSMP_POOL     ((uint8_t (*)[10])0x2004DD20u)
 /* Reserve the full 0x2004B580..0x2004DFF0 span in .rsmpbuf for linker bounds checks. */
 static uint8_t rsmp_buf_guard[0x2A70u] __attribute__((section(".rsmpbuf"), used, aligned(4)));
 #else
 static uint8_t         drum_pad_par_host[4][64][7];
 static drum_pad_meta_t drum_pad_meta_host;
 static int16_t         rsmp_ring_host[RSMP_RING_SAMPLES];
-static uint8_t         rsmp_pool_host[RSMP_POOL_MAX][6];
+static uint8_t         rsmp_pool_host[RSMP_POOL_MAX][10];
 static rsmp_tap_t      rsmp_tap_host;
 #define DRUM_PAD_PAR  drum_pad_par_host
 #define DRUM_PAD_META (&drum_pad_meta_host)
@@ -241,6 +241,8 @@ static rsmp_tap_t      rsmp_tap_host;
 static uint8_t  rsmp_slot_idx[4][64];   /* 0 = stock pack sample, 1..RSMP_POOL_MAX = pool entry */
 static uint32_t rsmp_dsp_cur[4][2];     /* shadow of Core 0 X:$36EC..$36F3 [addr, len] */
 static uint8_t  rsmp_ov_dirty;          /* bitmask of drum tracks (0..3) needing mailbox sync */
+static uint8_t  rsmp_par_push_mask;     /* bitmask of drum tracks needing stock Pitch/Decay/SE push */
+static uint8_t  rsmp_rec_orig_par[4];   /* [pitch, decay, start, end] snapshot at count-in start */
 static uint32_t rsmp_sdram_base;
 static uint32_t rsmp_sdram_cursor;
 static uint32_t rsmp_max_samples;
@@ -299,6 +301,7 @@ static volatile uint8_t  rsmp_dsp_next_cmd;
 
 static void rsmp_ov_clear_all(uint32_t mark_dirty);
 static void rsmp_sync_drum_dsp(uint32_t d);
+static void rsmp_flush_pad_params(uint32_t d);
 
 static void rsmp_reset_all(void)
 {
@@ -319,6 +322,7 @@ static void rsmp_reset_all(void)
     rsmp_passthrough = 0u;
     rsmp_stop_req = 0u;
     rsmp_stop_wait = 0u;
+    rsmp_par_push_mask = 0u;
     rsmp_dsp_cmd = RSMP_DSP_NONE;
     rsmp_dsp_next_cmd = RSMP_DSP_NONE;
     rsmp_bulk_active = 0u;
@@ -576,6 +580,7 @@ void de_init(void)
     rsmp_max_samples = 0u;
     rsmp_pack_seen = 0u;
     rsmp_flash_kind = 0u;
+    rsmp_par_push_mask = 0u;
     memset(DRUM_PAD_META, 0, sizeof(drum_pad_meta_t));
     rsmp_ov_clear_all(0u);
     drum_pad_reset_all();
@@ -800,6 +805,8 @@ uint32_t de_auto_event(uint32_t op, uint32_t track, uint32_t arg2, uint32_t arg3
         /* Pre-trigger zero-latency Drum sync before stock 0x08051B54 voice trigger */
         uint32_t d = track & 3u;
         uint32_t slot = (uint32_t)stock_drum_get(7u * d) & 63u;
+        if (rsmp_par_push_mask & (1u << d))
+            rsmp_flush_pad_params(d);
         drum_pad_switch(d, slot);
         rsmp_sync_drum_dsp(d);
 #ifndef HOST_TEST
@@ -2788,11 +2795,12 @@ static inline uint32_t rsmp_ov_get(uint32_t d, uint32_t slot, uint32_t *addr, ui
     return 1u;
 }
 
-static uint32_t rsmp_ov_set(uint32_t d, uint32_t slot, uint32_t addr, uint32_t len)
+static uint32_t rsmp_ov_set(uint32_t d, uint32_t slot, uint32_t addr, uint32_t len, const uint8_t orig_par4[4])
 {
     uint32_t dd = d & 3u;
     uint32_t ss = slot & 63u;
     uint8_t idx = rsmp_slot_idx[dd][ss];
+    uint32_t is_new = 0u;
     if (idx == 0u || idx > RSMP_POOL_MAX) {
         uint32_t i;
         for (i = 0u; i < RSMP_POOL_MAX; i++) {
@@ -2804,23 +2812,50 @@ static uint32_t rsmp_ov_set(uint32_t d, uint32_t slot, uint32_t addr, uint32_t l
         }
         if (idx == 0u) return 0u;
         rsmp_slot_idx[dd][ss] = idx;
+        is_new = 1u;
     }
     {
         uint8_t *p = RSMP_POOL[idx - 1u];
         p[0] = (uint8_t)(addr & 0xFFu); p[1] = (uint8_t)((addr >> 8) & 0xFFu); p[2] = (uint8_t)((addr >> 16) & 0xFFu);
         p[3] = (uint8_t)(len & 0xFFu);  p[4] = (uint8_t)((len >> 8) & 0xFFu);  p[5] = (uint8_t)((len >> 16) & 0xFFu);
+        if (is_new) {
+            p[6] = orig_par4[0] & 127u; /* orig pitch */
+            p[7] = orig_par4[1] & 127u; /* orig decay */
+            p[8] = orig_par4[2] & 127u; /* orig start */
+            p[9] = orig_par4[3] & 127u; /* orig end */
+        }
+    }
+    {
+        uint8_t *dp = DRUM_PAD_PAR[dd][ss];
+        dp[1] = 64u;  /* neutral pitch (1:1 rate) */
+        dp[2] = 127u; /* infinite sustain (X:$A5 = 0) so recorded samples play full length */
+        dp[5] = 0u;   /* start = 0 */
+        dp[6] = 127u; /* end = 127 */
+        drum_pad_set_mod(dd, ss);
+        rsmp_par_push_mask |= (uint8_t)(1u << dd);
     }
     rsmp_ov_dirty |= (uint8_t)(1u << dd);
     return 1u;
 }
 
-static void rsmp_ov_clear(uint32_t d, uint32_t slot)
+static void rsmp_ov_clear(uint32_t d, uint32_t slot, uint32_t restore_par)
 {
     uint32_t dd = d & 3u;
     uint32_t ss = slot & 63u;
     uint8_t idx = rsmp_slot_idx[dd][ss];
-    if (idx > 0u && idx <= RSMP_POOL_MAX)
-        memset(RSMP_POOL[idx - 1u], 0, 6u);
+    if (idx > 0u && idx <= RSMP_POOL_MAX) {
+        uint8_t *p = RSMP_POOL[idx - 1u];
+        if (restore_par) {
+            uint8_t *dp = DRUM_PAD_PAR[dd][ss];
+            dp[1] = p[6] & 127u;
+            dp[2] = p[7] & 127u;
+            dp[5] = p[8] & 127u;
+            dp[6] = p[9] & 127u;
+            drum_pad_set_mod(dd, ss);
+            rsmp_par_push_mask |= (uint8_t)(1u << dd);
+        }
+        memset(p, 0, 10u);
+    }
     rsmp_slot_idx[dd][ss] = 0u;
     rsmp_ov_dirty |= (uint8_t)(1u << dd);
 }
@@ -2835,7 +2870,7 @@ static void rsmp_evict_overlapping(uint32_t keep_d, uint32_t keep_slot, uint32_t
             if (od == keep_d && os == keep_slot) continue;
             if (!rsmp_ov_get(od, os, &oa, &ol)) continue;
             if (oa < new_end && new_addr < (oa + ol + 256u))
-                rsmp_ov_clear(od, os);
+                rsmp_ov_clear(od, os, 1u);
         }
     }
 }
@@ -2843,13 +2878,43 @@ static void rsmp_evict_overlapping(uint32_t keep_d, uint32_t keep_slot, uint32_t
 static void rsmp_ov_clear_all(uint32_t mark_dirty)
 {
     memset(rsmp_slot_idx, 0, sizeof(rsmp_slot_idx));
-    memset(RSMP_POOL, 0, RSMP_POOL_MAX * 6u);
+    memset(RSMP_POOL, 0, RSMP_POOL_MAX * 10u);
+    rsmp_par_push_mask = 0u;
     if (mark_dirty) {
         rsmp_ov_dirty = 0x0Fu;
     } else {
         memset(rsmp_dsp_cur, 0, sizeof(rsmp_dsp_cur));
         rsmp_ov_dirty = 0u;
     }
+}
+
+static void rsmp_flush_pad_params(uint32_t d)
+{
+    uint32_t dd = d & 3u;
+    drum_pad_meta_t *meta = DRUM_PAD_META;
+    uint32_t slot;
+    const uint8_t *p;
+    if (meta->sync_guard != 0u) return;
+    rsmp_par_push_mask &= (uint8_t)~(1u << dd);
+    slot = (uint32_t)stock_drum_get(7u * dd) & 63u;
+    drum_pad_ensure_seeded(dd, slot);
+    meta->cur_slot[dd] = (uint8_t)slot;
+    meta->sync_guard = 1u;
+    p = DRUM_PAD_PAR[dd][slot];
+    if ((stock_drum_get(7u * dd + 2u) & 127u) != p[1])
+        stock_param_set(0x10u, 7u * dd + 2u, p[1]);
+    if ((stock_drum_get(7u * dd + 3u) & 127u) != p[2])
+        stock_param_set(0x10u, 7u * dd + 3u, p[2]);
+    if (drum_se_ui[dd][0] != p[5] || drum_se_ui[dd][1] != p[6]) {
+        drum_se_ui[dd][0]  = p[5] & 127u;
+        drum_se_ui[dd][1]  = p[6] & 127u;
+        drum_se_raw[dd][0] = drum_se_to_q23(0u, drum_se_ui[dd][0]);
+        drum_se_raw[dd][1] = drum_se_to_q23(1u, drum_se_ui[dd][1]);
+        drum_se_set |= (uint8_t)(1u << dd);
+        drum_se_dirty = 1u;
+    }
+    meta->sync_guard = 0u;
+    telem_force = 1u;
 }
 
 static void rsmp_sync_drum_dsp(uint32_t d)
@@ -3024,7 +3089,7 @@ static void de_rsmp_dsp_tick(void)
         uint32_t nsamp = rsmp_ul_pos;
         uint32_t next_addr = addr + nsamp + 0x100u;
         rsmp_evict_overlapping(d, slot, addr, nsamp);
-        if (!rsmp_ov_set(d, slot, addr, nsamp)) {
+        if (!rsmp_ov_set(d, slot, addr, nsamp, rsmp_rec_orig_par)) {
             rsmp_ul_err = 1u;
         } else {
             uint32_t od;
@@ -3366,11 +3431,27 @@ static void rsmp_ui_tick(uint16_t *out_buf, uint32_t in_drum_normal, uint32_t cu
         rsmp_sdram_cursor = 0u;
     }
 
+    if (rsmp_par_push_mask != 0u) {
+        uint32_t d;
+        for (d = 0u; d < 4u; d++) {
+            if (rsmp_par_push_mask & (1u << d))
+                rsmp_flush_pad_params(d);
+        }
+    }
+
     if (rsmp_hold_active) {
         if (!in_drum_normal) {
             rsmp_hold_active = 0u;
         } else if ((uint32_t)(now - rsmp_hold_start_ms) >= RSMP_HOLD_MS) {
             uint32_t slot = (uint32_t)stock_drum_get(7u * (uint32_t)rsmp_hold_drum) & 63u;
+            drum_pad_ensure_seeded(rsmp_hold_drum, slot);
+            {
+                const uint8_t *dp = DRUM_PAD_PAR[rsmp_hold_drum & 3u][slot];
+                rsmp_rec_orig_par[0] = dp[1] & 127u; /* pitch */
+                rsmp_rec_orig_par[1] = dp[2] & 127u; /* decay */
+                rsmp_rec_orig_par[2] = dp[5] & 127u; /* start */
+                rsmp_rec_orig_par[3] = dp[6] & 127u; /* end */
+            }
             rsmp_hold_active = 0u;
             rsmp_hold_swallow_rel = 1u;
             rsmp_target_drum = rsmp_hold_drum;
@@ -3488,7 +3569,8 @@ uint32_t de_rsmp_event(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3)
         uint32_t oa = 0u, ol = 0u;
         if (a2 != 0u && a1 < 32u && rsmp_state == RSMP_IDLE &&
             rsmp_dsp_cmd == RSMP_DSP_NONE && rsmp_ov_get(d, slot, &oa, &ol)) {
-            rsmp_ov_clear(d, slot);
+            rsmp_ov_clear(d, slot, 1u);
+            rsmp_flush_pad_params(d);
             rsmp_clr_swal |= (1u << a1);
             rsmp_set_flash(3u, (uint8_t)a1, 250u);
             return 1u;
