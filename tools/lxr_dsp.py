@@ -49,7 +49,7 @@ NVOICE = 6
 BLK = 32
 
 W_SINE, W_TRI, W_SAW, W_REC, W_NOISE, W_PWM = 0, 1, 2, 3, 4, 5
-F_LP, F_HP, F_BP, F_UBP, F_NOTCH, F_PEAK, F_OFF = 1, 2, 3, 4, 5, 6, 8
+F_LP, F_HP, F_BP, F_UBP, F_NOTCH, F_PEAK, F_LP2, F_OFF = 1, 2, 3, 4, 5, 6, 7, 8
 SH_LXR, SH_FOLD, SH_CLIP, SH_ASYM, SH_RECT, SH_FUZZ, SH_TAPE, SH_SFOLD, SH_BITE = 0, 1, 2, 3, 4, 5, 6, 7, 8
 EG_STOPPED, EG_A, EG_D, EG_REPEAT = 0, 1, 2, 3
 
@@ -98,6 +98,7 @@ L_DEC_STEP = 0x351F
 LXR_VOICES_BASE = 0x3520
 LV_STRIDE = 56
 LXR_VOICES_END = LXR_VOICES_BASE + NVOICE * LV_STRIDE  # 0x3670 (well below 0x3C00)
+LXR_LP24_STATE = 0x36E0  # 12 words: 6 voices * [F3, F4] Q20 for 24 dB/oct F_LP2
 
 # Per-voice mailbox fields (+0..+36, skipping +1 LV_SEEN) and DSP internal state (+37..+55)
 LV_TRIG = 0
@@ -274,18 +275,14 @@ def _build(a: D.Asm):
     e(f"move a,x:(r3+{LV_CHOKE})", f"move a,x:(r3+{LV_PH1})", f"move a,x:(r3+{LV_PH2})")
     e(f"move a,x:(r3+{LV_SH_Z})", f"move a,x:(r3+{LV_TILT_LP})")
     e(f"move a,x:(r3+{LV_F1})", f"move a,x:(r3+{LV_F2})")
+    ld(L_VIDX, "b"); e("asl b", f"add #>${LXR_LP24_STATE:x},b", "move b1,r4", "nop", "move a,x:(r4)+", "move a,x:(r4)")
     e(f"move a,x:(r3+{LV_DEC_CNT})", f"move a,x:(r3+{LV_DEC_HOLD})")
     e("move #>$7fffff,b")
     e(f"move b,x:(r3+{LV_PEG_VAL})", f"move b,x:(r3+{LV_SNAP_VAL})", f"move b,x:(r3+{LV_TR_VAL})")
     e(f"move x:(r3+{LV_AEG_REPEAT}),a", "tst a")
     a.emit(J("eq"), "lxr_trig_norm")
     e(f"move a,x:(r3+{LV_AEG_RCNT})", f"move #>{EG_REPEAT},b", f"move b,x:(r3+{LV_AEG_STG})")
-    e("move #>$7fffff,a", f"move a,x:(r3+{LV_AEG_VAL})")
-    ld(L_TMP3, "b"); e("tst b"); a.emit(J("eq"), "lxr_rep_cold")
-    e("clr b", f"move b,x:(r3+{LV_GAIN_PREV})"); a.emit(J("al"), "lxr_trig_seeds")
-    L("lxr_rep_cold")
-    e(f"move x:(r3+{LV_VOL}),b", f"move b,x:(r3+{LV_GAIN_PREV})")
-    a.emit(J("al"), "lxr_trig_seeds")
+    a.emit(J("al"), "lxr_atk_inst")
     L("lxr_trig_norm")
     e("move #>1,b", f"move b,x:(r3+{LV_AEG_STG})")
     e(f"move x:(r3+{LV_AEG_ATK}),a", "move #>$7f0000,x0", "cmp x0,a")
@@ -761,11 +758,10 @@ def _build(a: D.Asm):
     L("lxr_tr_ret")
     a.emit(D.RTS)
 
-    # ---- lxr_svf_blk(r0=Y buffer) : Cytomic SVF using direct FILT_G LV_FCUT & separate LV_FDRIVE ----
+    # ---- lxr_svf_blk(r0=Y_BUF_A) : Cytomic SVF using direct FILT_G LV_FCUT & separate LV_FDRIVE ----
     L("lxr_svf_blk")
     e(f"move x:(r3+{LV_FTYPE}),b", "tst b"); a.emit(J("eq"), "lxr_svf_ret")
-    e("cmp #>7,b"); a.emit(J("ge"), "lxr_svf_ret")
-    st("r0", L_TMP3)
+    e("cmp #>8,b"); a.emit(J("ge"), "lxr_svf_ret")
 
     # LV_FDRIVE in Q20 (0.4..6.4); default to 1.0 (0x100000) if zero
     e(f"move x:(r3+{LV_FDRIVE}),a", "tst a", "move #>$100000,x0", "teq x0,a"); st("a", L_SH_C)
@@ -788,29 +784,38 @@ def _build(a: D.Asm):
     e("mpy x0,y1,a", "asl #4,a,a", "move a,x0"); st("x0", L_A2)
     e("mpy x0,y1,a", "asl #4,a,a"); st("a", L_A3)
 
-    ld(L_TMP3, "r0"); e(f"move #>${L_A1:x},r2")
-    e(f"move x:(r3+{LV_FTYPE}),b", "cmp #>1,b"); a.emit(J("ne"), "lxr_svf_other")
+    e(f"move #>${Y_BUF_A:x},r0", f"move #>${L_A1:x},r2")
+    e(f"move x:(r3+{LV_FTYPE}),b", "cmp #>1,b"); a.emit(J("eq"), "lxr_lp_go")
+    e("cmp #>7,b"); a.emit(J("ne"), "lxr_svf_other")
 
-    # Fast dedicated F_LP (1) loop (~75% of all kit filters): 0 type branches, r2->L_A1..L_A3, inline cubic softclip
+    # Fast dedicated F_LP (1) / cascaded 24 dB F_LP2 (7) loop: r2->L_A1..L_A3, r4->[F1,F2] or [F3,F4]
+    L("lxr_lp_go")
+    e("move r3,a", f"add #>{LV_F1},a", "move a1,r4", "nop")
+    L("lxr_lp_pass")
     a.emit(do_imm(BLK), "lxr_svflp_end")
     e("move y:(r0),x0"); ld(L_SH_C, "y0"); e("mpy y0,x0,a", "asl #3,a,a")
     emit_knee4_q20("lxr_lpi", 0x080000)
     e("asl a")
-    e(f"move x:(r3+{LV_F2}),x0", "sub x0,a", "move a,x1")
-    e(f"move x:(r3+{LV_F1}),y1")
-    e("move x:(r2)+,x0", "mpy x0,y1,a")                         # a = A1*ic1, r2=A2
+    e("move x:(r4)+,y1")                                        # y1 = F1, r4 -> F2
+    e("move x:(r4),x0", "sub x0,a", "move a,x1")                # x1 = v3 = in - F2
+    e("move x:(r2)+,x0", "mpy x0,y1,a")                         # a = A1*F1, r2=A2
     e("move x:(r2)+,x0", "mac x1,x0,a")                         # a = v1, r2=A3
-    e("move x:(r2)-,x0", f"move x:(r3+{LV_F2}),b", "mac x1,x0,b")  # x0=A3, r2=A2
+    e("move x:(r2)-,x0", "move x:(r4),b", "mac x1,x0,b")        # x0=A3, r2=A2, b=F2+A3*v3
     e("move x:(r2)-,x0", "mac x0,y1,b"); st("b", L_TMP2)        # x0=A2, r2=A1, b=v2
     e("asl a", "sub y1,a")
     e("tfr a,b", "abs b", "move #>$100000,x0", "cmp x0,b"); a.emit(J("le"), "lxr_lp_ksok")
     jsr_to("lxr_sat_knee"); e(f"move #>${L_A1:x},r2")
     L("lxr_lp_ksok")
-    e(f"move a,x:(r3+{LV_F1})")
-    ld(L_TMP2, "a"); e("tfr a,b", "asl a", f"move x:(r3+{LV_F2}),x0", "sub x0,a", f"move a,x:(r3+{LV_F2})", "tfr b,a")
+    e("move x:(r4)-,x0", "move a,x:(r4)+")                      # x0 = old F2, store new F1, r4 -> F2
+    ld(L_TMP2, "a"); e("tfr a,b", "asl a", "sub x0,a", "move a,x:(r4)-", "tfr b,a")  # store new F2, r4 -> F1
     emit_knee4_q20("lxr_lpo", 0x0C0000)
     L("lxr_svflp_end"); e("move a,y:(r0)+")
-    a.emit(D.RTS)
+    e(f"move x:(r3+{LV_FTYPE}),b", "cmp #>7,b"); a.emit(J("ne"), "lxr_svf_ret")
+    e("move r4,a", f"move #>${LXR_LP24_STATE:x},x0", "cmp x0,a"); a.emit(J("ge"), "lxr_svf_ret")
+    ld(L_VIDX, "a"); e("asl a", "add x0,a", "move a1,r4")
+    e("move #>$080000,x0"); st("x0", L_SH_C)
+    e(f"move #>${Y_BUF_A:x},r0")
+    a.emit(J("al"), "lxr_lp_pass")
 
     # General SVF loop for F_HP(2), F_BP(3), F_UBP(4), F_NOTCH(5), F_PEAK(6)
     L("lxr_svf_other")
@@ -892,15 +897,17 @@ def _build(a: D.Asm):
 
     L("lxr_sh_d3")
     e("cmp #>3,b"); a.emit(J("ne"), "lxr_sh_d4")
-    # 3 SH_ASYM: soft clip positive, hard clip negative at -0.5
+    # 3 SH_ASYM: soft clip positive, hard clip negative at -0.5 + DC block (LV_SH_Z)
     a.emit(do_imm(BLK), "lxr_sh3_end")
     e("move y:(r0),x0"); ld(L_SHAPE_DRV, "y0"); e("mpy y0,x0,a", "asl #4,a,a")
     e("tst a"); a.emit(J("lt"), "lxr_sh3_neg")
     jsr_to("lxr_tanh_lut"); e("asr #3,a,a"); a.emit(J("al"), "lxr_sh3_w")
     L("lxr_sh3_neg")
     e("move #>$f80000,x0", "cmp x0,a", "tlt x0,a")
-    L("lxr_sh3_w"); e("move a,y:(r0)+", "nop", "nop")
-    L("lxr_sh3_end"); e("nop")
+    L("lxr_sh3_w")
+    e(f"move x:(r3+{LV_SH_Z}),b", "sub b,a", "tfr a,b", "asr #7,b,b",
+      f"move x:(r3+{LV_SH_Z}),x0", "add x0,b", f"move b,x:(r3+{LV_SH_Z})")
+    L("lxr_sh3_end"); e("move a,y:(r0)+")
     a.emit(D.RTS)
 
     L("lxr_sh_d4")

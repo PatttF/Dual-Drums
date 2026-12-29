@@ -834,7 +834,79 @@ def main():
         test_sd_wait_prog_coop(path, lbl)
     print("[ok] 9. c_sd_wait_prog_coop verified on W* & S* (1st-try ready: 0 yields; 5x busy: 2 yields + 3x osDelay(1))")
 
-    print("\n[+] ALL 9 RESAMPLER END-TO-END TESTS PASSED!")
+    # 10. Regression checks (v5.2.177): Clear+Pad in-flight guard & RSMP_UL_READ_W SD-queue-full recovery
+    h_reg = ResamplerHarness(bin_path)
+    sym_out = subprocess.check_output(
+        ["arm-none-eabi-nm", str(ROOT / "port/build/dual_engine.elf")], text=True
+    )
+    syms = {}
+    for line in sym_out.splitlines():
+        parts = line.split()
+        if len(parts) == 3:
+            syms[parts[2]] = int(parts[0], 16)
+    h_reg.mu.mem_write(syms["rsmp_state"], b"\x00")       # RSMP_IDLE
+    h_reg.mu.mem_write(syms["rsmp_dsp_cmd"], b"\x06")     # RSMP_DSP_REVERT_SLOT (in-flight!)
+    h_reg.mu.mem_write(syms["rsmp_revert_slot"], b"\x05") # original in-flight slot 5
+    h_reg.mu.mem_write(syms["rsmp_override_mask"], struct.pack("<Q", 1 << 7))
+    rv = h_reg.call(DE_RSMP_EVENT, 2, 16, 1, 7)
+    assert rv == 0, f"Clear+Pad must refuse while rsmp_dsp_cmd != RSMP_DSP_NONE, got {rv}"
+    assert h_reg.mu.mem_read(syms["rsmp_revert_slot"], 1)[0] == 5, "In-flight rsmp_revert_slot was overwritten!"
+    h_reg.mu.mem_write(syms["rsmp_dsp_cmd"], b"\x00")
+
+    # Simulate RSMP_UL_READ_W completion with error (rc=1) when rsmp_sd_post_async(15u) returns 0
+    # (first STORAGE_WORKER_PTR read inside rsmp_sd_poll_done sees idle worker; next read inside
+    # rsmp_sd_post_async sees 0 so post_async returns 0 and tests the exact else-branch recovery).
+    h_reg.mu.mem_write(syms["rsmp_state"], b"\x03")       # RSMP_UPLOADING
+    h_reg.mu.mem_write(syms["rsmp_ul_sub"], b"\x02")      # RSMP_UL_READ_W
+    h_reg.mu.mem_write(syms["rsmp_sd_busy"], b"\x01")
+    h_reg.mu.mem_write(syms["rsmp_sd_done"], b"\x01")
+    h_reg.mu.mem_write(syms["rsmp_sd_rc"], struct.pack("<i", 1))
+    h_reg.mu.mem_write(syms["rsmp_need_close"], b"\x00")
+    h_reg.mu.mem_write(syms["rsmp_ul_chunk_bytes"], struct.pack("<I", 0))
+    from unicorn import UC_HOOK_MEM_READ
+    orig_sd_worker = bytes(h_reg.mu.mem_read(STORAGE_WORKER_PTR, 4))
+    sw_reads = [0]
+    def _sw_hook(uc, access, addr, size, val, ud):
+        if addr == STORAGE_WORKER_PTR:
+            sw_reads[0] += 1
+            if sw_reads[0] == 2:
+                uc.mem_write(STORAGE_WORKER_PTR, struct.pack("<I", 0))
+    hh = h_reg.mu.hook_add(UC_HOOK_MEM_READ, _sw_hook, begin=STORAGE_WORKER_PTR, end=STORAGE_WORKER_PTR + 4)
+    try:
+        h_reg.call(DE_RSMP_EVENT, 4, 0, 0, 0)
+    finally:
+        h_reg.mu.hook_del(hh)
+        h_reg.mu.mem_write(STORAGE_WORKER_PTR, orig_sd_worker)
+    assert sw_reads[0] >= 2, f"Expected rsmp_sd_poll_done + rsmp_sd_post_async path, got {sw_reads[0]} reads"
+    assert h_reg.mu.mem_read(syms["rsmp_state"], 1)[0] == 0, "RSMP_UL_READ_W error must reset rsmp_state to RSMP_IDLE"
+    assert h_reg.mu.mem_read(syms["rsmp_ul_sub"], 1)[0] == 0, "RSMP_UL_READ_W error must reset rsmp_ul_sub to RSMP_UL_IDLE"
+    assert h_reg.mu.mem_read(syms["rsmp_need_close"], 1)[0] == 1, "RSMP_UL_READ_W error must arm rsmp_need_close"
+    print("[ok] 10. v5.2.177 Clear+Pad in-flight guard & RSMP_UL_READ_W full-queue recovery verified")
+
+    # 11. Regression check (v5.2.182): mid-upload RSMP_UL_READ_W error clears rsmp_ul_pos, skips UL_FINISH, flashes red
+    h_err = ResamplerHarness(bin_path)
+    h_err.mu.mem_write(syms["rsmp_state"], b"\x03")        # RSMP_UPLOADING
+    h_err.mu.mem_write(syms["rsmp_ul_sub"], b"\x02")       # RSMP_UL_READ_W
+    h_err.mu.mem_write(syms["rsmp_ul_pos"], struct.pack("<I", 1024))
+    h_err.mu.mem_write(syms["rsmp_ul_err"], b"\x00")
+    h_err.mu.mem_write(syms["rsmp_sd_busy"], b"\x01")
+    h_err.mu.mem_write(syms["rsmp_sd_done"], b"\x01")
+    h_err.mu.mem_write(syms["rsmp_sd_rc"], struct.pack("<i", 3))
+    h_err.mu.mem_write(syms["rsmp_ul_chunk_bytes"], struct.pack("<I", 0))
+    h_err.call(DE_RSMP_EVENT, 4, 0, 0, 0)
+    # Complete the async subcmd 15 close posted by RSMP_UL_READ_W
+    while h_err.sd_queue:
+        h_err.run_sd_worker_step()
+    h_err.call(DE_RSMP_EVENT, 4, 0, 0, 0)
+    # Verify close-wait completed -> IDLE, no UL_FINISH issued, red error flash
+    assert h_err.mu.mem_read(syms["rsmp_ul_pos"], 4) == b"\x00\x00\x00\x00", "Mid-upload read error must clear rsmp_ul_pos"
+    assert h_err.mu.mem_read(syms["rsmp_ul_err"], 1)[0] == 1, "Mid-upload read error must set rsmp_ul_err=1"
+    assert h_err.mu.mem_read(syms["rsmp_dsp_cmd"], 1)[0] == 0, "Mid-upload read error must not issue RSMP_DSP_UL_FINISH"
+    assert h_err.mu.mem_read(syms["rsmp_state"], 1)[0] == 0, "Mid-upload read error must return to RSMP_IDLE"
+    assert h_err.mu.mem_read(syms["rsmp_flash_kind"], 1)[0] == 2, "Mid-upload read error must flash red (kind=2)"
+    print("[ok] 11. v5.2.182 mid-upload RSMP_UL_READ_W error aborts cleanly and flashes red")
+
+    print("\n[+] ALL 11 RESAMPLER END-TO-END TESTS PASSED!")
 
 
 if __name__ == "__main__":

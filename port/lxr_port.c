@@ -1874,14 +1874,14 @@ void lxr_fill_dsp_state(uint32_t *dst)
         vd[20] = v->aeg_slope_q23;                                                  /* LV_AEG_SLOPE (+21) */
         {
             uint32_t ft = v->ftype;
-            vd[21] = (ft >= 1u && ft <= 6u) ? ft : (ft == F_LP2 || ft == F_LP4) ? 1u : 0u; /* LV_FTYPE (+22) */
+            vd[21] = (ft >= 1u && ft <= 7u) ? ft : (ft == F_LP4) ? 7u : 0u; /* LV_FTYPE (+22) */
             vd[22] = (uint32_t)clamp32(lut1024_fg(fval) << 3, 1, 0x7FFFFF);            /* LV_FCUT g_q19 (+23) */
             vd[23] = (uint32_t)clamp32((65536 - v->flt.q) << 7, 0, 0x7E0000);               /* LV_FRESO (+24) */
             vd[24] = (uint32_t)clamp32((int32_t)(v->drive << 7), 0, 0x7FFFFF);              /* LV_DRIVE (+25) */
         }
         vd[25] = v->shape <= 8u ? (uint32_t)v->shape : 0u;                          /* LV_SHAPE (+26) */
         vd[26] = (uint32_t)clamp32((int32_t)(d_rate << 7), 0x010000, 0x7FFFFF);     /* LV_DECIM (+27) */
-        vd[27] = v->bits ? (0xFFFFFFu & ~((1u << (v->bits + 4u)) - 1u)) : 0xFFFFFFu;/* LV_BITS (+28) */
+        vd[27] = v->bits ? (0xFFFFFFu & ~((1u << (v->bits + 2u)) - 1u)) : 0xFFFFFFu;/* LV_BITS (+28) */
         vd[28] = (uint32_t)(((int32_t)v->tilt - 64) * 0x018000) & 0xFFFFFFu;        /* LV_TILT (+29) */
         if (lxr_mute_mask & (uint16_t)(1u << pad)) g_vol = 0u;                      /* Shift+pad drum mute */
         vd[29] = (uint32_t)clamp32((int32_t)(g_vol << 8), 0, 0x7FFFFF);             /* LV_VOL (+30) */
@@ -2126,7 +2126,7 @@ uint8_t lxr_get_kit_idx(void)
 
 void lxr_set_kit_slot(uint8_t slot)
 {
-    if (slot < 96u) {
+    if (slot < 160u) {
         lxr_cur_slot = slot;
 #ifndef HOST_TEST
         *((volatile uint8_t *)0x20046015u) = slot;
@@ -2199,7 +2199,7 @@ void lxr_deserialize_project(const uint8_t *src, uint32_t len)
     }
     memset(bank_mod_touched, 0, sizeof(bank_mod_touched));
 
-    lxr_cur_slot = ((src[0] & 0x7Fu) < 96u) ? (src[0] & 0x7Fu) : 0u;
+    lxr_cur_slot = (uint8_t)(src[0] & 0x7Fu);
     kit_a = (src[1] < FACTORY_NKITS) ? src[1] : 0u;
     kit_b = (src[2] < FACTORY_NKITS) ? src[2] : 1u;
     morph_amt = src[3];
@@ -2250,7 +2250,7 @@ uint32_t lxr_serialize_full_kit(uint8_t *dst)
 
 void lxr_deserialize_full_kit(const uint8_t *src, uint8_t slot)
 {
-    lxr_cur_slot = (slot < 96u) ? slot : 0u;
+    lxr_cur_slot = (slot < 160u) ? slot : 0u;
     kit_a = (src[1] < FACTORY_NKITS) ? src[1] : 0u;
     kit_b = (src[2] < FACTORY_NKITS) ? src[2] : 1u;
     morph_amt = src[3];
@@ -2298,7 +2298,7 @@ void lxr_set_knob_raw(int8_t page, uint8_t voice, uint8_t knob, uint8_t raw_val,
     if (page <= -2 && knob < 3u) {
         if (knob == 0u) {
             uint8_t idx = (v7 < FACTORY_NKITS) ? (uint8_t)v7 : (uint8_t)(FACTORY_NKITS - 1u);
-            if (idx == kit_a) return;
+            if (idx == kit_a && lxr_cur_slot == kit_a) return;
             kit_a = idx;
             lxr_cur_slot = idx;
             morph_amt = 0u;

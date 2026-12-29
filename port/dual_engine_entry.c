@@ -120,7 +120,7 @@ static uint32_t drum_se_to_q23(uint32_t slot, uint32_t ui)
  * tick. cmd 0x08 stages a read; de_sync_dsp executes it at the top of the tick
  * (same svc context as the watchdog's own DSP_READ_X) and de_telemetry_poll
  * publishes the low/mid result bytes via pkt[24]/pkt[32]. */
-#define DSP_READ_X_ADDR 0x08029344u /* stock dsp_read_x(core, addr16) -> word24 << 8 (verified in stock disasm: callers lsrs #8) */
+#define DSP_READ_X_ADDR 0x08029345u /* stock dsp_read_x(core, addr16) Thumb entry -> word24 << 8 (verified in stock disasm: callers lsrs #8) */
 static uint32_t probe_write_addr;
 static uint32_t probe_write_val;
 static uint8_t  probe_write_pending;
@@ -276,6 +276,7 @@ static uint32_t rsmp_ul_sub_take;
 static int16_t  rsmp_ul_prev[2];
 static int16_t  rsmp_ul_guard_prev[2];
 static uint8_t  rsmp_ul_guard_pending;
+static uint8_t  rsmp_ul_err;
 static uint32_t rsmp_rec_peak;
 static uint32_t rsmp_norm_q8;
 static uint32_t rsmp_ul_read_pos;
@@ -331,6 +332,7 @@ static void rsmp_reset_all(void)
     rsmp_ul_guard_prev[0] = 0;
     rsmp_ul_guard_prev[1] = 0;
     rsmp_ul_guard_pending = 0u;
+    rsmp_ul_err = 0u;
     rsmp_rec_peak = 0u;
     rsmp_norm_q8 = 256u;
     rsmp_ul_read_pos = 0u;
@@ -1278,6 +1280,7 @@ void de_project_save(uint8_t *tail1000)
     if (!tail1000) return;
 
     warps_get_state(tail1000 + 8u);
+    tail1000[59] = (lxr_get_kit_idx() >= 128u) ? 1u : 0u;
     lxr_len = lxr_serialize_project(tail1000 + 60u, 1000u - 60u - 28u, sd_rec);
     total_len = 52u + lxr_len;
     if (60u + lxr_len + 10u <= 1000u) {
@@ -1484,6 +1487,10 @@ void de_project_load(const uint8_t *tail1000)
                 warps_dirty = 1u;
             }
             lxr_deserialize_project(tail1000 + 60u, lxr_len);
+            if (tail1000[59] & 1u) {
+                uint8_t s = (uint8_t)(lxr_get_kit_idx() | 0x80u);
+                if (s < 160u) lxr_set_kit_slot(s);
+            }
             lxr_dirty = 1u;
             for (d = 0u; d < 4u; d++)
                 drum_pad_switch(d, (uint32_t)stock_drum_get(7u * d) & 63u);
@@ -1724,8 +1731,8 @@ static int pack_save_slot(uint32_t track, uint32_t slot)
         bank = (uint8_t)((slot - PACK_WARPS_FIRST) >> 3);
         row = (slot - PACK_WARPS_FIRST) & 7u;
         if (!pack_read_bank(pack_id, bank, &size)) {
-            /* Bank doesn't exist yet; create it with default size */
-            size = PACK_PATCH_BANK_SIZE;
+            /* Existing bank failed to read — abort to avoid wiping stock patches. */
+            return 2;
         }
         if (pack_bank_collides(bank, 0u)) return 5;
         warps_get_state(sd_rec + 8u);
@@ -1743,8 +1750,8 @@ static int pack_save_slot(uint32_t track, uint32_t slot)
     if (slot < PACK_LXR_FIRST || slot >= PACK_LXR_FIRST + PACK_LXR_BANKS) return 1;
     bank = (uint8_t)(PACK_LXR_BANK_FIRST + slot - PACK_LXR_FIRST);
     if (!pack_read_bank(pack_id, bank, &size)) {
-        /* Bank doesn't exist yet; create it with default size (as Warps does) */
-        size = PACK_PATCH_BANK_SIZE;
+        /* Existing bank failed to read — abort to avoid wiping stock patches. */
+        return 2;
     }
     if (pack_bank_collides(bank, 1u)) return 5;
     memset(sd_rec, 0xFF, sizeof(sd_rec));
@@ -1891,6 +1898,7 @@ uint32_t de_pack_components(uint32_t op, const void *ctx)
             }
             return pack_keep_valid;
         }
+        pack_scanned = 0u;
         return pack_restore_padding(pack_id, bank) ? 0u : 1u;
     }
     if (op == 1u) {
@@ -1899,6 +1907,7 @@ uint32_t de_pack_components(uint32_t op, const void *ctx)
         pack_id = p[0x1Du];
         bank = p[0x1Eu];
         if (bank >= 16u || pack_id == 0u || pack_id >= 32u) return 0u;
+        pack_scanned = 0u;
         return pack_restore_padding(pack_id, bank) ? 0u : 1u;
     }
     return 1u;
@@ -2239,7 +2248,7 @@ uint32_t de_sd_storage_exec(uint32_t *req_payload)
         res = F_OPEN(sd_fil, path, 0x13u);
         if (res != 0) return 2u;
         cur_sz = sd_fil[3]; /* FIL.fsize at offset +12 */
-        ofs = slot * rec_sz + rec_sz;       /* zero through the end of this record */
+        ofs = slot * rec_sz;
         if (ofs > cur_sz) {
             res = F_LSEEK(sd_fil, cur_sz);
             if (res == 0) {
@@ -2257,7 +2266,7 @@ uint32_t de_sd_storage_exec(uint32_t *req_payload)
                 }
             }
         } else {
-            res = F_LSEEK(sd_fil, slot * rec_sz);
+            res = F_LSEEK(sd_fil, ofs);
         }
 
         memset(sd_rec, 0xFF, rec_sz);
@@ -2539,7 +2548,9 @@ uint32_t de_telemetry_poll(uint8_t *out_syx, uint32_t force)
     pkt[12] = ext_src & 15u;
     pkt[13] = ext_mode & 3u;
     pkt[14] = shift & 1u;
-    pkt[15] = psave_arm & 1u;
+    pkt[15] = (uint8_t)((psave_arm & 1u)
+                      | (((s1_pre >> 7) & 1u) << 1)
+                      | (((s2_pre >> 7) & 1u) << 2));
     pkt[16] = flags & 127u;
 
     if (qtrk >= 4u && qtrk <= 7u) {
@@ -2572,8 +2583,9 @@ uint32_t de_telemetry_poll(uint8_t *out_syx, uint32_t force)
      * after sending cmd 0x08). */
     if (probe_result_valid) {
         probe_result_valid = 0u;
-        pkt[24] = (uint8_t)(probe_result & 0xFFu);
-        pkt[32] = (uint8_t)((probe_result >> 8) & 0xFFu);
+        pkt[24]  = (uint8_t)(probe_result & 0x7Fu);
+        pkt[32]  = (uint8_t)((probe_result >> 7) & 0x7Fu);
+        pkt[15] |= (uint8_t)(((probe_result >> 14) & 0x03u) << 3);
     }
 
     for (i = 0u; i < 34u; i++) {
@@ -2654,20 +2666,27 @@ uint32_t de_telemetry_rx(const uint8_t *buf, uint32_t len)
         telem_force = 1u;
         return 1u;
     }
-    if (cmd == 0x06u && len >= 11u) {
-        /* Probe: raw Core 0 write [addr_hi, addr_lo, v2, v1, v0].
+    if (cmd == 0x06u && len >= 13u) {
+        /* Probe: raw Core 0 write (7-bit MIDI-legal packing: 3x addr, 4x val).
          * Staged for de_sync_dsp, which emits it as the first pair of the
          * tick (before any SE/warps/lxr traffic). */
-        probe_write_addr    = ((uint32_t)buf[5] << 8) | (uint32_t)buf[6];
-        probe_write_val     = ((uint32_t)buf[7] << 16) | ((uint32_t)buf[8] << 8) | (uint32_t)buf[9];
+        probe_write_addr = (((uint32_t)buf[5] & 0x03u) << 14)
+                         | (((uint32_t)buf[6] & 0x7Fu) << 7)
+                         |  ((uint32_t)buf[7] & 0x7Fu);
+        probe_write_val  = (((uint32_t)buf[8] & 0x07u) << 21)
+                         | (((uint32_t)buf[9] & 0x7Fu) << 14)
+                         | (((uint32_t)buf[10] & 0x7Fu) << 7)
+                         |  ((uint32_t)buf[11] & 0x7Fu);
         probe_write_pending = 1u;
         return 1u;
     }
-    if (cmd == 0x08u && len >= 8u) {
-        /* Probe: Core 0 read [addr_hi, addr_lo]. de_sync_dsp executes the
-         * readback at the top of the next tick; de_telemetry_poll publishes
-         * the low/mid bytes via pkt[24]/pkt[32]. */
-        probe_read_addr    = ((uint32_t)buf[5] << 8) | (uint32_t)buf[6];
+    if (cmd == 0x08u && len >= 9u) {
+        /* Probe: Core 0 read (7-bit MIDI-legal packing: 3x addr). de_sync_dsp
+         * executes the readback at the top of the next tick; de_telemetry_poll
+         * publishes the 16-bit result via pkt[24], pkt[32], and pkt[15] bits 3..4. */
+        probe_read_addr = (((uint32_t)buf[5] & 0x03u) << 14)
+                        | (((uint32_t)buf[6] & 0x7Fu) << 7)
+                        |  ((uint32_t)buf[7] & 0x7Fu);
         probe_read_pending = 1u;
         return 1u;
     }
@@ -2922,6 +2941,7 @@ static void de_rsmp_dsp_tick(void)
             RSMP_ADDR_CACHE = 0xFFFFu;
             if (++rsmp_cmd7_wait < 64u) return;
             rsmp_cmd7_wait = 0u;
+            rsmp_ul_err = 1u;
             rsmp_dsp_cmd = RSMP_DSP_NONE;
             return;
         }
@@ -3136,6 +3156,7 @@ static void rsmp_sd_pump(void)
                     rsmp_ul_guard_prev[0] = 0;
                     rsmp_ul_guard_prev[1] = 0;
                     rsmp_ul_guard_pending = 0u;
+                    rsmp_ul_err = 0u;
                     if (rsmp_rec_peak >= 64u) {
                         uint32_t g = (29000u << 8) / rsmp_rec_peak;
                         if (g < 256u) g = 256u;
@@ -3171,10 +3192,16 @@ static void rsmp_sd_pump(void)
         } else if (rsmp_ul_sub == RSMP_UL_READ_W) {
             if (rsmp_sd_poll_done(&rc)) {
                 if (rc != 0u || rsmp_ul_chunk_bytes == 0u) {
-                    if (rsmp_sd_post_async(15u, 0u, 0u))
+                    rsmp_ul_pos = 0u;
+                    rsmp_ul_err = 1u;
+                    if (rsmp_sd_post_async(15u, 0u, 0u)) {
                         rsmp_ul_sub = RSMP_UL_CLOSE_W;
-                    else
+                    } else {
                         rsmp_need_close = 1u;
+                        rsmp_ul_sub = RSMP_UL_IDLE;
+                        rsmp_state = RSMP_IDLE;
+                        rsmp_set_flash(2u, 0xFFu, 600u);
+                    }
                 } else {
                     uint32_t nw = rsmp_ul_chunk_bytes >> 1;
                     RSMP_RING[0] = rsmp_ul_prev[0];
@@ -3250,7 +3277,7 @@ static void rsmp_sd_pump(void)
             if (rsmp_dsp_cmd == RSMP_DSP_NONE) {
                 rsmp_ul_sub = RSMP_UL_IDLE;
                 rsmp_state = RSMP_IDLE;
-                rsmp_set_flash(1u, 0xFFu, 350u);
+                rsmp_set_flash(rsmp_ul_err ? 2u : 1u, 0xFFu, rsmp_ul_err ? 600u : 350u);
             }
         }
     }
@@ -3391,7 +3418,8 @@ uint32_t de_rsmp_event(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3)
     }
     if (op == 2u) {
         /* PAD_ENTRY Clear+Pad revert: a1=pad(0..31), a2=clear_held, a3=slot(0..63) */
-        if (a2 != 0u && a1 < 32u && rsmp_state == RSMP_IDLE && rsmp_override_get(a3)) {
+        if (a2 != 0u && a1 < 32u && rsmp_state == RSMP_IDLE &&
+            rsmp_dsp_cmd == RSMP_DSP_NONE && rsmp_override_get(a3)) {
             rsmp_revert_slot = (uint8_t)(a3 & 63u);
             rsmp_cmd7_wait = 0u;
             rsmp_dsp_cmd = RSMP_DSP_REVERT_SLOT;

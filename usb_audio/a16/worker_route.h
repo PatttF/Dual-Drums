@@ -101,12 +101,20 @@ int route_worker(State *s,DspPass stock){
                      s->w.phase==STREAM&&active_capture(&s->w.feed);
    if(tap->magic==RSMP_TAP_MAGIC){
      if(usb_streaming){
-       if(tap->cap_armed)(void)stock_command(0,GAIN_ADDR,0);
+       if(tap->cap_armed){
+         forget_dsp_write_address(DSP_WRITE_ADDRESS_4486);
+         (void)stock_command(0,GAIN_ADDR,0);
+       }
        tap->cap_armed=0u;
        tap->active=(tap->req==1u)?1u:0u;
      }else if(tap->req==1u){
        if((*(volatile const uint32_t*)0x40003800u&127u)!=0x47u)return 0;
        if(!tap->cap_armed){
+         if(s&&s->main_loaded&&s->w.feed.engine==&s->e){
+           if(s->w.phase==STREAM){(void)stop_producer(&s->w);return 0;}
+           if(s->w.phase==WAIT_IDLE){(void)service(&s->w);return 0;}
+         }
+         forget_dsp_write_address(DSP_WRITE_ADDRESS_4486);
          if(!stock_command(0,GAIN_ADDR,1))return 0;
          if(!stock_command(0,RUN_ADDR,1))return 0;
          tap->cap_armed=1u;
@@ -118,6 +126,7 @@ int route_worker(State *s,DspPass stock){
        return 0;
      }else if(tap->cap_armed){
        uint32_t idle=0;
+       forget_dsp_write_address(DSP_WRITE_ADDRESS_4486);
        (void)stock_command(0,GAIN_ADDR,0);
        (void)stock_command(0,RUN_ADDR,0);
        if(!stock_read4486(0,IDLE_ADDR,&idle)||!idle)return 0;

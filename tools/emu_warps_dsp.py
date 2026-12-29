@@ -615,22 +615,27 @@ def main():
     Lb1, _ = run_blocks(pwords, labels, m_sw_b1, nblk=16)
     assert rms(Lb0) > 0.03 and rms(Lb1) > 0.03 and peak(Lb1) <= 1.0, "SWARM Ext->Car LXR+keys failed"
     assert sum(abs(a - b) for a, b in zip(Lb0[-128:], Lb1[-128:])) > 1000, "SWARM Ext cross-ring Bias had no effect!"
-    # ALGO 10 (CHORD) Ext->Mod Keyed preserves chord synth + responds to external audio, and Open passes ext audio
-    m_ch_sil = base_mailbox(algo=10, ext_src=2, ext_role=0, ext_gate=0, ext_gain=0x280000, timbre=0x580000, shape1=0x400000) + [
+    # ALGO 10 (CHORD) Ext->Mod Keyed: zero bleed on silent ext at bias=0, sings at bias!=0, strong Ring/AM on ext!=0
+    m_ch_sil = base_mailbox(algo=10, ext_src=2, ext_role=0, ext_gate=0, ext_gain=0x280000, timbre=0x580000, shape1=0x400000, bias=0) + [
         ("y", W.Y_AUDIO_PTR, [0x1000]), ("y", 0x1000, [0] * 64), voice_mem(0),
     ]
-    m_ch_act = base_mailbox(algo=10, ext_src=2, ext_role=0, ext_gate=0, ext_gain=0x280000, timbre=0x580000, shape1=0x400000) + [
+    m_ch_bleed = base_mailbox(algo=10, ext_src=2, ext_role=0, ext_gate=0, ext_gain=0x280000, timbre=0x580000, shape1=0x400000, bias=0x400000) + [
+        ("y", W.Y_AUDIO_PTR, [0x1000]), ("y", 0x1000, [0] * 64), voice_mem(0),
+    ]
+    m_ch_act = base_mailbox(algo=10, ext_src=2, ext_role=0, ext_gate=0, ext_gain=0x280000, timbre=0x580000, shape1=0x400000, bias=0) + [
         ("y", W.Y_AUDIO_PTR, [0x1000]), ("y", 0x1000, pb_codec), voice_mem(0),
     ]
-    m_ch_open = base_mailbox(algo=10, ext_src=2, ext_role=0, ext_gate=1, ext_gain=0x280000, timbre=0x580000, shape1=0x400000) + [
+    m_ch_open = base_mailbox(algo=10, ext_src=2, ext_role=0, ext_gate=1, ext_gain=0x280000, timbre=0x580000, shape1=0x400000, bias=0) + [
         ("y", W.Y_AUDIO_PTR, [0x1000]), ("y", 0x1000, pb_codec),
     ]
     Lcs, _ = run_blocks(pwords, labels, m_ch_sil, nblk=16)
+    Lcb, _ = run_blocks(pwords, labels, m_ch_bleed, nblk=16)
     Lca, _ = run_blocks(pwords, labels, m_ch_act, nblk=16)
     Lco, _ = run_blocks(pwords, labels, m_ch_open, nblk=16)
-    assert rms(Lcs) > 0.02, f"CHORD Ext->Mod Keyed wiped synth! rms={rms(Lcs):.4f}"
-    assert sum(abs(a - b) for a, b in zip(Lcs[-128:], Lca[-128:])) > 1000, "CHORD Ext->Mod Keyed ignored ext input!"
-    assert rms(Lco) > 0.03, f"CHORD Ext->Mod Live FX Open silent! rms={rms(Lco):.4f}"
+    assert peak(Lcs) == 0.0, f"CHORD Ext->Mod Keyed bled on silent ext (bias=0)! peak={peak(Lcs):.4f}"
+    assert rms(Lcb) > 0.04, f"CHORD Ext->Mod Keyed carrier bleed (bias!=0) silent! rms={rms(Lcb):.4f}"
+    assert rms(Lca) > 0.10 and sum(abs(a - b) for a, b in zip(Lcs[-128:], Lca[-128:])) > 1000, "CHORD Ext->Mod Keyed ignored ext input!"
+    assert rms(Lco) > 0.08, f"CHORD Ext->Mod Live FX Open silent! rms={rms(Lco):.4f}"
     # Max-polyphony cycle budget guard (3v for ALGO 8,10,11,12,13; 4v for ALGO 9) to prevent Core 0 DMA overruns
     import re as _re
     for al in range(8, 14):
@@ -823,6 +828,90 @@ def main():
     hso = [_dft_h(mho, 440.0 * k) for k in range(1, 7)]
     assert max(hso[1], hso[3], hso[5]) < 0.01 and max(hso[0], hso[2], hso[4]) > 0.04, f"HARMONIC shape1=0 leaked even harmonics: {hso}"
     print(f"[ok] 14b. v5.2.176 Plaits/Braids (CZ/PD rawDC={cz_raw_dc:.4f} L/R={cz_lr:.3f}, Swarm ctr morph, Harm floor H2..6<{max(hs0[1:]):.4f}) OK")
+
+    # 14c. v5.2.178 Plaits/Braids Live FX Suite (all 6 engines, both roles, Open/Keyed, silent ext, Dry/Wet=0, osc2_mix=0, Bias, crossfade, WC budget)
+    ext_440_st = []
+    for i in range(32):
+        ext_440_st.append(int(round(0.45 * 0x0FFFFF * math.sin(2.0 * math.pi * 440.0 * i / 48000.0))) & 0xFFFFFF)
+        ext_440_st.append(int(round(0.40 * 0x0FFFFF * math.cos(2.0 * math.pi * 330.0 * i / 48000.0))) & 0xFFFFFF)
+    ref_dw0_L, ref_dw0_R = run_blocks(
+        pwords, labels,
+        base_mailbox(algo=8, timbre=0x500000, shape1=0x400000, drv=0x100000, osc2_mix=0x600000,
+                     cut_semi=115<<15, reso=0, drywet=0, fb_width=0x7FFFFF, bias=0, vol=0x7FFFFF,
+                     ext_src=1, ext_role=1, ext_gate=1, ext_gain=0x100000) + [("y", W.Y_S2_OUT, ext_440_st)],
+        nblk=8,
+    )
+    assert rms(ref_dw0_L[-128:]) > 0.15 and ref_dw0_L[-128:] != ref_dw0_R[-128:], "Reference Dry/Wet=0 stereo ext failed"
+
+    for role in (0, 1):
+        sigs = []
+        for al in range(8, 14):
+            mb_lfx = base_mailbox(algo=al, timbre=0x500000, shape1=0x400000, drv=0x100000, osc2_mix=0x600000,
+                                  cut_semi=115<<15, reso=0, drywet=0x7FFFFF, fb_width=0x7FFFFF, bias=0, vol=0x7FFFFF,
+                                  ext_src=1, ext_role=role, ext_gate=1, ext_gain=0x100000)
+            Lw, Rw = run_blocks(pwords, labels, mb_lfx + [("y", W.Y_S2_OUT, ext_440_st)], nblk=8)
+            assert rms(Lw[-128:]) > 0.08 and rms(Rw[-128:]) > 0.08 and peak(Lw) <= 1.0 and peak(Rw) <= 1.0, (
+                f"v5.2.178 PB algo={al} role={role} Open bad level: L={rms(Lw[-128:]):.4f} R={rms(Rw[-128:]):.4f} pk={peak(Lw):.4f}"
+            )
+            sigs.append(Lw[-128:])
+            # Zero drone bleed on silent external input (bias=0)
+            Ls, Rs = run_blocks(pwords, labels, mb_lfx + [("y", W.Y_S2_OUT, [0] * 64)], nblk=6)
+            assert peak(Ls) == 0.0 and peak(Rs) == 0.0, f"v5.2.178 PB algo={al} role={role} Open leaked on silent ext!"
+        # All 6 engines must be pairwise distinct in Open mode
+        for i in range(6):
+            for j in range(i + 1, 6):
+                diff = math.sqrt(sum((a - b) ** 2 for a, b in zip(sigs[i], sigs[j])) / 128.0) / 0x100000
+                assert diff > 0.01, f"v5.2.178 PB role={role} algos {8+i} & {8+j} collapsed! diff={diff:.5f}"
+
+    # Clean Dry/Wet=0 stereo ext passthrough across Role 0/1 x Open/Keyed (matches ref_dw0 within < 0.01)
+    for role, gate, has_key in ((0, 1, False), (1, 1, False), (0, 0, True), (1, 0, True)):
+        mb_d0 = base_mailbox(algo=8, timbre=0x500000, shape1=0x400000, drv=0x100000, osc2_mix=0x600000,
+                             cut_semi=115<<15, reso=0, drywet=0, fb_width=0x7FFFFF, bias=0, vol=0x7FFFFF,
+                             ext_src=1, ext_role=role, ext_gate=gate, ext_gain=0x100000) + [("y", W.Y_S2_OUT, ext_440_st)]
+        if has_key:
+            mb_d0.append(voice_mem(0))
+        Ld0, Rd0 = run_blocks(pwords, labels, mb_d0, nblk=8)
+        err = math.sqrt(sum((a - b) ** 2 for a, b in zip(Ld0[-128:], ref_dw0_L[-128:])) / 128.0) / 0x100000
+        assert rms(Ld0[-128:]) > 0.15 and Ld0[-128:] != Rd0[-128:] and err < 0.01, (
+            f"v5.2.178 Dry/Wet=0 mismatch role={role} gate={gate} key={has_key}: rms={rms(Ld0[-128:]):.4f} err={err:.4f}"
+        )
+
+    # osc2_mix=0 in Role 0 Keyed stays loud on ALGO 8, 9, 11
+    for al in (8, 9, 11):
+        mb_o2 = base_mailbox(algo=al, osc2_mix=0, cut_semi=115<<15, reso=0, drywet=0x7FFFFF,
+                             ext_src=1, ext_role=0, ext_gate=0, ext_gain=0x100000) + [("y", W.Y_S2_OUT, ext_440_st), voice_mem(0)]
+        Lo2, _ = run_blocks(pwords, labels, mb_o2, nblk=8)
+        assert rms(Lo2[-128:]) > 0.08, f"v5.2.178 algo={al} Role0 Keyed osc2_mix=0 too quiet: {rms(Lo2[-128:]):.4f}"
+
+    # Role 0 (Ring/AM) vs Role 1 (Wavefolder) distinct & Bias modulates both
+    Lr0_b0, _ = run_blocks(pwords, labels, base_mailbox(algo=8, cut_semi=115<<15, reso=0, bias=0, ext_src=1, ext_role=0, ext_gate=1, ext_gain=0x100000) + [("y", W.Y_S2_OUT, ext_440_st)], nblk=8)
+    Lr0_b1, _ = run_blocks(pwords, labels, base_mailbox(algo=8, cut_semi=115<<15, reso=0, bias=0x500000, ext_src=1, ext_role=0, ext_gate=1, ext_gain=0x100000) + [("y", W.Y_S2_OUT, ext_440_st)], nblk=8)
+    Lr1_b0, _ = run_blocks(pwords, labels, base_mailbox(algo=8, cut_semi=115<<15, reso=0, bias=0, ext_src=1, ext_role=1, ext_gate=1, ext_gain=0x100000) + [("y", W.Y_S2_OUT, ext_440_st)], nblk=8)
+    Lr1_b1, _ = run_blocks(pwords, labels, base_mailbox(algo=8, cut_semi=115<<15, reso=0, bias=0x500000, ext_src=1, ext_role=1, ext_gate=1, ext_gain=0x100000) + [("y", W.Y_S2_OUT, ext_440_st)], nblk=8)
+    assert math.sqrt(sum((a - b) ** 2 for a, b in zip(Lr0_b0[-128:], Lr1_b0[-128:])) / 128.0) / 0x100000 > 0.05, "Role 0 vs Role 1 not distinct!"
+    assert math.sqrt(sum((a - b) ** 2 for a, b in zip(Lr0_b0[-128:], Lr0_b1[-128:])) / 128.0) / 0x100000 > 0.05, "Bias ignored in Role 0!"
+    assert math.sqrt(sum((a - b) ** 2 for a, b in zip(Lr1_b0[-128:], Lr1_b1[-128:])) / 128.0) / 0x100000 > 0.05, "Bias ignored in Role 1!"
+
+    # Open -> Key -> Release crossfade on ALGO 8 (Voice 0 releasing + Voice 3 drone)
+    mb_xf8 = base_mailbox(algo=8, ext_src=1, ext_role=0, ext_gate=1, ext_gain=0x100000, rel=0x700000, cut_semi=115<<15, reso=0) + [
+        ("y", W.Y_S2_OUT, ext_440_st),
+        voice_mem(0, trig=1, gate=0),
+        ("x", W.WARPS_VOICES_BASE + W.WV_AE_STG, [W.AE_R, 0x400000, 0x400000, 0x400000]),
+        ("x", W.WARPS_VOICES_BASE + W.WV_SEEN, [1]),
+    ]
+    Lxf8, Rxf8 = run_blocks(pwords, labels, mb_xf8, nblk=12)
+    assert rms(Lxf8[-128:]) > 0.08 and peak(Lxf8) <= 1.0 and peak(Rxf8) <= 1.0, f"v5.2.178 ALGO 8 crossfade bad: rms={rms(Lxf8[-128:]):.4f} pk={peak(Lxf8):.4f}"
+
+    # Worst-case Live FX cycle budget (ALGO 8..13 Open + 3-voice Keyed <= 36000 ins/blk)
+    for al in range(8, 14):
+        vs = [voice_mem(v, inc=0x016532 + v * 0x2000) for v in range(3)]
+        mb_lwc = base_mailbox(algo=al, timbre=0x580000, shape1=0x400000, fb_width=0x380000,
+                              ext_src=1, ext_role=0, ext_gate=1, ext_gain=0x100000, cut_semi=115<<15, reso=0) + [("y", W.Y_S2_OUT, ext_440_st)]
+        _, i1 = run(pwords, labels["stub_multiblk"], mem=lut_mems() + mb_lwc + vs + [("x", CAP_CNT_ADDR, [1, CAP_Y_BASE])], dumps=[], maxins=2_000_000)
+        _, i2 = run(pwords, labels["stub_multiblk"], mem=lut_mems() + mb_lwc + vs + [("x", CAP_CNT_ADDR, [2, CAP_Y_BASE])], dumps=[], maxins=2_000_000)
+        ins_lwc = int(_re2.search(r"ins=(\d+)", str(i2)).group(1)) - int(_re2.search(r"ins=(\d+)", str(i1)).group(1))
+        assert 0 < ins_lwc <= 36_000, f"v5.2.178 Live FX algo={al} exceeded cycle budget: {ins_lwc} > 36000"
+    print("[ok] 14c. v5.2.178 Plaits/Braids Live FX Suite (all 6 distinct, 0 silent bleed, Dry/Wet=0 exact, osc2=0 OK, Role0/1 + Bias, crossfade, WC budget) OK")
     print("[PASS] ALL warps_dsp DSP56300 verification tests passed!")
 
 

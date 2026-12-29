@@ -277,7 +277,7 @@ def build(stock: bytes, engine_blob: bytes, *, stock_s1: bool = False):
         "synth1_engine": (
             "100% Stock Novation Nova Poly (unchanged DSP, wavetables, knobs, octave buttons, Note View, packs, presets, CC & mixer)"
             if stock_s1 else
-            "Native DSP56300 Mutable Instruments Warps (Parasites Firmware: 8 algos + post-shaper ZDF LP/BP/HP/Ladder24, 64 presets, 10-source Audio Input Matrix, 4-voice + Mono/Legato/Unison4, full CC)"
+            "Native DSP56300 Mutable Instruments Warps (Parasites Firmware: 14 engines (8 Warps + 6 Plaits/Braids) + post-shaper ZDF LP/BP/HP/Ladder24, 96 factory presets, 10-source Audio Input Matrix, 4-voice + Mono/Legato/Unison4, full CC)"
         ),
         "synth2_engine": "Native DSP56300 Erica Synths LXR-02 (16 independent pads -> 6 pooled DSP voices, 85 sanitized kits, 1:1 grid across all scales/roots + 6-microstep ratchets + full CC/NRPN)",
         "midi_routing": "Circuit Hacks 4-Mode MIDI Thru (Thru/Out2/Merge/Filter) + Ch16 CC27 crash fix",

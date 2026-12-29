@@ -1,7 +1,7 @@
-"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.176 (dual_drum.py).
+"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.182 (dual_drum.py).
 
 Synth 1 Engine: Native DSP56300 Mutable Instruments Warps (Parasites Firmware) + ZDF Filter
-                (8 algorithms, 4-voice + Mono/Legato/Unison4, 64 presets, 10-source Audio Input Matrix).
+                (14 engines (8 Warps + 6 Plaits/Braids), 4-voice + Mono/Legato/Unison4, 96 factory presets, 10-source Audio Input Matrix).
 Synth 2 Engine: Native DSP56300 Erica Synths LXR-02 (16 independent drum pads -> 6 universal
                 pooled DSP voices, 85 sanitized kits, 1:1 Note View <-> Sequencer mapping,
                 Shift Control-All, full CC/NRPN control, & 6-microstep Ratchet View).
@@ -3363,7 +3363,13 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(cmp_reg, 5, 6)
     E(b_cond, "esd_chk_m", "eq")
     imm32(2, t_ext_mask)
+    E(cmp_imm, 6, 10)
+    E(b_cond, "esd_prev_oob", "hs")
     E(ldrb_reg, 0, 2, 6)
+    E(b, "esd_prev_ok")
+    a.label("esd_prev_oob")
+    E(movs_imm, 0, 0xFE)
+    a.label("esd_prev_ok")
     E(ldrb_reg, 1, 2, 5)
     E(orrs_reg, 0, 1)
     E(orrs_reg, 7, 0)
@@ -3654,7 +3660,7 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(it, "ne")
     E(movs_imm, 3, 2)                        # SD error -> red
     E(mov_reg, 1, 3)                         # r1 = flash color
-    E(b, "ppe_oob")                          # v5.2.113 exit: r0=0, stock returns cleanly
+    # fall through into ppe_flash (save green/red flash -> ppe_oob r0=0)
 
     a.label("ppe_flash")
     # v5.2.116 shared result flash: r1 = color code (2 red, 1 green),
@@ -3672,11 +3678,7 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(str_imm, 3, 2, O_PSAVE_FL_END)
     E(movs_imm, 1, 1)
     E(strb_w, 1, 2, O_TELEM_REQ)
-
-    a.label("ppe_del_ok")
-    E(movs_imm, 0, 1)                        # swallow: stock must not touch a deleted slot
-    E(add_sp_imm, 4)
-    E(pop_list, [4, 5, 6, 7], pc=True)
+    E(b, "ppe_oob")                          # swallow cleanly (r0=0 at stock cbz)
 
     a.label("ppe_load")
     E(movs_imm, 0, 2)                        # op = 2 (load pack/legacy user record or factory ROM)
@@ -4050,6 +4052,8 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(strb_w, 1, 0, O_PFX_HELD)
     E(strb_w, 1, 0, O_PFX_LATCH)
     E(strb_w, 1, 0, O_PFX_TIME)
+    E(strh_imm, 1, 0, O_S2_MUTE)
+    E(strh_imm, 1, 0, O_S2_MSWAL)
     E(movs_imm, 1, 0xFF)
     E(strb_w, 1, 0, O_PREV_EXTSRC)
     imm32(1, SESSION_OBJ)
@@ -4074,6 +4078,8 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(strb_w, 1, 0, O_PFX_HELD)
     E(strb_w, 1, 0, O_PFX_LATCH)
     E(strb_w, 1, 0, O_PFX_TIME)
+    E(strh_imm, 1, 0, O_S2_MUTE)
+    E(strh_imm, 1, 0, O_S2_MSWAL)
     E(movs_imm, 1, 0xFF)
     E(strb_w, 1, 0, O_PREV_EXTSRC)
     imm32(1, SESSION_OBJ)

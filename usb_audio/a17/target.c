@@ -47,7 +47,7 @@ __attribute__((used,noinline)) static void checkpoint4486(ARG33){
  Worker *worker=&s->w;
 #ifdef AUDIO_PRIORITY33
  if(worker->phase!=STREAM||defer33(&s->e.ep.g.a.board.ctl.dev.q,before_stock))return;
-#elif defined(AUDIO_PACE30
+#elif defined(AUDIO_PACE30)
  if(worker->phase!=STREAM||defer_extra(&s->e.ep.g.a.board.ctl.dev.q))return;
 #endif
  unsigned before=service_time();

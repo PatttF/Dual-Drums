@@ -794,14 +794,14 @@
     <!-- HERO -->
     <section class="hero">
       <div class="pill-row">
-        <span class="pill cyan">v5.2.168 · W44EF / SF767</span>
+        <span class="pill cyan">v5.2.182 · W3676 / S8028</span>
         <span class="pill">Novation Circuit Tracks 1.2.1 (build 4486)</span>
         <span class="pill green">Zero Stock Firmware Bytes</span>
       </div>
       <h1><span class="gradient-text">Dual Native DSP Engines</span> + Master FX.</h1>
       <p class="hero-lead">
         Run <strong>Mutable Instruments Warps (Parasites)</strong>, <strong>Erica Synths LXR-02</strong>, and <strong>7 One-Pad Master Performance FX</strong> directly inside Core 0 DSP56300 P-RAM—while preserving stock <strong>PCM Drums 1–4</strong>, <strong>MIDI Tracks 1–2</strong>, sequences, stock Master Reverb/Delay, and factory packs.
-        Prefer the original synth? The patcher also offers a <strong>Stock Synth 1</strong> build (<code>SF767</code>): Synth 1 stays <strong>100% stock Novation Nova Poly</strong> while Synth 2 LXR-02 and the Master FX are unchanged.
+        Prefer the original synth? The patcher also offers a <strong>Stock Synth 1</strong> build (<code>S8028</code>): Synth 1 stays <strong>100% stock Novation Nova Poly</strong> while Synth 2 LXR-02 and the Master FX are unchanged.
       </p>
 
       <div class="hero-actions">
@@ -826,7 +826,7 @@
         </div>
         <div class="stat">
           <div class="stat-label">DSP56300 P-RAM</div>
-          <div class="stat-value">16,305 Warps · 13,611 Stock S1</div>
+          <div class="stat-value">16,333 Warps · 13,665 Stock S1</div>
         </div>
         <div class="stat">
           <div class="stat-label">Legal Audit</div>
@@ -940,7 +940,7 @@
         </article>
       </div>
 
-      <p class="section-sub" style="margin-top:1.1rem">Prefer original Synths? The patcher also builds a <strong>Stock Synth 1</strong> variant (marker <code>SF767</code>, file <code>circuittracks-4486-STOCK-S1-LXR.syx</code>): Synth 1 stays <strong>100% stock Novation Nova Poly</strong> — unchanged DSP, wavetables, knobs, octave buttons, Note View, factory/user packs, presets, MIDI CC &amp; mixer — while Synth 2 LXR-02, the Stock Drum 1–4 per-pad controls &amp; master audio resampling, and the 7 Master Performance FX are identical in workflow to the recommended Warps build (<code>W44EF</code>), with Pad 31 driving Circuit Tracks' own stock Delay send throw.</p>
+      <p class="section-sub" style="margin-top:1.1rem">Prefer original Synths? The patcher also builds a <strong>Stock Synth 1</strong> variant (marker <code>S8028</code>, file <code>circuittracks-4486-STOCK-S1-LXR.syx</code>): Synth 1 stays <strong>100% stock Novation Nova Poly</strong> — unchanged DSP, wavetables, knobs, octave buttons, Note View, factory/user packs, presets, MIDI CC &amp; mixer — while Synth 2 LXR-02, the Stock Drum 1–4 per-pad controls &amp; master audio resampling, and the 7 Master Performance FX are identical in workflow to the recommended Warps build (<code>W3676</code>), with Pad 31 driving Circuit Tracks' own stock Delay send throw.</p>
     </section>
 
     <!-- MASTER PERFORMANCE FX -->
@@ -971,7 +971,7 @@
         </div>
         <div class="mini-card">
           <h4>Series Filter, Gate &amp; Dub Echo (29–31)</h4>
-          <p>Stack <strong>Resonant HP12 Sweep</strong> (Orange, <code>41 Hz → 2.8 kHz</code>), <strong>Chopper Gate 1/16</strong> (Green), and <strong>Dub Echo Throw</strong> (Yellow): a tempo-synced dotted-1/8 tape echo (<code>X:$74000..$77FFF</code>, 682.67 ms, LP/HP feedback) on <code>W44EF</code>, or a <strong>Stock Delay Send Throw</strong> across all 8 tracks on <code>SF767</code>.</p>
+          <p>Stack <strong>Resonant HP12 Sweep</strong> (Orange, <code>41 Hz → 2.8 kHz</code>), <strong>Chopper Gate 1/16</strong> (Green), and <strong>Dub Echo Throw</strong> (Yellow): a tempo-synced dotted-1/8 tape echo (<code>X:$74000..$77FFF</code>, 682.67 ms, LP/HP feedback) on <code>W3676</code>, or a <strong>Stock Delay Send Throw</strong> across all 8 tracks on <code>S8028</code>.</p>
         </div>
         <div class="mini-card">
           <h4>Momentary, Shift-Latch &amp; LED Key</h4>
@@ -998,7 +998,7 @@
         <div class="step-card">
           <div class="step-num">02</div>
           <h3>Patch Locally</h3>
-          <p>Open the <a href="ct_uploader.html">Firmware Patcher &amp; Flasher</a> in Chrome or Edge, load your stock file, and select <strong>v5.2.168</strong> — either <strong>Warps Parasites + LXR-02</strong> (<code>W44EF</code>, recommended) or <strong>Stock Synth 1 + LXR-02</strong> (<code>SF767</code>) — or <strong>STOCK</strong> to revert.</p>
+          <p>Open the <a href="ct_uploader.html">Firmware Patcher &amp; Flasher</a> in Chrome or Edge, load your stock file, and select <strong>v5.2.182</strong> — either <strong>Warps Parasites + LXR-02</strong> (<code>W3676</code>, recommended) or <strong>Stock Synth 1 + LXR-02</strong> (<code>S8028</code>) — or <strong>STOCK</strong> to revert.</p>
         </div>
         <div class="step-card">
           <div class="step-num">03</div>
@@ -1134,8 +1134,13 @@
       </div>
 
       <details>
-        <summary>View Engineering Changelog (v5.1.5 – v5.2.168)</summary>
+        <summary>View Engineering Changelog (v5.1.5 – v5.2.182)</summary>
         <ul class="changelog-list">
+          <li><strong>v5.2.182 — Full Codebase Audit Fixes (<code>W3676</code> / <code>S8028</code>):</strong> Fixes LXR-02 <code>LP 24</code> (<code>F_LP2</code>) stage-2 <code>+6 dB</code> passband boost (<code>L_SH_C = $080000</code> unity gain), extends LXR sidecar user kit slots <code>96–159</code> through <code>lxr_set_kit_slot</code>, <code>lxr_deserialize_full_kit</code>, and <code>WL51</code> project save/load (<code>tail1000[59]</code> bit 7), invalidates <code>pack_scanned</code> after Components pack writes/deletes, aborts resampler uploads cleanly with red error flash on mid-upload SD read error or <code>cmd7</code> timeout, fixes the 15-byte bootloader pull-request decoder (<code>nib(s)</code>), and fixes the <code>#elif defined(AUDIO_PACE30)</code> typo.</li>
+          <li><strong>v5.2.181 — Audit Hardening (<code>W905C</code> / <code>SFC1C</code>):</strong> Fixes Preset Save/Delete flash &amp; clean swallow (<code>ppe_save → ppe_flash → ppe_oob</code>), aborts <code>pack_save_slot</code> on bank read failure instead of writing <code>0xFF</code>, bounds-checks <code>O_PREV_EXTSRC</code> in <code>c_extsrc_dirty_sync</code>, clears LXR drum mutes on Project Load/New, stops USB Audio streaming cleanly before standalone resampler arming, adds MSB bits for Page 5 (<code>128–159</code>) presets/kits in telemetry, fixes <code>lxr_set_knob_raw</code> Factory Kit A reload from User Kits, makes DSP Probe SysEx strictly 7-bit MIDI-legal, fixes the missing Thumb bit on <code>DSP_READ_X_ADDR</code> (<code>0x08029345u</code>), and fixes legacy sidecar delete gap-fill offset.</li>
+          <li><strong>v5.2.178 — Plaits/Braids Live FX Overhaul (<code>WFFB2</code>):</strong> Rewrites <code>w_algo_pb_ext</code> into true stereo FX writing directly to <code>Y_SHP_L/R</code> with Voice-3 Open-FX drone and smooth release crossfade, Role 0 Ring/AM Modulator (+6 dB makeup), Role 1 Modulated Wavefolder, <code>w_poly_ext</code> +6 dB, Mid/Side width on processed output, and 51 w Core 0 P-RAM reclaimed.</li>
+          <li><strong>v5.2.177 — LXR-02 &amp; Resampler Audit Fixes (both builds):</strong> True cascaded 24 dB/oct <code>LP 24</code> (<code>F_LP2</code>, <code>X:$36E0..$36EB</code>), rescaled LXR-02 <code>Bit Depth</code> (<code>v=1..15</code>), 1-pole DC blocker on <code>SH_ASYM</code>, resampler <code>RSMP_UL_READ_W</code> deadlock fix, and <code>Clear + Pad</code> revert guard.</li>
+          <li><strong>v5.2.175–v5.2.176 — Warps / Plaits / Braids Deep Audit Passes (<code>WC64F</code>):</strong> Mid/Side stereo width on <code>ALGO 8, 10, 11, 13</code>, Doppler ITD sign + idle buffer clear, CZ/PD DC removal &amp; L/R balance, Swarm center osc fix, Harmonic partial floor fix, Vocoder release &amp; 3-voice cap, BitCmp zero-DC threshold, Unison 3-voice detune, and preset ratio/cutoff fixes.</li>
           <li><strong>v5.2.168 — Per-Pad, Per-Track Stock Drum 1–4 Controls (both builds):</strong> All 7 controls — added bottom-row Volume (<code>K1</code>), Sample Start (<code>K3</code>), Sample End (<code>K5</code>) and stock top-row Pitch (<code>K2</code>), Decay (<code>K4</code>), Distortion (<code>K6</code>), EQ (<code>K8</code>) — are now stored independently for every sample pad (<code>0..63</code>) on each of Drums 1–4 (<code>4 × 64 = 256</code> slots), across live pad selection, Preset view, synchronous Sequencer Sample Flip, <code>ct_live.html</code> SysEx/CC, pattern automation isolation, and sparse <code>WL51</code> project tails (<code>DP</code> chunk).</li>
           <li><strong>v5.2.165 — On-Device Master Audio Resampling for Drums 1–4 (both builds):</strong> Short-press <strong>Record</strong> (&lt; 500 ms) remains stock; long-press <strong>Record</strong> (&ge; 500 ms) in Normal Drum 1–4 Track View runs a BPM-synced 4-flash red count-in, captures 48 kHz mono 16-bit PCM Master Audio to SD (<code>1:/RSMP_XX.WAV</code>, works standalone or with USB Audio streaming), and hot-loads live into Core 0 Y-SDRAM on stop with zero DSP reboot. <strong>Clear + Pad</strong> reverts a resampled pad to its original pack sample (white flash).</li>
           <li><strong>v5.2.161 — Synth 1 Loudness Match &amp; Live FX Fixes (<code>W44EF</code>):</strong> Raises Synth 1 output level to match Synth 2 (LXR-02) cleanly and fixes 3 Live FX routing edge cases when using Warps/Plaits/Braids engines as external audio processors.</li>
@@ -1172,29 +1177,29 @@
       <div class="section-head">
         <div>
           <div class="eyebrow">Verification &amp; Source</div>
-          <h2>Build Metadata (<code>v5.2.168</code> / <code>W44EF</code> + <code>SF767</code>) &amp; Source Audit</h2>
+          <h2>Build Metadata (<code>v5.2.182</code> / <code>W3676</code> + <code>S8028</code>) &amp; Source Audit</h2>
         </div>
       </div>
 
       <div class="meter-card">
         <div class="meter-head">
-          <strong>Core 0 DSP56300 P-RAM Utilization — Warps Build (W44EF)</strong>
-          <code>16,305 / 16,384 words (99.5% · +815 w Perf FX @ P:$22A3..$25D1 · +76 w Drum SE · +324 w USB Audio)</code>
+          <strong>Core 0 DSP56300 P-RAM Utilization — Warps Build (W3676)</strong>
+          <code>16,333 / 16,384 words (99.7% · +815 w Perf FX @ P:$22A3..$25D1 · +76 w Drum SE · +354 w USB Audio)</code>
         </div>
         <div class="meter-bar" role="img" aria-label="DSP56300 P-RAM usage bar">
-          <div class="meter-seg-stock" title="Stock DSP56300 Core (10,092 w)"></div>
-          <div class="meter-seg-pfx" title="Master Performance FX + Drum SE + USB Audio: 1,215 words"></div>
-          <div class="meter-seg-warps" title="Warps + 6 Plaits/Braids: 3,348 words"></div>
-          <div class="meter-seg-lxr" title="LXR-02: 1,650 words"></div>
+          <div class="meter-seg-stock" title="Stock DSP56300 Core (10,116 w)"></div>
+          <div class="meter-seg-pfx" title="Master Performance FX + Drum SE + USB Audio: 1,245 words"></div>
+          <div class="meter-seg-warps" title="Warps + 6 Plaits/Braids: 3,322 words"></div>
+          <div class="meter-seg-lxr" title="LXR-02: 1,674 words"></div>
         </div>
         <div class="meter-legend">
-          <span><span class="dot" style="background:#475569"></span>Stock Core (10,092 w)</span>
-          <span><span class="dot" style="background:#a855f7"></span>Perf FX (815 w) + Drum SE (76 w) + USB Audio (324 w)</span>
-          <span><span class="dot" style="background:var(--cyan)"></span>Warps + Plaits/Braids (3,348 w)</span>
-          <span><span class="dot" style="background:var(--amber)"></span>LXR-02 (1,650 w)</span>
-          <span><span class="dot" style="background:rgba(148,163,184,0.3)"></span>Free (79 w)</span>
+          <span><span class="dot" style="background:#475569"></span>Stock Core</span>
+          <span><span class="dot" style="background:#a855f7"></span>Perf FX (815 w) + Drum SE (76 w) + USB Audio (354 w)</span>
+          <span><span class="dot" style="background:var(--cyan)"></span>Warps + Plaits/Braids (3,322 w)</span>
+          <span><span class="dot" style="background:var(--amber)"></span>LXR-02 (1,674 w)</span>
+          <span><span class="dot" style="background:rgba(148,163,184,0.3)"></span>Free (51 w)</span>
         </div>
-        <div style="padding:0 1rem 0.9rem;color:var(--muted);font-size:0.85rem;">Stock Synth 1 variant (<code>SF767</code>): Warps removed, Perf FX 684 w + Drum SE 76 w + USB Audio 324 w → <strong>13,611 / 16,384 words</strong> used (83.1%, 2,773 w free); Nova wavetables <code>X:$72000..$7BBFF</code> untouched.</div>
+        <div style="padding:0 1rem 0.9rem;color:var(--muted);font-size:0.85rem;">Stock Synth 1 variant (<code>S8028</code>): Warps removed, Perf FX 684 w + Drum SE 76 w + USB Audio 354 w → <strong>13,665 / 16,384 words</strong> used (83.4%, 2,719 w free); Nova wavetables <code>X:$72000..$7BBFF</code> untouched.</div>
       </div>
 
       <div class="panel" style="margin-bottom: 1.25rem;">
@@ -1211,60 +1216,60 @@
                 </td>
               </tr>
               <tr>
-                <th>Patched Binary (Local) — W44EF</th>
+                <th>Patched Binary (Local) — W3676</th>
                 <td>
-                  <code>441,924 B</code> (<code>0x6be44</code>, end <code>0x0807BE44</code>) · CRC32 <code>0xe8f2de23</code><br />
+                  <code>444,300 B</code> (<code>0x6c78c</code>, end <code>0x0807C78C</code>) · CRC32 <code>0xe7e896df</code><br />
                   <span class="hash-inline" style="margin-top:0.3rem;">
-                    <code>db20f41ed2835d12390f4b503dfc5bdccb64c8d0293eeee8faf70ef697bef76f</code>
-                    <button class="hash-copy" data-copy="db20f41ed2835d12390f4b503dfc5bdccb64c8d0293eeee8faf70ef697bef76f">Copy</button>
+                    <code>f2e80fbddd79cbb2b0a057db2219eff0783626b2c396e1edb96f76f36882a9e5</code>
+                    <button class="hash-copy" data-copy="f2e80fbddd79cbb2b0a057db2219eff0783626b2c396e1edb96f76f36882a9e5">Copy</button>
                   </span>
                 </td>
               </tr>
               <tr>
-                <th>Patched Binary (Local) — SF767</th>
+                <th>Patched Binary (Local) — S8028</th>
                 <td>
-                  <code>434,000 B</code> (<code>0x69f50</code>, end <code>0x08079F50</code>) · CRC32 <code>0xca69cb10</code><br />
+                  <code>436,456 B</code> (<code>0x6a8e8</code>, end <code>0x0807A8E8</code>) · CRC32 <code>0xa8f917bf</code><br />
                   <span class="hash-inline" style="margin-top:0.3rem;">
-                    <code>a279c37885e3fdfcf5343250beaabea7e49ad18a554fc14d8db28bec1561472a</code>
-                    <button class="hash-copy" data-copy="a279c37885e3fdfcf5343250beaabea7e49ad18a554fc14d8db28bec1561472a">Copy</button>
+                    <code>1a53713614b9feb25f1006beaabac2f53d55dc2ea1ab8c361f8289f22dfda660</code>
+                    <button class="hash-copy" data-copy="1a53713614b9feb25f1006beaabac2f53d55dc2ea1ab8c361f8289f22dfda660">Copy</button>
                   </span>
                 </td>
               </tr>
               <tr>
-                <th>Patched SysEx (Local) — W44EF</th>
+                <th>Patched SysEx (Local) — W3676</th>
                 <td>
-                  <code>607,729 B</code><br />
+                  <code>610,985 B</code><br />
                   <span class="hash-inline" style="margin-top:0.3rem;">
-                    <code>7f6de28e4c114c14ef031b9a3e6053bfd4ed20e7a9b722c9c0d27961448aa3cb</code>
-                    <button class="hash-copy" data-copy="7f6de28e4c114c14ef031b9a3e6053bfd4ed20e7a9b722c9c0d27961448aa3cb">Copy</button>
+                    <code>85bd14a5f61e246deacb358f670c0fd58e7ad8318da9d3be7406998c0a9338e6</code>
+                    <button class="hash-copy" data-copy="85bd14a5f61e246deacb358f670c0fd58e7ad8318da9d3be7406998c0a9338e6">Copy</button>
                   </span>
                 </td>
               </tr>
               <tr>
-                <th>Patched SysEx (Local) — SF767</th>
+                <th>Patched SysEx (Local) — S8028</th>
                 <td>
-                  <code>596,817 B</code><br />
+                  <code>600,205 B</code><br />
                   <span class="hash-inline" style="margin-top:0.3rem;">
-                    <code>3e1ff8f51889eb44c1860cbfb3b533e22a649f9454168e355e3f475c8ef874da</code>
-                    <button class="hash-copy" data-copy="3e1ff8f51889eb44c1860cbfb3b533e22a649f9454168e355e3f475c8ef874da">Copy</button>
+                    <code>5dce7481bef3da700e3fe45dcfa09e4e5c7f64329c119a23b907a7bdb92026ec</code>
+                    <button class="hash-copy" data-copy="5dce7481bef3da700e3fe45dcfa09e4e5c7f64329c119a23b907a7bdb92026ec">Copy</button>
                   </span>
                 </td>
               </tr>
               <tr>
-                <th>STM32 Flash Layout (W44EF)</th>
-                <td>USB Audio A36 <code>19,197 B</code> (<code>0x080101F0</code>) + Diag <code>288 B</code> (<code>0x08014CF0..0x08014E10</code>, <code>13,056 B</code> free in hole) · ARM Hooks <code>4,094 B</code> (<code>0x0805D000</code>) · C Engine <code>69,308 B</code> (<code>0x0805E000</code>) · M7 Reset/ICache <code>82 B</code> (<code>0x0807ADD8</code>) · Ext Hooks <code>4,118 B</code> (<code>0x0807AE2C..0x0807BE44</code>, <code>16,316 B</code> free)</td>
+                <th>STM32 Flash Layout (W3676)</th>
+                <td>USB Audio A36 <code>19,677 B</code> (<code>0x080101F0</code>) + Diag <code>288 B</code> (<code>0x08014ED0..0x08014FF0</code>, <code>12,576 B</code> free in hole) · ARM Hooks <code>4,094 B</code> (<code>0x0805D000</code>) · C Engine <code>71,532 B</code> (<code>0x0805E000</code>) · M7 Reset/ICache <code>82 B</code> (<code>0x0807B6DC</code>) · Ext Hooks <code>4,186 B</code> (<code>0x0807B730..0x0807C78C</code>, <code>13,940 B</code> free)</td>
               </tr>
               <tr>
-                <th>STM32 Flash Layout (SF767)</th>
-                <td>USB Audio A36 <code>19,197 B</code> (<code>0x080101F0</code>) + Diag <code>288 B</code> (<code>0x08014CF0..0x08014E10</code>, <code>13,056 B</code> free in hole) · ARM Hooks <code>3,970 B</code> (<code>0x0805D000</code>) · C Engine <code>69,308 B</code> (<code>0x0805E000</code>) · M7 Reset/ICache <code>82 B</code> (<code>0x08078E44</code>) · Ext Hooks <code>4,280 B</code> (<code>0x08078E98..0x08079F50</code>, <code>24,240 B</code> free)</td>
+                <th>STM32 Flash Layout (S8028)</th>
+                <td>USB Audio A36 <code>19,677 B</code> (<code>0x080101F0</code>) + Diag <code>288 B</code> (<code>0x08014ED0..0x08014FF0</code>, <code>12,576 B</code> free in hole) · ARM Hooks <code>3,970 B</code> (<code>0x0805D000</code>) · C Engine <code>71,532 B</code> (<code>0x0805E000</code>) · M7 Reset/ICache <code>82 B</code> (<code>0x08079798</code>) · Ext Hooks <code>4,348 B</code> (<code>0x080797EC..0x0807A8E8</code>, <code>21,784 B</code> free)</td>
               </tr>
               <tr>
-                <th>Patcher Delta Audit (W44EF)</th>
-                <td><code>copy=313,929 B</code> · <code>fill=13,626 B</code> · <code>add=114,369 B</code> · <code>ops=1079</code> · <code>leaks8=0</code> · <code>unchanged_stock=0</code> · <code>unchanged_dsp=0</code></td>
+                <th>Patcher Delta Audit (W3676)</th>
+                <td><code>copy=313,929 B</code> · <code>fill=13,146 B</code> · <code>add=117,225 B</code> · <code>leaks8=0</code> · <code>unchanged_stock=0</code> · <code>unchanged_dsp=0</code></td>
               </tr>
               <tr>
-                <th>Patcher Delta Audit (SF767)</th>
-                <td><code>copy=315,870 B</code> · <code>fill=13,752 B</code> · <code>add=104,378 B</code> · <code>ops=461</code> · <code>leaks8=0</code> · <code>unchanged_stock=0</code> · <code>unchanged_dsp=0</code></td>
+                <th>Patcher Delta Audit (S8028)</th>
+                <td><code>copy=315,874 B</code> · <code>fill=13,272 B</code> · <code>add=107,310 B</code> · <code>leaks8=0</code> · <code>unchanged_stock=0</code> · <code>unchanged_dsp=0</code></td>
               </tr>
             </tbody>
           </table>

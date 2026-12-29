@@ -227,7 +227,7 @@
   <header class="topbar">
     <div class="brand">
       <span id="connDot" class="dot"></span>
-      <h1>CT Live Monitor <span style="color:var(--muted);font-weight:500">v5.2.168</span></h1>
+      <h1>CT Live Monitor <span style="color:var(--muted);font-weight:500">v5.2.182</span></h1>
       <span id="connTxt" style="font-size:12px;color:var(--dim)">Disconnected</span>
     </div>
     <div class="conn-row">
@@ -310,7 +310,7 @@
   </section>
 
   <footer>
-    Novation Circuit Tracks v5.2.168 USB-MIDI Live Telemetry ·
+    Novation Circuit Tracks v5.2.182 USB-MIDI Live Telemetry ·
     <a href="index.html">Home</a> ·
     <a href="manual.html">Mod Manual</a> ·
     <a href="ct_uploader.html">Firmware Patcher</a> ·
@@ -441,7 +441,7 @@ function warpsKnobMeta(page, k, sh, extSrc, trk) {
     ],
     "-1": [
       { l:"Ext Source", s:9, fmt:v=>fmtList(EXT_SRCS,v), col:EXT_COLS[extSrc % EXT_COLS.length] },
-      { l:"Ext Role", s:1, fmt:v=>(v&1)?"Carrier":"Modulator" },
+      { l:"Ext Role", s:1, fmt:v=>alg>=8?((v&1)?"Wavefold (Car)":"Ring/AM (Mod)"):((v&1)?"Carrier":"Modulator") },
       { l:"Ext Gate", s:1, fmt:v=>(v&1)?"Live FX Open":"Keyed ADSR" },
       { l:"Ext Gain", sl:"Fine Tune", s:0, fmt:fmtPct, sfmt:fmtBi64 },
       { l:"Bias", s:0, fmt:fmtBi64 },
@@ -928,7 +928,7 @@ function render() {
     el("sdBadge").className = "badge badge-cyan";
     extPill.style.display = "inline-block";
     extPill.textContent = `Macros 1–8 · Ch ${st.s1Ch + 1} CC 80–87`;
-    pr.innerHTML = `<span class="badge badge-cyan">Stock Synth 1 (SF767 detected) · Macros 1–8 · Bidirectional Ch ${st.s1Ch + 1} CC 80–87</span>`;
+    pr.innerHTML = `<span class="badge badge-cyan">Stock Synth 1 (S8028 detected) · Macros 1–8 · Bidirectional Ch ${st.s1Ch + 1} CC 80–87</span>`;
   } else {
     hitBtn.style.display = "none";
     el("chassisLegend").textContent = "Top Row: K2 · K4 · K6 · K8   |   Bottom Row: K1 · K3 · K5 · K7";
@@ -1097,8 +1097,9 @@ function probeWrite() {
   if (a >= 0x8000) {
     probeLog("⚠ $" + a.toString(16).toUpperCase() + " has bit 15 set — the pair write path targets Core 0 Y-RAM there; X-space probe expects $0000–$7FFF");
   }
-  sendSysEx([0xF0, 0x7D, 0x57, 0x4C, 0x06, (a >> 8) & 0xFF, a & 0xFF,
-             (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF, 0xF7]);
+  sendSysEx([0xF0, 0x7D, 0x57, 0x4C, 0x06,
+    (a >> 14) & 3, (a >> 7) & 127, a & 127,
+    (v >> 21) & 7, (v >> 14) & 127, (v >> 7) & 127, v & 127, 0xF7]);
   st.probeWriteAt = performance.now();
   probeLog("W $" + a.toString(16).toUpperCase().padStart(4, "0") +
            " ← 0x" + v.toString(16).toUpperCase().padStart(6, "0"));
@@ -1110,7 +1111,8 @@ function probeRead() {
   if (st.probeWait) { clearTimeout(st.probeWait); st.probeWait = null; }
   st.probePending = false;
   const go = () => {
-    sendSysEx([0xF0, 0x7D, 0x57, 0x4C, 0x08, (a >> 8) & 0xFF, a & 0xFF, 0xF7]);
+    sendSysEx([0xF0, 0x7D, 0x57, 0x4C, 0x08,
+      (a >> 14) & 3, (a >> 7) & 127, a & 127, 0xF7]);
     st.probePending = true;
     st.probeAddr = "$" + a.toString(16).toUpperCase().padStart(4, "0");
     probeLog("R " + st.probeAddr + " …");
@@ -1165,8 +1167,8 @@ function onMidiMsg(ev) {
   st.s1Pg = (d[7] & 7) - 2;
   st.s2Pg = (d[8] & 7) - 2;
   st.s2Vc = d[9] & 15;
-  st.s1Pre = d[10] & 127;
-  st.s2Pre = d[11] & 127;
+  st.s1Pre = (d[10] & 127) | (((d[15] >> 1) & 1) << 7);
+  st.s2Pre = (d[11] & 127) | (((d[15] >> 2) & 1) << 7);
   st.extSrc = d[12] & 15;
   st.extMode = d[13] & 3;
   st.hwShift = d[14] & 1;
@@ -1211,7 +1213,7 @@ function onMidiMsg(ev) {
       st.probePending = false;
       probeConsumed = true;
       if (st.probeWait) { clearTimeout(st.probeWait); st.probeWait = null; }
-      const res = ((d[32] & 255) << 8) | (d[24] & 127);
+      const res = (d[24] & 127) | ((d[32] & 127) << 7) | (((d[15] >> 3) & 3) << 14);
       probeLog("R " + st.probeAddr + " → 0x" + res.toString(16).toUpperCase().padStart(4, "0"), true);
     } else if (now - st.drumTxStampSE[di][0] > 180) {
       st.drumSE[di][0] = d[24] & 127;

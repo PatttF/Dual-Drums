@@ -550,7 +550,79 @@ def main() -> int:
     )
     print("[PASS] Test 9 — v5.1.4 F_HP/F_BP/F_PEAK soft-knee safety & held-gate LV_AEG_DEC=0 sustain")
 
-    print("EMU LXR DSP RESULT: ALL 9 TESTS PASSED")
+    # ------------------------------------------------------------------
+    # Test 10: v5.2.177 F_LP2 (24 dB/oct), LV_BITS (bits+2), & SH_ASYM DC Blocker
+    # ------------------------------------------------------------------
+    v_lp12 = make_voice(LXR.V_DRUM1, osc_wave=LXR.W_SAW, osc_hz=440.0, ftype=LXR.F_LP,
+                        fcut_semi=48, freso=0, aeg_dec=0x001000, vol=0x7FFFFF)
+    v_lp24 = make_voice(LXR.V_DRUM1, osc_wave=LXR.W_SAW, osc_hz=440.0, ftype=LXR.F_LP2,
+                        fcut_semi=48, freso=0, aeg_dec=0x001000, vol=0x7FFFFF)
+    r_lp12, _ = run(pw, lbl["stub_multiblk"], mem=base_lxr_mem() + [v_lp12, ("x", CAP_CNT_ADDR, [32, CAP_Y_BASE])],
+                    dumps=[("y", CAP_Y_BASE, 32 * 64)], maxins=6_000_000)
+    r_lp24, _ = run(pw, lbl["stub_multiblk"], mem=base_lxr_mem() + [v_lp24, ("x", CAP_CNT_ADDR, [32, CAP_Y_BASE])],
+                    dumps=[("y", CAP_Y_BASE, 32 * 64)], maxins=6_000_000)
+    l_lp12, _ = unpack_stereo(r_lp12[("y", CAP_Y_BASE)])
+    l_lp24, _ = unpack_stereo(r_lp24[("y", CAP_Y_BASE)])
+    check_no_wrap(l_lp12, label="Test 10 F_LP12")
+    check_no_wrap(l_lp24, label="Test 10 F_LP24")
+    s12, s24 = l_lp12[24 * 32:32 * 32], l_lp24[24 * 32:32 * 32]
+    rms_lp12 = math.sqrt(sum(x * x for x in s12) / len(s12))
+    rms_lp24 = math.sqrt(sum(x * x for x in s24) / len(s24))
+    assert rms_lp24 < rms_lp12 * 0.5, f"Test 10 F_LP2 not steeper than F_LP: lp24={rms_lp24:.1f} vs lp12={rms_lp12:.1f}"
+
+    # Small-signal passband parity: F_LP2 stage 2 must have unity gain (not +6 dB)
+    v_pb12 = make_voice(LXR.V_DRUM1, osc_wave=LXR.W_SINE, osc_hz=150.0, ftype=LXR.F_LP,
+                        fcut_semi=115, freso=0, fdrive=0x020000, aeg_dec=0x001000, vol=0x7FFFFF)
+    v_pb24 = make_voice(LXR.V_DRUM1, osc_wave=LXR.W_SINE, osc_hz=150.0, ftype=LXR.F_LP2,
+                        fcut_semi=115, freso=0, fdrive=0x020000, aeg_dec=0x001000, vol=0x7FFFFF)
+    r_pb12, _ = run(pw, lbl["stub_multiblk"], mem=base_lxr_mem() + [v_pb12, ("x", CAP_CNT_ADDR, [16, CAP_Y_BASE])],
+                    dumps=[("y", CAP_Y_BASE, 16 * 64)], maxins=4_000_000)
+    r_pb24, _ = run(pw, lbl["stub_multiblk"], mem=base_lxr_mem() + [v_pb24, ("x", CAP_CNT_ADDR, [16, CAP_Y_BASE])],
+                    dumps=[("y", CAP_Y_BASE, 16 * 64)], maxins=4_000_000)
+    l_pb12, _ = unpack_stereo(r_pb12[("y", CAP_Y_BASE)])
+    l_pb24, _ = unpack_stereo(r_pb24[("y", CAP_Y_BASE)])
+    pb12_s, pb24_s = l_pb12[8 * 32:16 * 32], l_pb24[8 * 32:16 * 32]
+    rms_pb12 = math.sqrt(sum(x * x for x in pb12_s) / len(pb12_s))
+    rms_pb24 = math.sqrt(sum(x * x for x in pb24_s) / len(pb24_s))
+    pb_ratio = rms_pb24 / (rms_pb12 + 1e-9)
+    assert 0.85 <= pb_ratio <= 1.15, (
+        f"Test 10 F_LP2 passband gain mismatch: lp24={rms_pb24:.1f} vs lp12={rms_pb12:.1f} (ratio={pb_ratio:.3f})"
+    )
+
+    v_lp24_ext = make_voice(LXR.V_DRUM1, osc_wave=LXR.W_SAW, osc_hz=110.0, ftype=LXR.F_LP2,
+                            fcut_semi=96, freso=0x7E0000, fdrive=0x600000, vol=0x7FFFFF)
+    r_ext, _ = run(pw, lbl["stub_multiblk"], mem=base_lxr_mem() + [v_lp24_ext, ("x", CAP_CNT_ADDR, [8, CAP_Y_BASE])],
+                   dumps=[("y", CAP_Y_BASE, 8 * 64)], maxins=3_000_000)
+    l_ext, r_ext_s = unpack_stereo(r_ext[("y", CAP_Y_BASE)])
+    check_no_wrap(l_ext, label="Test 10 F_LP24 extreme L")
+    check_no_wrap(r_ext_s, label="Test 10 F_LP24 extreme R")
+
+    # LV_BITS v=15 with bits+2 shift (0xFE0000) on -12 dB hit must not mute
+    v_bits = make_voice(LXR.V_DRUM1, osc_hz=375.0, aeg_dec=0x001000, vol=0x200000, bits=0xFE0000, ftype=LXR.F_OFF)
+    r_bits, _ = run(pw, lbl["stub_multiblk"], mem=base_lxr_mem() + [v_bits, ("x", CAP_CNT_ADDR, [8, CAP_Y_BASE])],
+                    dumps=[("y", CAP_Y_BASE, 8 * 64)], maxins=2_000_000)
+    l_bits, _ = unpack_stereo(r_bits[("y", CAP_Y_BASE)])
+    check_no_wrap(l_bits, label="Test 10 LV_BITS v=15")
+    rms_bits = math.sqrt(sum(x * x for x in l_bits) / len(l_bits))
+    assert rms_bits > 50_000, f"Test 10 LV_BITS v=15 muted -12dB hit: rms={rms_bits:.1f}"
+
+    # SH_ASYM DC blocker settles cleanly over 32 blocks (blks 28..31 = 128 samples = 1 full cycle @ 375 Hz)
+    v_asym = make_voice(LXR.V_DRUM1, osc_hz=375.0, aeg_dec=0x001000, vol=0x400000,
+                        drive=0x7FFFFF, shape=LXR.SH_ASYM, ftype=LXR.F_OFF)
+    r_asym, _ = run(pw, lbl["stub_multiblk"], mem=base_lxr_mem() + [v_asym, ("x", CAP_CNT_ADDR, [32, CAP_Y_BASE])],
+                    dumps=[("y", CAP_Y_BASE, 32 * 64)], maxins=6_000_000)
+    l_asym, _ = unpack_stereo(r_asym[("y", CAP_Y_BASE)])
+    check_no_wrap(l_asym, label="Test 10 SH_ASYM")
+    seg_a = l_asym[28 * 32:32 * 32]
+    dc_a = sum(seg_a) / len(seg_a)
+    rms_a = math.sqrt(sum(x * x for x in seg_a) / len(seg_a))
+    assert abs(dc_a) / (rms_a + 1.0) < 0.02, f"Test 10 SH_ASYM DC too high: dc={dc_a:+.1f} rms={rms_a:.1f}"
+    print(
+        f"[PASS] Test 10 — v5.2.177 F_LP2 ({rms_lp24:.0f} < {rms_lp12:.0f}), "
+        f"LV_BITS v=15 (rms={rms_bits:.0f}), SH_ASYM DC ({abs(dc_a)/(rms_a+1):.4f})"
+    )
+
+    print("EMU LXR DSP RESULT: ALL 10 TESTS PASSED")
     return 0
 
 

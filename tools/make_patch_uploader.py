@@ -397,7 +397,7 @@ def _extract_version_prefix(manifest: dict[str, Any] | None) -> str:
         m = re.search(r"\bv(\d+\.\d+(?:\.\d+)?)\b", name)
         if m:
             return f"v{m.group(1)}"
-    return "v5.2.176"
+    return "v5.2.182"
 
 
 def build_patch_entry(
@@ -1678,7 +1678,7 @@ function onMsg(ev) {
   if (d[5] === 0x72) {
     let n = null;
     if (d.length === 10) n = d[6] + (d[7] << 7) + (d[8] << 14);
-    else if (d.length === 15) { const s = d.slice(6, 14); n = s[7] + (s[6] << 4) + (s[5] << 8); }
+    else if (d.length === 15) { const s = d.slice(6, 14); if (s.every(x => x < 16)) n = nib(s); }
     if (n === null) return;
     if ((n > xfer.last || n === 0) && xfer.next < packets.length) {
       xfer.last = n;

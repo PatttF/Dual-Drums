@@ -3259,7 +3259,7 @@ def attach_pack_api(mu: Uc, current_pack: int = 1):
                 return
             buf = pack_files.get(key)
             if op == 6:
-                if buf is None or offset >= len(buf):
+                if getattr(uc, "_fail_op6", False) or buf is None or offset >= len(buf):
                     if done_ptr:
                         uc.mem_write(done_ptr, (0).to_bytes(4, "little"))
                     uc.reg_write(UC_ARM_REG_R0, 5)
@@ -3517,14 +3517,14 @@ def test_sd_preset_save_and_flash(labels: dict[str, int]):
     mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK, b"\x00")
     sp_a, pc_a = press_preset(97)
     rec_a = bytes(pack_files[(1, 0)][512 + 340:512 + 404])
-    check(sp_a == S and pc_a == 0x0804D29A and mu.reg_read(UC_ARM_REG_R0) == 1
+    check(sp_a == S and pc_a == 0x0804D29A and mu.reg_read(UC_ARM_REG_R0) == 0
           and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_TRK) == 0
           and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_SLOT) == 97
           and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK) == 2
           and rword(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_END) == 0x1258
           and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_TELEM_REQ) == 1
           and rec_a == b"\xFF" * 64,
-          "Clear + user pad deletes slot 97: red flash, pack record wiped, telemetry forced")
+          "Clear + user pad deletes slot 97: red flash, pack record wiped, telemetry forced, r0=0")
 
     # The deleted slot reports gone, and a second delete is an idempotent no-op
     run(mu, dual_drum.DE_SD_OP, SENTINEL, {
@@ -4123,10 +4123,10 @@ def test_clear_store_routing_regression(labels: dict[str, int]):
         sp_a, pc_a = press_preset(97)
         rec_a = bytes(pack_files[(1, 0)][512 + 340:512 + 404])
         check(sp_a == S and pc_a == 0x0804D29A and (CLR_ST, 0) in PARAM_CALLS
-              and mu.reg_read(UC_ARM_REG_R0) == 1
+              and mu.reg_read(UC_ARM_REG_R0) == 0
               and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK) == 2
               and rec_a == b"\xFF" * 64,
-              "Clear from CLR store deletes user slot 97 (PARAM_GET(CLR_ST,0) queried, record wiped)")
+              "Clear from CLR store deletes user slot 97 (PARAM_GET(CLR_ST,0) queried, record wiped, r0=0)")
 
         # B: CLR store clear but shift byte set must pass through.
         mu.mem_write(CLR_VAL, bytes([0]))
@@ -4685,6 +4685,234 @@ def test_warps_unison_3v_retune_and_algo3_cap():
           f"ALGO 0->8 Unison switch re-centers v1 ({i1_4v}->{d_sw.get(v_base+32+3,0)}, expect {i1}) and clears v3")
 
 
+def test_v52179_audit_fixes(labels: dict[str, int]):
+    print("28. v5.2.179 Audit Regressions (Save/Del Flash, Bank Read Guard, O_PREV_EXTSRC, Mutes, P5 MSB, 7-bit Probe, Kit A):")
+    # 28a. ppe_save success -> green flash (O_PSAVE_FL_OK=1) & r0=0; bank read failure -> red flash (2) & bank preserved
+    mu = make_mu(hw_shift=1)
+    pack_files = attach_pack_api(mu, current_pack=1)
+    stub_stock = 0x0807FE40
+    mu.mem_write(stub_stock, b"\x70\x47\x70\x47")
+    mu.mem_write(dual_drum.CTRL_MGR + 0x6C, dual_drum.CONT_OBJ.to_bytes(4, "little"))
+    mu.mem_write(dual_drum.CTRL_MGR + 0x2C, dual_drum.CONT_OBJ.to_bytes(4, "little"))
+    mu.mem_write(dual_drum.CTRL_MGR + 0x152, bytes([dual_drum.S1_PRESET_SUB]))
+    mu.mem_write(dual_drum.HAL_TICK_ADDR, (0x2000).to_bytes(4, "little"))
+    run(mu, labels["ensure_init"], SENTINEL, {UC_ARM_REG_LR: SENTINEL | 1})
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_PSAVE_ARM, b"\x01")
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK, b"\x00")
+    mu.mem_write(dual_drum.RAM_STATE + dual_drum.O_TELEM_REQ, b"\x00")
+    run(mu, labels["c_preset_pad"], 0x0804D29A, {
+        UC_ARM_REG_R0: 0x20045000, UC_ARM_REG_R1: 0x68, UC_ARM_REG_R2: 99,
+        UC_ARM_REG_R12: stub_stock | 1, UC_ARM_REG_LR: 0x0804D29A | 1,
+    })
+    check(mu.reg_read(UC_ARM_REG_R0) == 0
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK) == 1
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_TRK) == 0
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_SLOT) == 99
+          and rword(mu, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_END) == 0x2258
+          and rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_TELEM_REQ) == 1,
+          "ppe_save flashes green (O_PSAVE_FL_OK=1), sets slot/deadline/telem, returns r0=0")
+
+    # Seed sentinel patch bytes in bank 0 row 0, then force PACK_DISPATCH op=6 read error (rc=5) ONLY
+    # (op=7 writes still succeed and record calls so a wipe attempt is caught directly).
+    orig_patch = b"\x5A" * 340
+    mu_r = make_mu(hw_shift=1)
+    pf_r = attach_pack_api(mu_r, current_pack=1)
+    pf_r[(1, 0)] = bytearray(orig_patch) + bytearray(b"\xFF" * (4096 - 340))
+    write_hits: list[int] = []
+    # Check PACK_DISPATCH only via a single replacement hook in a dedicated Thumb stub:
+    # We instead check op=6 read failure via a fresh hook table: remove PACK_DISPATCH by overriding its return?
+    # Simpler: set pf_r[(1,0)] to exist for PACK_SIZE (4096) but use a separate flag checked in api_hook?
+    # Actually: move api_hook to check getattr(mu_r, "_fail_op6", False). Let's do that cleanly right here:
+    mu_r.mem_write(0x0803CA52, b"\x70\x47\x00\xbf")
+    mu_r.mem_write(stub_stock, b"\x70\x47\x70\x47")
+    mu_r.mem_write(dual_drum.CTRL_MGR + 0x6C, dual_drum.CONT_OBJ.to_bytes(4, "little"))
+    mu_r.mem_write(dual_drum.CTRL_MGR + 0x2C, dual_drum.CONT_OBJ.to_bytes(4, "little"))
+    mu_r.mem_write(dual_drum.CTRL_MGR + 0x152, bytes([dual_drum.S1_PRESET_SUB]))
+    mu_r.mem_write(dual_drum.HAL_TICK_ADDR, (0x2000).to_bytes(4, "little"))
+    run(mu_r, labels["ensure_init"], SENTINEL, {UC_ARM_REG_LR: SENTINEL | 1})
+    mu_r.mem_write(dual_drum.RAM_STATE + dual_drum.O_PSAVE_ARM, b"\x01")
+    mu_r.mem_write(dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK, b"\x00")
+    mu_r._fail_op6 = True
+    run(mu_r, labels["c_preset_pad"], 0x0804D29A, {
+        UC_ARM_REG_R0: 0x20045000, UC_ARM_REG_R1: 0x68, UC_ARM_REG_R2: 99,
+        UC_ARM_REG_R12: stub_stock | 1, UC_ARM_REG_LR: 0x0804D29A | 1,
+    })
+    check(mu_r.reg_read(UC_ARM_REG_R0) == 0
+          and rbyte(mu_r, dual_drum.RAM_STATE + dual_drum.O_PSAVE_FL_OK) == 2
+          and bytes(pf_r[(1, 0)][0:340]) == orig_patch,
+          "pack_save_slot aborts on bank read error without wiping stock patches and flashes red")
+
+    # 28b. c_proj_load & c_proj_new clear O_S2_MUTE/O_S2_MSWAL; c_extsrc_dirty_sync handles O_PREV_EXTSRC=0xFF
+    mu_p = make_mu()
+    run(mu_p, labels["ensure_init"], SENTINEL, {UC_ARM_REG_LR: SENTINEL | 1})
+    mu_p.mem_write(dual_drum.RAM_STATE + dual_drum.O_S2_MUTE, (0x1234).to_bytes(2, "little"))
+    mu_p.mem_write(dual_drum.RAM_STATE + dual_drum.O_S2_MSWAL, (0x0055).to_bytes(2, "little"))
+    run(mu_p, labels["c_proj_new"], 0x08029A00, {UC_ARM_REG_LR: SENTINEL | 1})
+    m_new = rhalf(mu_p, dual_drum.RAM_STATE + dual_drum.O_S2_MUTE)
+    sw_new = rhalf(mu_p, dual_drum.RAM_STATE + dual_drum.O_S2_MSWAL)
+    mu_p.mem_write(dual_drum.RAM_STATE + dual_drum.O_S2_MUTE, (0x2345).to_bytes(2, "little"))
+    mu_p.mem_write(dual_drum.RAM_STATE + dual_drum.O_S2_MSWAL, (0x00AA).to_bytes(2, "little"))
+    # c_proj_load exits via `pop.w {r0, r4..r11, pc}` (10 words)
+    fake_sp = 0x2004EF80
+    mu_p.mem_write(fake_sp, struct.pack("<10I", 0, 0, 0, 0, 0, 0, 0, 0, 0, SENTINEL | 1))
+    run(mu_p, labels["c_proj_load"], SENTINEL, {UC_ARM_REG_SP: fake_sp, UC_ARM_REG_LR: SENTINEL | 1})
+    m_ld = rhalf(mu_p, dual_drum.RAM_STATE + dual_drum.O_S2_MUTE)
+    sw_ld = rhalf(mu_p, dual_drum.RAM_STATE + dual_drum.O_S2_MSWAL)
+    check(m_new == 0 and sw_new == 0 and m_ld == 0 and sw_ld == 0,
+          "c_proj_new and c_proj_load clear O_S2_MUTE and O_S2_MSWAL")
+
+    # c_extsrc_dirty_sync with O_PREV_EXTSRC=0xFF marks tracks 1..7 dirty (no OOB read)
+    dirty_tracks: set[int] = set()
+    MU_TBL = 0x2004F000
+    mu_p.mem_write(dual_drum.MIX_VIEW + 0x60, (4).to_bytes(4, "little"))
+    mu_p.mem_write(dual_drum.MIX_VIEW + 0x68, MU_TBL.to_bytes(4, "little"))
+    mu_p.mem_write(MU_TBL, b"\x00" * 32)
+    mu_p.mem_write(dual_drum.MARK_DIRTY, b"\x70\x47\x00\xbf")
+    h_md = mu_p.hook_add(UC_HOOK_CODE, lambda uc, a, s, u: dirty_tracks.add((uc.reg_read(UC_ARM_REG_R0), uc.reg_read(UC_ARM_REG_R1))),
+                         begin=dual_drum.MARK_DIRTY, end=dual_drum.MARK_DIRTY)
+    mu_p.mem_write(dual_drum.RAM_STATE + dual_drum.O_PREV_EXTSRC, b"\xFF")
+    mu_p.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_EXTSRC, b"\x00")
+    run(mu_p, labels["c_extsrc_dirty_sync"], SENTINEL, {UC_ARM_REG_LR: SENTINEL | 1})
+    mu_p.hook_del(h_md)
+    expect_dirty = {(0x20, t) for t in range(1, 8)}
+    check(expect_dirty.issubset(dirty_tracks) and rbyte(mu_p, dual_drum.RAM_STATE + dual_drum.O_PREV_EXTSRC) == 0,
+          "c_extsrc_dirty_sync handles O_PREV_EXTSRC=0xFF safely and dirties tracks 1..7")
+
+    # 28c. Telemetry Page 5 MSB (slots 135 & 140) + 7-bit-legal Probe cmd 0x06 / 0x08 & readback
+    SYX = 0x2004F200
+    mu_p.mem_write(dual_drum.RAM_STATE + dual_drum.O_S1_PRESET, bytes([135]))
+    mu_p.mem_write(dual_drum.RAM_STATE + dual_drum.O_S2_PRESET, bytes([140]))
+    run(mu_p, dual_drum.DE_TELEM_POLL, SENTINEL, {UC_ARM_REG_R0: SYX, UC_ARM_REG_R1: 1, UC_ARM_REG_LR: SENTINEL | 1})
+    pkt = bytes(mu_p.mem_read(SYX, 34))
+    s1_dec = (pkt[10] & 127) | (((pkt[15] >> 1) & 1) << 7)
+    s2_dec = (pkt[11] & 127) | (((pkt[15] >> 2) & 1) << 7)
+    check(s1_dec == 135 and s2_dec == 140 and all(b < 0x80 for b in pkt[1:33]),
+          f"Telemetry preserves Page 5 preset/kit MSBs (s1={s1_dec}, s2={s2_dec}) with 7-bit bytes")
+
+    # 7-bit probe write cmd 0x06 (addr=0x1D8D, val=0xABCDEF) -> emitted as first pair of DE_SYNC_DSP
+    a_p, v_p = 0x1D8D, 0xABCDEF
+    msg_w = bytes([0xF0, 0x7D, 0x57, 0x4C, 0x06,
+                   (a_p >> 14) & 3, (a_p >> 7) & 127, a_p & 127,
+                   (v_p >> 21) & 7, (v_p >> 14) & 127, (v_p >> 7) & 127, v_p & 127, 0xF7])
+    assert all(b < 0x80 for b in msg_w[1:-1])
+    mu_p.mem_write(SYX, msg_w)
+    run(mu_p, dual_drum.DE_TELEM_RX, SENTINEL, {UC_ARM_REG_R0: SYX, UC_ARM_REG_R1: len(msg_w), UC_ARM_REG_LR: SENTINEL | 1})
+    dx_p: dict[int, int] = {}
+    lg_p: list[tuple[int, int]] = []
+    attach_dsp_spy(mu_p, dx_p, lg_p)
+    mu_p.mem_write(dual_drum.RAM_STATE + dual_drum.O_RING_INIT, b"\x02")
+    flush_svc_to_dsp(mu_p, labels, lg_p, max_ticks=120)
+    lg_p.clear()
+    mu_p.mem_write(SYX, msg_w)
+    run(mu_p, dual_drum.DE_TELEM_RX, SENTINEL, {UC_ARM_REG_R0: SYX, UC_ARM_REG_R1: len(msg_w), UC_ARM_REG_LR: SENTINEL | 1})
+    step_svc_tick(mu_p, labels)
+    check(len(lg_p) >= 1 and lg_p[0] == ("WRITE_X", 0x1D8D, 0xABCDEF),
+          f"7-bit probe write cmd 0x06 emits first pair (0x1D8D, 0xABCDEF); got {lg_p[:1]}")
+
+    # 7-bit probe read cmd 0x08 (addr=0x1D8D) -> reads DSP_READ_X -> publishes 0xFFFF in 7-bit bytes
+    msg_r = bytes([0xF0, 0x7D, 0x57, 0x4C, 0x08,
+                   (a_p >> 14) & 3, (a_p >> 7) & 127, a_p & 127, 0xF7])
+    assert all(b < 0x80 for b in msg_r[1:-1])
+    mu_p.mem_write(SYX, msg_r)
+    run(mu_p, dual_drum.DE_TELEM_RX, SENTINEL, {UC_ARM_REG_R0: SYX, UC_ARM_REG_R1: len(msg_r), UC_ARM_REG_LR: SENTINEL | 1})
+    mu_p.mem_write(dual_drum.DSP_READ_X, b"\x70\x47\x00\xbf")
+    mu_p.hook_add(UC_HOOK_CODE, lambda uc, a, s, u: uc.reg_write(UC_ARM_REG_R0, (dx_p.get(uc.reg_read(UC_ARM_REG_R1), 0) << 8) & 0xFFFFFFFF),
+                  begin=dual_drum.DSP_READ_X, end=dual_drum.DSP_READ_X)
+    dx_p[0x1D8D] = 0x00FFFF
+    step_svc_tick(mu_p, labels)
+    run(mu_p, dual_drum.DE_TELEM_POLL, SENTINEL, {UC_ARM_REG_R0: SYX, UC_ARM_REG_R1: 1, UC_ARM_REG_LR: SENTINEL | 1})
+    pk_r = bytes(mu_p.mem_read(SYX, 34))
+    res_r = (pk_r[24] & 127) | ((pk_r[32] & 127) << 7) | (((pk_r[15] >> 3) & 3) << 14)
+    check(res_r == 0xFFFF and all(b < 0x80 for b in pk_r[1:33]),
+          f"7-bit probe read cmd 0x08 round-trips 0xFFFF legally (got {res_r:#06x})")
+
+    # 28d. lxr_set_knob_raw(-2, 0, 0, 0, 0) reloads Factory Kit 0 from User Kit 85 (base kit_a == 0)
+    mu_k = make_mu()
+    pack_k = attach_pack_api(mu_k, current_pack=1)
+    run(mu_k, labels["ensure_init"], SENTINEL, {UC_ARM_REG_LR: SENTINEL | 1})
+    # Edit pad 0 pitch -> save as User Kit 85 (base kit_a stays 0) -> reload slot 85
+    run(mu_k, dual_drum.DE_MIDI_CC, SENTINEL, {UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 80, UC_ARM_REG_R2: 110, UC_ARM_REG_R3: 0, UC_ARM_REG_LR: SENTINEL | 1})
+    run(mu_k, dual_drum.DE_SD_OP, SENTINEL, {UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 1, UC_ARM_REG_R2: 85, UC_ARM_REG_LR: SENTINEL | 1})
+    run(mu_k, dual_drum.DE_SD_OP, SENTINEL, {UC_ARM_REG_R0: 2, UC_ARM_REG_R1: 1, UC_ARM_REG_R2: 85, UC_ARM_REG_LR: SENTINEL | 1})
+    # DE_TELEM_RX cmd 0x02: trk=1, pg2=0 (page -2), vc=0, kb=0 (Kit A), val=0, sh=0
+    msg_ka = bytes([0xF0, 0x7D, 0x57, 0x4C, 0x02, 1, 0, 0, 0, 0, 0, 0xF7])
+    mu_k.mem_write(SYX, msg_ka)
+    run(mu_k, dual_drum.DE_TELEM_RX, SENTINEL, {UC_ARM_REG_R0: SYX, UC_ARM_REG_R1: len(msg_ka), UC_ARM_REG_LR: SENTINEL | 1})
+    run(mu_k, dual_drum.DE_KNOB, SENTINEL, {UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 0, UC_ARM_REG_R3: 0, UC_ARM_REG_LR: SENTINEL | 1})
+    pitch_after = mu_k.reg_read(UC_ARM_REG_R0)
+    check(pitch_after != 110,
+          f"lxr_set_knob_raw Kit A=0 from User Kit 85 (kit_a=0) reloads Factory Kit 0 (pitch={pitch_after})")
+
+
+def test_v52182_audit_fixes(labels: dict[str, int]) -> None:
+    print("\n=== 29. v5.2.182 Audit Fixes (LXR Slots 96-159, pack_scanned Invalidation) ===")
+    import subprocess
+    sym_out = subprocess.check_output(
+        ["arm-none-eabi-nm", str(ROOT / "port/build/dual_engine.elf")], text=True
+    )
+    syms = {}
+    for line in sym_out.splitlines():
+        parts = line.split()
+        if len(parts) == 3:
+            syms[parts[2]] = int(parts[0], 16)
+
+    mu = make_mu()
+    attach_pack_api(mu, current_pack=1)
+    run(mu, labels["ensure_init"], SENTINEL, {UC_ARM_REG_LR: SENTINEL | 1})
+
+    # 29a. LXR sidecar user kit slot 135 (>= 128) & slot 105 (96..127) via lxr_set_kit_slot,
+    # lxr_deserialize_full_kit, and WL51 project tail (native pack slots are 85..95).
+    lxr_set_slot = syms["lxr_set_kit_slot"] | 1
+    lxr_ser_full = syms["lxr_serialize_full_kit"] | 1
+    lxr_deser_full = syms["lxr_deserialize_full_kit"] | 1
+    KITBUF = 0x2004F000
+    run(mu, lxr_ser_full, SENTINEL, {UC_ARM_REG_R0: KITBUF, UC_ARM_REG_LR: SENTINEL | 1})
+    run(mu, lxr_deser_full, SENTINEL, {UC_ARM_REG_R0: KITBUF, UC_ARM_REG_R1: 135, UC_ARM_REG_LR: SENTINEL | 1})
+    check(rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S2_PRESET) == 135,
+          "lxr_deserialize_full_kit preserves sidecar slot 135 without resetting to 0")
+
+    TAIL = 0x2004F400
+    mu.mem_write(TAIL, b"\x00" * 1000)
+    run(mu, dual_drum.DE_PROJ_SAVE, SENTINEL, {UC_ARM_REG_R0: TAIL, UC_ARM_REG_LR: SENTINEL | 1})
+    tail_bytes = bytes(mu.mem_read(TAIL, 1000))
+    check(tail_bytes[59] == 1, "de_project_save encodes LXR slot bit 7 in tail1000[59]")
+
+    # Reset kit to 0, then reload WL51 tail -> must restore slot 135
+    run(mu, lxr_set_slot, SENTINEL, {UC_ARM_REG_R0: 0, UC_ARM_REG_LR: SENTINEL | 1})
+    run(mu, dual_drum.DE_PROJ_LOAD, SENTINEL, {UC_ARM_REG_R0: TAIL, UC_ARM_REG_LR: SENTINEL | 1})
+    check(rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S2_PRESET) == 135,
+          "de_project_load restores LXR slot 135 via tail1000[59]")
+
+    # Slot 105 (96..127) with tail1000[59] == 0
+    run(mu, lxr_set_slot, SENTINEL, {UC_ARM_REG_R0: 105, UC_ARM_REG_LR: SENTINEL | 1})
+    check(rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S2_PRESET) == 105,
+          "lxr_set_kit_slot accepts sidecar slot 105")
+    mu.mem_write(TAIL, b"\x00" * 1000)
+    run(mu, dual_drum.DE_PROJ_SAVE, SENTINEL, {UC_ARM_REG_R0: TAIL, UC_ARM_REG_LR: SENTINEL | 1})
+    check(rbyte(mu, TAIL + 59) == 0, "de_project_save leaves tail1000[59]=0 for slot 105")
+    run(mu, lxr_set_slot, SENTINEL, {UC_ARM_REG_R0: 0, UC_ARM_REG_LR: SENTINEL | 1})
+    run(mu, dual_drum.DE_PROJ_LOAD, SENTINEL, {UC_ARM_REG_R0: TAIL, UC_ARM_REG_LR: SENTINEL | 1})
+    check(rbyte(mu, dual_drum.RAM_STATE + dual_drum.O_S2_PRESET) == 105,
+          "de_project_load restores LXR slot 105 without resetting to 0")
+
+    # 29b. de_pack_components(op=1) and (op=2) invalidate pack_scanned
+    de_pack_comp = syms["de_pack_components"] | 1
+    CTX = 0x2004F800
+    # op=1: Components end-message {kind=4 @ +0x1C, pack=1 @ +0x1D, bank=0 @ +0x1E}
+    mu.mem_write(syms["pack_scanned"], b"\x01")
+    ctx1 = bytearray(0x20)
+    ctx1[0x1C] = 4; ctx1[0x1D] = 1; ctx1[0x1E] = 0
+    mu.mem_write(CTX, bytes(ctx1))
+    run(mu, de_pack_comp, SENTINEL, {UC_ARM_REG_R0: 1, UC_ARM_REG_R1: CTX, UC_ARM_REG_LR: SENTINEL | 1})
+    check(rbyte(mu, syms["pack_scanned"]) == 0, "de_pack_components(op=1) clears pack_scanned")
+
+    # op=2: pack_item_t {kind=3, bank=0, pack=1}
+    mu.mem_write(syms["pack_scanned"], b"\x01")
+    mu.mem_write(CTX, struct.pack("<III", 3, 0, 1))
+    run(mu, de_pack_comp, SENTINEL, {UC_ARM_REG_R0: 2, UC_ARM_REG_R1: CTX, UC_ARM_REG_LR: SENTINEL | 1})
+    check(rbyte(mu, syms["pack_scanned"]) == 0, "de_pack_components(op=2) clears pack_scanned")
+
+
 if __name__ == "__main__":
     import json
     man_patches = json.loads((ROOT / "build/dual_drum/manifest.json").read_text())["report"]["arm_patches"]
@@ -4717,6 +4945,8 @@ if __name__ == "__main__":
     test_fx_page_performance_fx(labels)
     test_motion_sequencing_automation(labels)
     test_warps_unison_3v_retune_and_algo3_cap()
+    test_v52179_audit_fixes(labels)
+    test_v52182_audit_fixes(labels)
     print(f"\n{'[+] ALL UNICORN EXEC & NATIVE DSP56300 AUDIO TESTS PASSED' if FAIL == 0 else f'[-] {FAIL} FAILURES'} "
           f"({PASS} ok)\n")
     sys.exit(1 if FAIL else 0)
