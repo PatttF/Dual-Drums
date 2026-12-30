@@ -69,6 +69,7 @@ LXR_M5_SV = 0x3675
 LXR_M6_SV = 0x3676
 LXR_R6_SV = 0x3677
 L_SH_C = 0x3678
+LXR_BITE_Z = 0x3679     # 6 words: per-voice SH_BITE 1-sample pre-emphasis state ($3679..$367E)
 L_VPTR = 0x3507
 L_VIDX = 0x3508
 L_A1 = 0x3509
@@ -276,6 +277,7 @@ def _build(a: D.Asm):
     e(f"move a,x:(r3+{LV_SH_Z})", f"move a,x:(r3+{LV_TILT_LP})")
     e(f"move a,x:(r3+{LV_F1})", f"move a,x:(r3+{LV_F2})")
     ld(L_VIDX, "b"); e("asl b", f"add #>${LXR_LP24_STATE:x},b", "move b1,r4", "nop", "move a,x:(r4)+", "move a,x:(r4)")
+    ld(L_VIDX, "b"); e(f"add #>${LXR_BITE_Z:x},b", "move b1,r4", "nop", "move a,x:(r4)")
     e(f"move a,x:(r3+{LV_DEC_CNT})", f"move a,x:(r3+{LV_DEC_HOLD})")
     e("move #>$7fffff,b")
     e(f"move b,x:(r3+{LV_PEG_VAL})", f"move b,x:(r3+{LV_SNAP_VAL})", f"move b,x:(r3+{LV_TR_VAL})")
@@ -951,7 +953,7 @@ def _build(a: D.Asm):
 
     L("lxr_sh_d8")
     # 8 SH_BITE: pre-emphasis + bias + tanh + DC block (exact voices.c)
-    e("clr a"); st("a", L_TMP3)
+    ld(L_VIDX, "a"); e(f"add #>${LXR_BITE_Z:x},a", "move a1,r4", "nop", "move x:(r4),a"); st("a", L_TMP3)
     a.emit(do_imm(BLK), "lxr_sh8_end")
     e("move y:(r0),x0"); ld(L_SHAPE_DRV, "y0"); e("mpy y0,x0,a", "asl #4,a,a")
     ld(L_TMP3, "x0"); st("a", L_TMP3)
@@ -960,6 +962,7 @@ def _build(a: D.Asm):
     e(f"move x:(r3+{LV_SH_Z}),b", "sub b,a", "tfr a,b", "asr #7,b,b", f"move x:(r3+{LV_SH_Z}),x0", "add x0,b", f"move b,x:(r3+{LV_SH_Z})")
     e("move #>$100000,x0", "move #>$f00000,x1", "cmp x0,a", "tgt x0,a", "cmp x1,a", "tlt x1,a")
     L("lxr_sh8_end"); e("move a,y:(r0)+")
+    ld(L_TMP3, "a"); e("move a,x:(r4)")
     L("lxr_shp_ret")
     a.emit(D.RTS)
 

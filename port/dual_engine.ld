@@ -53,7 +53,7 @@ SECTIONS
     ASSERT(ADDR(.packkeep) + SIZEOF(.packkeep) <= 0x2004C000, "ERROR: pack scratch buffers exceed reserved RAM")
 
     /* On-device Master Audio Resampler ring (8 KB, 4096 samples) + Drum pad meta (64 B)
-       + Drum pad params (1792 B) + shared RsmpTap control block (32 B) + per-drum/pad pool (720 B, 72x10).
+       + Drum pad params (1792 B) + shared RsmpTap control block (32 B) + per-drum/pad pool (728 B, 52x14).
        Kept strictly < 0x2004E000 and safely below USB Audio (0x2004E700). */
     .rsmpbuf 0x2004B580 (NOLOAD) : ALIGN(4)
     {

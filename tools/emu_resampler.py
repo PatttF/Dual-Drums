@@ -310,7 +310,13 @@ class ResamplerHarness:
         self.open_path = path
         self.open_pos = 0
         self.open_mode = mode
-        if mode & 0x08:  # FA_CREATE_ALWAYS
+        if mode & 0x04:  # FA_CREATE_NEW
+            if path in self.files:
+                self._ret(8)  # FR_EXIST
+                return
+            self.files[path] = bytearray()
+            self._ret(0)
+        elif mode & 0x08:  # FA_CREATE_ALWAYS
             self.files[path] = bytearray()
             self._ret(0)
         elif path in self.files:
@@ -635,8 +641,8 @@ def main():
     h.set_ms(2510 + 4 * 500 + 15)
     h.ui_tick(1, 0)
     assert h.tap_read()[1] == 1, "Expected RsmpTap.req == 1 after async WAV open completes"
-    assert "1:/R1_00.WAV" in h.files, "Expected 1:/R1_00.WAV created on SD"
-    print(f"[ok] 2. Long-press Record runs 120 BPM 4-flash count-in & async-opens 1:/R1_00.WAV (max {h.max_spi_per_tick} SPI/tick)")
+    assert "1:/S0001.WAV" in h.files, "Expected 1:/S0001.WAV created on SD"
+    print(f"[ok] 2. Long-press Record runs 120 BPM 4-flash count-in & async-opens 1:/S0001.WAV (max {h.max_spi_per_tick} SPI/tick)")
 
     # 3. Push 4,350 frames of quiet (~-18 dBFS) stereo sine with +40 DC offset
     #    (2 full 2,048-sample / 4 KB SD chunks + 254-sample partial tail!)
@@ -676,7 +682,8 @@ def main():
     assert "SVC_CONT" in h.stock_hits, "SVC_CONT must resume after bulk Y-SDRAM upload finishes"
     assert len(h.dma_bytes) == 9288, f"Expected 18 paced 516 B DMA bursts (9288 B), got {len(h.dma_bytes)} B"
 
-    wav = bytes(h.files["1:/R1_00.WAV"])
+    wav = bytes(h.files["1:/S0001.WAV"])
+    assert "1:/RSMP.SEQ" in h.files, "Expected 1:/RSMP.SEQ persisted on finalize"
     assert wav[:4] == b"RIFF" and wav[8:16] == b"WAVEfmt " and wav[36:40] == b"data"
     riff_sz = struct.unpack_from("<I", wav, 4)[0]
     fmt, ch, sr, br, ba, bps = struct.unpack_from("<HHIIHH", wav, 20)
@@ -951,7 +958,7 @@ def main():
 
     rec_drum_pad(0, 0, 5000, 600, 1000)
     rec_drum_pad(1, 0, 9000, 900, 6000)
-    assert "1:/R1_00.WAV" in h12.files and "1:/R2_00.WAV" in h12.files
+    assert "1:/S0001.WAV" in h12.files and "1:/S0002.WAV" in h12.files
     d1_a, d1_l = h12.dsp_x.get(0x36EC, 0), h12.dsp_x.get(0x36ED, 0)
     d2_a, d2_l = h12.dsp_x.get(0x36EE, 0), h12.dsp_x.get(0x36EF, 0)
     assert d1_l == 600 and d2_l == 900 and d2_a > d1_a + 600, (
@@ -973,7 +980,7 @@ def main():
     h12.svc_tick()
     assert h12.dsp_x.get(0x36EC) == 0 and h12.dsp_x.get(0x36ED) == 0
     assert h12.dsp_x.get(0x36EE) == d2_a and h12.dsp_x.get(0x36EF) == d2_l
-    print(f"[ok] 12. Per-track/per-pad simultaneous R1_00/R2_00, Sample Flip & independent revert verified (d1={d1_l}, d2={d2_l})")
+    print(f"[ok] 12. Per-track/per-pad simultaneous S0001/S0002, Sample Flip & independent revert verified (d1={d1_l}, d2={d2_l})")
 
     # 13. v5.2.186 Audit Regressions:
     #     (a) Mode-0 reboot (op=5) clears rsmp_sdram_base & rsmp_sdram_cursor (forces fresh X:$1D8D scan)
@@ -1102,7 +1109,7 @@ def main():
         f"Clear+Pad stock restore mismatch: {h14.drum_params}"
     )
     assert list(h14.mu.mem_read(syms["drum_se_ui"], 2)) == [30, 80], "Clear+Pad drum_se_ui must restore (30, 80)"
-    assert list(h14.mu.mem_read(0x2004DD20, 10)) == [0] * 10, "Clear+Pad must zero all 10 pool bytes"
+    assert list(h14.mu.mem_read(0x2004DD20, 14)) == [0] * 14, "Clear+Pad must zero all 14 pool bytes"
 
     # Verify Core 0 DSP56300 plays 240,000-sample waveform at full amplitude at t=2.08 s (pos=100,000) with Decay=127 (X:$A5=0)
     import dspemu
@@ -1182,21 +1189,16 @@ def main():
     rec_h15(0, 0, 6000, 600, 1000)
     assert h15.drum_params[(0x10, 3)] == 127
 
-    # Simulate loading a new/stock project whose Drum 1 Pad 0 has Decay=45
+    # Simulate loading a new/stock project (no 'R','S' tail) whose Drum 1 Pad 0 has Decay=45:
+    # must clear previous project's resampled override back to stock cleanly.
     h15.drum_params[(0x10, 3)] = 45
     h15.call(dual_drum.DE_PROJ_LOAD, 0, 0, 0, 0)
-    dp15 = list(h15.mu.mem_read(0x2004B600, 7))
-    assert (dp15[1], dp15[2], dp15[5], dp15[6]) == (64, 127, 0, 127), f"de_project_load clobbered active RSMP params: {dp15}"
-    assert h15.drum_params[(0x10, 3)] == 127, f"de_project_load failed to flush Decay=127 to stock: {h15.drum_params[(0x10, 3)]}"
-    pool15 = list(h15.mu.mem_read(0x2004DD20, 10))
-    assert pool15[7] == 45, f"Expected pool backup Decay refreshed to new project's 45, got {pool15[7]}"
-    # Clear + Pad 16 restores the new project's Decay=45
-    h15.clr_held = 1
-    h15.drum_page = 0
-    h15.mu.mem_write(CTRL_MGR + 0x152, bytes([37]))
-    h15.call(PAD_ENTRY, FAKE_MGR, 16, 100)
-    dp15_r = list(h15.mu.mem_read(0x2004B600, 7))
-    assert dp15_r[2] == 45 and h15.drum_params[(0x10, 3)] == 45, f"Clear+Pad restore mismatch after project load: dp={dp15_r}, stk={h15.drum_params[(0x10, 3)]}"
+    assert h15.mu.mem_read(syms["rsmp_slot_idx"] + 0, 1)[0] == 0, "de_project_load without 'R','S' must clear override!"
+    assert h15.mu.mem_read(syms["rsmp_proj_cnt"], 1)[0] == 0, "de_project_load without 'R','S' must clear rsmp_proj_cnt!"
+    assert h15.mu.mem_read(syms["rsmp_load_pending"], 1)[0] == 0
+    assert h15.drum_params[(0x10, 3)] == 45, f"de_project_load without 'R','S' must leave new project Decay=45, got {h15.drum_params[(0x10, 3)]}"
+    h15.svc_tick()
+    assert h15.dsp_x.get(0x36EC, 0) == 0 and h15.dsp_x.get(0x36ED, 0) == 0, "Cleared project must zero Drum 1 mailbox"
     h15.clr_held = 0
 
     # (b1) Leave Normal Drum view mid-hold (< 500 ms) -> cancel hold & swallow Release
@@ -1220,7 +1222,7 @@ def main():
     h15.stock_hits.clear()
     h15.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
     assert "BTN_REL_CONT" not in h15.stock_hits, "Mid-hold drum switch leaked unpaired stock Record release!"
-    print("[ok] 15. v5.2.188 de_project_load active-RSMP preserve/refresh & mid-hold view/drum cancel verified")
+    print("[ok] 15. Per-project clear on empty load & mid-hold view/drum cancel verified")
 
     # 16. v5.2.190:
     #     (a) Pack switch & Mode-0 reload (op=5) restore backed-up stock (Pitch, Decay, Start, End)
@@ -1271,15 +1273,33 @@ def main():
         f"Pack switch failed to restore stock Pitch/Decay: dp={dp16}, stk={(h16.drum_params[(0x10, 2)], h16.drum_params[(0x10, 3)])}"
     )
 
-    # (a2) Mode-0 reboot (op=5) restores Pitch=52, Decay=38
+    # (a2) Mode-0 reboot (op=5) with rsmp_proj_cnt==0 restores stock Pitch=52, Decay=38
     rec_h16(0, 0, 6000, 600, 6000)
     assert h16.drum_params[(0x10, 2)] == 64 and h16.drum_params[(0x10, 3)] == 127
+    h16.mu.mem_write(syms["rsmp_proj_cnt"], b"\x00")
     h16.call(DE_RSMP_EVENT, 5, 0, 0, 0)
     h16.ui_tick(1, 0)
     dp16_b = list(h16.mu.mem_read(0x2004B600, 7))
     assert dp16_b[1] == 52 and dp16_b[2] == 38 and h16.drum_params[(0x10, 2)] == 52 and h16.drum_params[(0x10, 3)] == 38, (
         f"Mode-0 op=5 failed to restore stock Pitch/Decay: dp={dp16_b}, stk={(h16.drum_params[(0x10, 2)], h16.drum_params[(0x10, 3)])}"
     )
+
+    # (a3) Mode-0 reboot (op=5) WITH active recorded pad re-arms background reload & restores Y-SDRAM
+    h16.drum_params[(0x10, 2)] = 52
+    h16.drum_params[(0x10, 3)] = 38
+    rec_h16(0, 0, 6000, 600, 11000)
+    assert h16.mu.mem_read(syms["rsmp_proj_cnt"], 1)[0] == 1
+    h16.y_sdram.clear()
+    h16.dsp_x[0x36EC] = 0
+    h16.dsp_x[0x36ED] = 0
+    h16.call(DE_RSMP_EVENT, 5, 0, 0, 0)
+    assert h16.mu.mem_read(syms["rsmp_load_pending"], 1)[0] == 1, "op=5 must re-arm background reload when rsmp_proj_cnt > 0"
+    for s in range(120):
+        h16.set_ms(16000 + s)
+        h16.svc_tick()
+        h16.run_sd_worker_step()
+    assert h16.mu.mem_read(syms["rsmp_load_pending"], 1)[0] == 0, "op=5 background reload did not complete"
+    assert h16.dsp_x.get(0x36ED, 0) == 600, f"op=5 reload failed to restore Drum 1 Pad 0 len=600, got {h16.dsp_x.get(0x36ED, 0)}"
 
     # (b1) Cancel COUNTIN -> paired release swallowed
     h16.set_ms(12000)
@@ -1329,9 +1349,153 @@ def main():
     assert "BTN_PRESS_CONT" in h16.stock_hits and "BTN_REL_CONT" in h16.stock_hits, (
         f"IDLE short tap broken after swallowed active releases: hits={h16.stock_hits}"
     )
-    print("[ok] 16. v5.2.190 pack-switch/op=5 backup restore & active-state Record release swallow verified")
+    print("[ok] 16. v5.2.190/192 pack-switch/op=5 backup restore, reload & active-state Record release swallow verified")
 
-    print("\n[+] ALL 16 RESAMPLER END-TO-END TESTS PASSED!")
+    # 17. v5.2.192 Per-Project Persistent Resampled Pads (unique 1:/SXXXX.WAV, WL51 'R','S',
+    #     async background reload, cold power-cycle, FA_CREATE_NEW collision, missing WAV & Clear+Pad)
+    h17 = ResamplerHarness(bin_path)
+    TAIL_A = 0x20043800
+    TAIL_B = 0x20043C00
+    TAIL_C = 0x20043400
+    DE_INIT = dual_drum.ENGINE_BASE + 0x00
+
+    def rec_tone(drum_idx: int, slot: int, freq_hz: float, amp: int, ns: int, t0: int):
+        h17.drum_sample_idx[drum_idx] = slot
+        h17.mu.mem_write(CTRL_MGR + 0x152, bytes([37 + 8 * drum_idx]))
+        h17.set_ms(t0)
+        h17.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+        h17.set_ms(t0 + 500)
+        h17.ui_tick(1, drum_idx)
+        for _ in range(6):
+            h17.svc_tick()
+        h17.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
+        h17.set_ms(t0 + 510)
+        h17.ui_tick(1, drum_idx)
+        h17.set_ms(t0 + 510 + 4 * 500 + 10)
+        h17.ui_tick(1, drum_idx)
+        h17.svc_tick()
+        h17.run_sd_worker_step()
+        h17.svc_tick()
+        h17.set_ms(t0 + 510 + 4 * 500 + 15)
+        h17.ui_tick(1, drum_idx)
+        frames = []
+        for i in range(ns):
+            s = int(amp * math.sin(2.0 * math.pi * freq_hz * i / 48000.0))
+            frames.append((s, s))
+        h17.push_stereo(frames)
+        h17.svc_tick()
+        h17.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+        h17.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
+        for s in range(120):
+            h17.set_ms(t0 + 3000 + s)
+            h17.svc_tick()
+            h17.run_sd_worker_step()
+        h17.ui_tick(1, drum_idx)
+
+    def est_freq(addr: int, ns: int) -> float:
+        buf = [h17.y_sdram.get(addr + i, 0) for i in range(100, min(ns - 100, 1200))]
+        zcs = sum(1 for i in range(1, len(buf)) if buf[i - 1] <= 0 and buf[i] > 0)
+        return zcs * 48000.0 / len(buf)
+
+    def pump_reload(t0: int, max_steps: int = 240):
+        for s in range(max_steps):
+            h17.set_ms(t0 + s)
+            h17.svc_tick()
+            h17.run_sd_worker_step()
+            if h17.mu.mem_read(syms["rsmp_load_pending"], 1)[0] == 0 and h17.mu.mem_read(syms["rsmp_state"], 1)[0] == 0:
+                break
+
+    # 17a: Project A records Drum 1 Pad 0 (440 Hz), customizes Pitch=72 Decay=95, saves TAIL_A
+    h17.drum_sample_idx[0] = 0
+    rec_tone(0, 0, 440.0, 9000, 2400, 1000)
+    assert "1:/S0001.WAV" in h17.files and "1:/RSMP.SEQ" in h17.files
+    assert h17.mu.mem_read(syms["rsmp_proj_cnt"], 1)[0] == 1
+    h17.call(DE_AUTO_EVENT, 5, 0, 1, 72)  # Pitch = 72
+    h17.call(DE_AUTO_EVENT, 5, 0, 2, 95)  # Decay = 95
+    h17.mu.mem_write(TAIL_A, b"\x00" * 1000)
+    h17.call(dual_drum.DE_PROJ_SAVE, TAIL_A, 0, 0, 0)
+    tail_a = bytes(h17.mu.mem_read(TAIL_A, 1000))
+    tlen_a = struct.unpack_from("<H", tail_a, 4)[0]
+    assert tail_a[8 + tlen_a - 4:8 + tlen_a] == bytes([ord("R"), ord("S"), 1, 0xAA]), (
+        f"Expected WL51 'R','S',1,0xAA footer, got {tail_a[8 + tlen_a - 4:8 + tlen_a].hex()}"
+    )
+
+    # 17b: Switch to empty Project B -> immediately reverts Drum 1 Pad 0 to stock
+    h17.mu.mem_write(TAIL_B, b"\x00" * 1000)
+    h17.call(dual_drum.DE_PROJ_LOAD, TAIL_B, 0, 0, 0)
+    h17.svc_tick()
+    assert h17.mu.mem_read(syms["rsmp_slot_idx"] + 0, 1)[0] == 0
+    assert h17.dsp_x.get(0x36EC, 0) == 0 and h17.dsp_x.get(0x36ED, 0) == 0
+
+    # 17c: Record Drum 1 Pad 0 in Project B (880 Hz) -> allocates S0002.WAV, S0001.WAV untouched!
+    s1_orig = bytes(h17.files["1:/S0001.WAV"])
+    rec_tone(0, 0, 880.0, 9000, 2400, 8000)
+    assert "1:/S0002.WAV" in h17.files and bytes(h17.files["1:/S0001.WAV"]) == s1_orig
+    h17.call(dual_drum.DE_PROJ_SAVE, TAIL_B, 0, 0, 0)
+    tail_b = bytes(h17.mu.mem_read(TAIL_B, 1000))
+
+    # 17d: Switch back to Project A -> reloads S0001.WAV (440 Hz!) & preserves Pitch=72, Decay=95
+    h17.y_sdram.clear()
+    h17.mu.mem_write(TAIL_A, tail_a)
+    h17.call(dual_drum.DE_PROJ_LOAD, TAIL_A, 0, 0, 0)
+    assert h17.mu.mem_read(syms["rsmp_load_pending"], 1)[0] == 1
+    pump_reload(15000)
+    assert h17.mu.mem_read(syms["rsmp_load_pending"], 1)[0] == 0
+    a_addr, a_len = h17.dsp_x.get(0x36EC, 0), h17.dsp_x.get(0x36ED, 0)
+    assert a_len == 2400
+    f_a = est_freq(a_addr, a_len)
+    assert 380.0 <= f_a <= 500.0, f"Expected Project A ~440 Hz after reload, got {f_a:.1f} Hz"
+    dp_a = list(h17.mu.mem_read(0x2004B600, 7))
+    assert dp_a[1] == 72 and dp_a[2] == 95, f"Expected Project A custom Pitch=72/Decay=95 preserved, got {dp_a}"
+
+    # 17e: Cold power-cycle (de_init zeroes RAM + clears y_sdram, SD files persist) -> load Project B (880 Hz!)
+    h17.y_sdram.clear()
+    h17.dsp_x[0x36EC] = 0
+    h17.dsp_x[0x36ED] = 0
+    h17.call(DE_INIT, 0, 0, 0, 0)
+    h17.mu.mem_write(TAIL_B, tail_b)
+    h17.call(dual_drum.DE_PROJ_LOAD, TAIL_B, 0, 0, 0)
+    pump_reload(20000)
+    b_addr, b_len = h17.dsp_x.get(0x36EC, 0), h17.dsp_x.get(0x36ED, 0)
+    assert b_len == 2400
+    f_b = est_freq(b_addr, b_len)
+    assert 780.0 <= f_b <= 980.0, f"Expected Project B ~880 Hz after cold boot reload, got {f_b:.1f} Hz"
+
+    # 17f: FA_CREATE_NEW collision safety when RSMP.SEQ is deleted
+    del h17.files["1:/RSMP.SEQ"]
+    h17.mu.mem_write(syms["rsmp_next_id"], b"\x00\x00")
+    rec_tone(1, 0, 660.0, 9000, 1200, 26000)
+    assert "1:/S0003.WAV" in h17.files, f"Expected collision probe to allocate S0003.WAV, files={sorted(h17.files)}"
+    assert bytes(h17.files["1:/S0001.WAV"]) == s1_orig
+
+    # 17g: Missing WAV resilience (project references S0001 + S0002; delete S0001 -> still loads S0002)
+    h17.mu.mem_write(syms["rsmp_proj_list"], bytes([0x00, 0x01, 0x00, 16, 0x40, 0x02, 0x00, 16]))
+    h17.mu.mem_write(syms["rsmp_proj_cnt"], bytes([2]))
+    h17.mu.mem_write(TAIL_C, b"\x00" * 1000)
+    h17.call(dual_drum.DE_PROJ_SAVE, TAIL_C, 0, 0, 0)
+    tail_c = bytes(h17.mu.mem_read(TAIL_C, 1000))
+    del h17.files["1:/S0001.WAV"]
+    h17.dsp_x[0x36EC] = 0; h17.dsp_x[0x36ED] = 0
+    h17.dsp_x[0x36EE] = 0; h17.dsp_x[0x36EF] = 0
+    h17.mu.mem_write(TAIL_C, tail_c)
+    h17.call(dual_drum.DE_PROJ_LOAD, TAIL_C, 0, 0, 0)
+    pump_reload(34000, max_steps=300)
+    assert h17.dsp_x.get(0x36ED, 0) == 0, "Missing S0001.WAV must leave Drum 1 on stock"
+    assert h17.dsp_x.get(0x36EF, 0) == 2400, f"Second valid entry S0002.WAV must still load after missing S0001, got {h17.dsp_x.get(0x36EF, 0)}"
+
+    # 17h: Clear + Pad removes entry from project WL51 while keeping S0002.WAV on SD
+    h17.clr_held = 1
+    h17.drum_page = 0
+    h17.drum_sample_idx[1] = 0
+    h17.mu.mem_write(CTRL_MGR + 0x152, bytes([37 + 8]))
+    h17.call(PAD_ENTRY, FAKE_MGR, 16, 100)
+    h17.clr_held = 0
+    assert h17.mu.mem_read(syms["rsmp_proj_cnt"], 1)[0] == 1
+    assert h17.mu.mem_read(syms["rsmp_proj_list"], 1)[0] == 0x00, "Clear+Pad on Drum 2 must remove 0x40 and preserve 0x00"
+    assert "1:/S0002.WAV" in h17.files, "Clear+Pad must keep WAV file non-destructively on SD"
+    print("[ok] 17. v5.2.192 per-project SXXXX.WAV, WL51 'R','S', reload, cold-boot, FA_CREATE_NEW, missing-WAV & Clear+Pad verified")
+
+    print("\n[+] ALL 17 RESAMPLER END-TO-END TESTS PASSED!")
 
 
 if __name__ == "__main__":

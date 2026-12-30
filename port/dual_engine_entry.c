@@ -131,16 +131,17 @@ static uint8_t  probe_result_valid;
 static uint8_t  telem_force;        /* defined with the telemetry state below */
 
 /* ---- On-Device Master Audio Resampler (SD .wav + Per-Track/Per-Pad Y-SDRAM) ----
- * Re-partitioned .rsmpbuf (0x2004B580..0x2004DFF0, 0x2A70 B):
+ * Re-partitioned .rsmpbuf (0x2004B580..0x2004DFF8, 0x2A78 B):
  *   0x2004B580..0x2004B5BF (  64 B): DRUM_PAD_META (drum_pad_meta_t)
  *   0x2004B5C0..0x2004B5FF (  64 B): spare alignment pad
  *   0x2004B600..0x2004BCFF (1792 B): DRUM_PAD_PAR[4][64][7] (vol,pitch,decay,dist,eq,start,end)
  *   0x2004BD00..0x2004BD1F (  32 B): RSMP_TAP (shared with usb_audio/a16/)
  *   0x2004BD20..0x2004DD1F (8192 B): RSMP_RING[4096] (power-of-2, 85.3 ms @ 48 kHz mono)
- *   0x2004DD20..0x2004DFEF ( 720 B): RSMP_POOL[72][10] (packed 24-bit LE [addr, len] + orig [pitch, decay, start, end])
+ *   0x2004DD20..0x2004DFF7 ( 728 B): RSMP_POOL[52][14] (24b LE [addr,len], orig [p,d,s,e], 16b sid, norm_q4, rsvd)
  * Kept strictly < 0x2004E000 so emulator test scratch RAM and USB Audio (0x2004E700) stay untouched. */
 #define DRUM_OV_DSP_BASE       0x36ECu
-#define RSMP_POOL_MAX          72u
+#define RSMP_POOL_MAX          52u
+#define RSMP_PROJ_MAX          32u
 #define RSMP_RING_SAMPLES      4096u
 #define RSMP_REC_CHUNK_SAMPLES 2048u
 #define RSMP_REC_CHUNK_BYTES   4096u
@@ -193,7 +194,8 @@ enum {
     RSMP_UL_DMA_W    = 3,
     RSMP_UL_CLOSE_W  = 4,
     RSMP_UL_FINISH   = 5,
-    RSMP_UL_DMA_NEXT = 6
+    RSMP_UL_DMA_NEXT = 6,
+    RSMP_UL_OPENRD_W = 7
 };
 
 typedef struct {
@@ -222,14 +224,14 @@ _Static_assert(sizeof(drum_pad_meta_t) == 64u, "drum_pad_meta_t must be 64 bytes
 #define DRUM_PAD_PAR  ((uint8_t (*)[64][7])0x2004B600u)
 #define RSMP_TAP      ((rsmp_tap_t *)0x2004BD00u)
 #define RSMP_RING     ((int16_t *)0x2004BD20u)
-#define RSMP_POOL     ((uint8_t (*)[10])0x2004DD20u)
-/* Reserve the full 0x2004B580..0x2004DFF0 span in .rsmpbuf for linker bounds checks. */
-static uint8_t rsmp_buf_guard[0x2A70u] __attribute__((section(".rsmpbuf"), used, aligned(4)));
+#define RSMP_POOL     ((uint8_t (*)[14])0x2004DD20u)
+/* Reserve the full 0x2004B580..0x2004DFF8 span in .rsmpbuf for linker bounds checks. */
+static uint8_t rsmp_buf_guard[0x2A78u] __attribute__((section(".rsmpbuf"), used, aligned(4)));
 #else
 static uint8_t         drum_pad_par_host[4][64][7];
 static drum_pad_meta_t drum_pad_meta_host;
 static int16_t         rsmp_ring_host[RSMP_RING_SAMPLES];
-static uint8_t         rsmp_pool_host[RSMP_POOL_MAX][10];
+static uint8_t         rsmp_pool_host[RSMP_POOL_MAX][14];
 static rsmp_tap_t      rsmp_tap_host;
 #define DRUM_PAD_PAR  drum_pad_par_host
 #define DRUM_PAD_META (&drum_pad_meta_host)
@@ -239,6 +241,14 @@ static rsmp_tap_t      rsmp_tap_host;
 #endif
 
 static uint8_t  rsmp_slot_idx[4][64];   /* 0 = stock pack sample, 1..RSMP_POOL_MAX = pool entry */
+static uint8_t  rsmp_proj_list[RSMP_PROJ_MAX][4]; /* per-project [tag=(d<<6)|s, sid_lo, sid_hi, norm_q4] */
+static uint8_t  rsmp_proj_cnt;
+static uint8_t  rsmp_load_idx;
+static uint8_t  rsmp_load_pending;
+static uint8_t  rsmp_load_active;
+static uint16_t rsmp_next_id;
+static uint16_t rsmp_active_sid;
+static uint8_t  rsmp_active_norm_q4;
 static uint32_t rsmp_dsp_cur[4][2];     /* shadow of Core 0 X:$36EC..$36F3 [addr, len] */
 static uint8_t  rsmp_ov_dirty;          /* bitmask of drum tracks (0..3) needing mailbox sync */
 static uint8_t  rsmp_par_push_mask;     /* bitmask of drum tracks needing stock Pitch/Decay/SE push */
@@ -302,7 +312,7 @@ static volatile uint8_t  rsmp_dsp_next_cmd;
 static void rsmp_ov_clear_all(uint32_t mark_dirty, uint32_t restore_par);
 static void rsmp_sync_drum_dsp(uint32_t d);
 static void rsmp_flush_pad_params(uint32_t d);
-static void rsmp_reapply_after_proj_load(void);
+static uint8_t pack_current_id(void);
 
 static void rsmp_reset_all(void)
 {
@@ -318,6 +328,7 @@ static void rsmp_reset_all(void)
     rsmp_state = RSMP_IDLE;
     rsmp_rec_sub = RSMP_REC_IDLE;
     rsmp_ul_sub = RSMP_UL_IDLE;
+    rsmp_load_active = 0u;
     rsmp_hold_active = 0u;
     rsmp_hold_swallow_rel = 0u;
     rsmp_passthrough = 0u;
@@ -582,6 +593,14 @@ void de_init(void)
     rsmp_pack_seen = 0u;
     rsmp_flash_kind = 0u;
     rsmp_par_push_mask = 0u;
+    rsmp_proj_cnt = 0u;
+    rsmp_load_idx = 0u;
+    rsmp_load_pending = 0u;
+    rsmp_load_active = 0u;
+    rsmp_next_id = 0u;
+    rsmp_active_sid = 0u;
+    rsmp_active_norm_q4 = 0u;
+    memset(rsmp_proj_list, 0, sizeof(rsmp_proj_list));
     memset(DRUM_PAD_META, 0, sizeof(drum_pad_meta_t));
     rsmp_ov_clear_all(0u, 0u);
     drum_pad_reset_all();
@@ -1320,28 +1339,46 @@ void de_project_save(uint8_t *tail1000)
                 am[2u + 8u + d]  = auto_map[1][d];
             }
             total_len += 18u;
-            /* Sparse per-pad Drum 1-4 parameters ('D','P',count,0x55 footer) */
+            /* Sparse per-pad Drum 1-4 parameters ('D','P',count,0x55 footer),
+             * reserving space for optional per-project resampled pad list ('R','S',cnt,0xAA). */
             {
+                uint32_t rs_cnt = (rsmp_proj_cnt <= RSMP_PROJ_MAX) ? (uint32_t)rsmp_proj_cnt : RSMP_PROJ_MAX;
+                uint32_t rs_need = (rs_cnt > 0u) ? (rs_cnt * 4u + 4u) : 0u;
                 uint32_t rem = (8u + total_len < 1000u) ? (1000u - (8u + total_len)) : 0u;
+                uint32_t dp_rem = (rem > rs_need) ? (rem - rs_need) : 0u;
                 uint8_t *dp = am + 18u;
                 uint32_t count = 0u, s, k;
-                for (d = 0u; d < 4u && rem >= 12u && count < 64u; d++) {
-                    for (s = 0u; s < 64u && rem >= 12u && count < 64u; s++) {
+                for (d = 0u; d < 4u && dp_rem >= 12u && count < 64u; d++) {
+                    for (s = 0u; s < 64u && dp_rem >= 12u && count < 64u; s++) {
                         if (!drum_pad_is_mod(d, s)) continue;
                         dp[0] = (uint8_t)((d << 6) | s);
                         for (k = 0u; k < 7u; k++)
                             dp[1u + k] = DRUM_PAD_PAR[d][s][k] & 127u;
                         dp += 8u;
-                        rem -= 8u;
+                        dp_rem -= 8u;
                         count++;
                     }
                 }
-                if (count > 0u && rem >= 4u) {
+                if (count > 0u && dp_rem >= 4u) {
                     dp[0] = 'D';
                     dp[1] = 'P';
                     dp[2] = (uint8_t)count;
                     dp[3] = 0x55u;
                     total_len += count * 8u + 4u;
+                }
+                if (rs_cnt > 0u && (8u + total_len + rs_need) <= 1000u) {
+                    uint8_t *rs = tail1000 + 8u + total_len;
+                    for (k = 0u; k < rs_cnt; k++) {
+                        rs[k * 4u + 0u] = rsmp_proj_list[k][0];
+                        rs[k * 4u + 1u] = rsmp_proj_list[k][1];
+                        rs[k * 4u + 2u] = rsmp_proj_list[k][2];
+                        rs[k * 4u + 3u] = rsmp_proj_list[k][3];
+                    }
+                    rs[rs_cnt * 4u + 0u] = 'R';
+                    rs[rs_cnt * 4u + 1u] = 'S';
+                    rs[rs_cnt * 4u + 2u] = (uint8_t)rs_cnt;
+                    rs[rs_cnt * 4u + 3u] = 0xAAu;
+                    total_len += rs_need;
                 }
             }
         }
@@ -1445,7 +1482,24 @@ void de_project_load(const uint8_t *tail1000)
     drum_se_set = 0x0Fu;
     drum_se_dirty = 1u;
     drum_pad_reset_all();
-    rsmp_ov_dirty = 0x0Fu;
+    RSMP_TAP->req = 0u;
+    if (rsmp_fil_open != 0u) rsmp_need_close = 1u;
+    if (!rsmp_bulk_active) {
+        rsmp_dsp_cmd = RSMP_DSP_NONE;
+        rsmp_dsp_next_cmd = RSMP_DSP_NONE;
+    }
+    rsmp_state = RSMP_IDLE;
+    rsmp_rec_sub = RSMP_REC_IDLE;
+    rsmp_ul_sub = RSMP_UL_IDLE;
+    rsmp_load_active = 0u;
+    rsmp_hold_active = 0u;
+    rsmp_stop_req = 0u;
+    rsmp_ov_clear_all(1u, 0u);
+    rsmp_sdram_cursor = rsmp_sdram_base;
+    rsmp_proj_cnt = 0u;
+    rsmp_load_idx = 0u;
+    rsmp_load_pending = 0u;
+    rsmp_pack_seen = pack_current_id();
     rsmp_par_push_mask = 0u;
     auto_map_reset();
     if (!STOCK_S1_MODE) warps_reset_perf_state();
@@ -1455,6 +1509,34 @@ void de_project_load(const uint8_t *tail1000)
         if (total_len >= 56u && total_len <= 992u && crc16_ccitt(tail1000 + 8u, total_len) == want_crc) {
             uint32_t end_len = total_len;
             uint32_t lxr_len = end_len - 52u;
+            if (lxr_len >= 4u) {
+                const uint8_t *rsf = tail1000 + 8u + end_len - 4u;
+                if (rsf[0] == 'R' && rsf[1] == 'S' && rsf[3] == 0xAAu) {
+                    uint32_t rcnt = rsf[2];
+                    uint32_t sz = rcnt * 4u + 4u;
+                    if (rcnt > 0u && rcnt <= RSMP_PROJ_MAX && sz <= lxr_len) {
+                        const uint8_t *rp = rsf - rcnt * 4u;
+                        uint32_t i;
+                        for (i = 0u; i < rcnt; i++) {
+                            uint16_t sid = (uint16_t)rp[1u] | ((uint16_t)rp[2u] << 8);
+                            if (sid != 0u && rsmp_proj_cnt < RSMP_PROJ_MAX) {
+                                uint8_t *dst = rsmp_proj_list[rsmp_proj_cnt++];
+                                dst[0] = rp[0];
+                                dst[1] = rp[1];
+                                dst[2] = rp[2];
+                                dst[3] = rp[3];
+                            }
+                            rp += 4u;
+                        }
+                        if (rsmp_proj_cnt > 0u) {
+                            rsmp_load_idx = 0u;
+                            rsmp_load_pending = 1u;
+                        }
+                        end_len -= sz;
+                        lxr_len -= sz;
+                    }
+                }
+            }
             if (lxr_len >= 4u) {
                 const uint8_t *dpf = tail1000 + 8u + end_len - 4u;
                 if (dpf[0] == 'D' && dpf[1] == 'P' && dpf[3] == 0x55u) {
@@ -1512,7 +1594,8 @@ void de_project_load(const uint8_t *tail1000)
                 if (s < 160u) lxr_set_kit_slot(s);
             }
             lxr_dirty = 1u;
-            rsmp_reapply_after_proj_load();
+            for (d = 0u; d < 4u; d++)
+                drum_pad_switch(d, (uint32_t)stock_drum_get(7u * d) & 63u);
             telem_force = 1u;
             return;
         }
@@ -1523,7 +1606,8 @@ void de_project_load(const uint8_t *tail1000)
     }
     lxr_load_kit(0u);
     lxr_dirty = 1u;
-    rsmp_reapply_after_proj_load();
+    for (d = 0u; d < 4u; d++)
+        drum_pad_switch(d, (uint32_t)stock_drum_get(7u * d) & 63u);
     telem_force = 1u;
 }
 
@@ -1982,18 +2066,23 @@ static void sd_scan_locked(void)
         sd_scanned = 1u;
 }
 
-static void rsmp_format_path(char *out, uint32_t drum_slot)
+static const char RSMP_SEQ_PATH[] = "1:/RSMP.SEQ";
+
+static void rsmp_format_sid_path(char *out, uint16_t sid)
 {
-    uint32_t d = (drum_slot >> 6) & 3u;
-    uint32_t s = drum_slot & 63u;
-    uint32_t tens = 0u;
-    while (s >= 10u) { s -= 10u; tens++; }
-    out[0] = '1'; out[1] = ':'; out[2] = '/';
-    out[3] = 'R'; out[4] = (char)('1' + d); out[5] = '_';
-    out[6] = (char)('0' + tens);
-    out[7] = (char)('0' + s);
+    static const char HEX[] = "0123456789ABCDEF";
+    out[0] = '1'; out[1] = ':'; out[2] = '/'; out[3] = 'S';
+    out[4] = HEX[(sid >> 12) & 0xFu];
+    out[5] = HEX[(sid >> 8) & 0xFu];
+    out[6] = HEX[(sid >> 4) & 0xFu];
+    out[7] = HEX[sid & 0xFu];
     out[8] = '.'; out[9] = 'W'; out[10] = 'A'; out[11] = 'V';
     out[12] = '\0';
+}
+
+static uint32_t rsmp_read_u32_le(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
 static void rsmp_write_u32_le(uint8_t *p, uint32_t v)
@@ -2035,10 +2124,39 @@ uint32_t de_sd_storage_exec(uint32_t *req_payload)
         uint8_t hdr[44];
         uint32_t rc = 1u;
         if (subcmd == 10u) {
+            uint32_t tries;
+            uint16_t cand;
             if (rsmp_fil_open != 0u) { F_CLOSE(sd_fil); rsmp_fil_open = 0u; }
-            rsmp_format_path(path, slot);
-            memset(sd_fil, 0, sizeof(sd_fil));
-            res = F_OPEN(sd_fil, path, 0x0Au); /* FA_WRITE | FA_CREATE_ALWAYS */
+            if (rsmp_next_id == 0u) {
+                uint8_t sbuf[8];
+                memset(sd_fil, 0, sizeof(sd_fil));
+                if (F_OPEN(sd_fil, RSMP_SEQ_PATH, 0x01u) == 0) {
+                    nio = 0u;
+                    if (F_READ(sd_fil, sbuf, 8u, &nio) == 0 && nio == 8u &&
+                        sbuf[0] == 'R' && sbuf[1] == 'S' && sbuf[2] == 'I' && sbuf[3] == 'D') {
+                        uint16_t id  = (uint16_t)sbuf[4] | ((uint16_t)sbuf[5] << 8);
+                        uint16_t inv = (uint16_t)sbuf[6] | ((uint16_t)sbuf[7] << 8);
+                        if (id != 0u && (uint16_t)(id ^ inv) == 0xFFFFu)
+                            rsmp_next_id = id;
+                    }
+                    F_CLOSE(sd_fil);
+                }
+                if (rsmp_next_id == 0u) rsmp_next_id = 1u;
+            }
+            res = 2;
+            cand = rsmp_next_id;
+            for (tries = 0u; tries < 512u; tries++) {
+                rsmp_format_sid_path(path, cand);
+                memset(sd_fil, 0, sizeof(sd_fil));
+                res = F_OPEN(sd_fil, path, 0x06u); /* FA_WRITE | FA_CREATE_NEW */
+                if (res == 0) {
+                    rsmp_active_sid = cand;
+                    rsmp_next_id = (cand == 0xFFFFu) ? 1u : (uint16_t)(cand + 1u);
+                    break;
+                }
+                if (res != 8) break; /* FR_EXIST = 8 */
+                cand = (cand == 0xFFFFu) ? 1u : (uint16_t)(cand + 1u);
+            }
             if (res != 0) {
                 rc = 2u;
             } else {
@@ -2086,22 +2204,59 @@ uint32_t de_sd_storage_exec(uint32_t *req_payload)
                 cres = F_CLOSE(sd_fil);
                 rsmp_fil_open = 0u;
                 rc = (res == 0 && nio == 44u && cres == 0) ? 0u : 3u;
+                if (rc == 0u && rsmp_next_id != 0u) {
+                    uint8_t sbuf[8];
+                    uint16_t inv = (uint16_t)~rsmp_next_id;
+                    sbuf[0] = 'R'; sbuf[1] = 'S'; sbuf[2] = 'I'; sbuf[3] = 'D';
+                    sbuf[4] = (uint8_t)(rsmp_next_id & 0xFFu);
+                    sbuf[5] = (uint8_t)((rsmp_next_id >> 8) & 0xFFu);
+                    sbuf[6] = (uint8_t)(inv & 0xFFu);
+                    sbuf[7] = (uint8_t)((inv >> 8) & 0xFFu);
+                    memset(sd_fil, 0, sizeof(sd_fil));
+                    if (F_OPEN(sd_fil, RSMP_SEQ_PATH, 0x0Au) == 0) {
+                        nio = 0u;
+                        (void)F_WRITE(sd_fil, sbuf, 8u, &nio);
+                        (void)F_CLOSE(sd_fil);
+                    }
+                }
             }
         } else if (subcmd == 13u) {
+            uint16_t sid = (uint16_t)(slot & 0xFFFFu);
             if (rsmp_fil_open != 0u) { F_CLOSE(sd_fil); rsmp_fil_open = 0u; }
-            rsmp_format_path(path, slot);
-            memset(sd_fil, 0, sizeof(sd_fil));
-            res = F_OPEN(sd_fil, path, 0x01u); /* FA_READ */
-            if (res != 0) {
+            if (sid == 0u) {
                 rc = 2u;
             } else {
-                res = F_LSEEK(sd_fil, 44u);
+                rsmp_format_sid_path(path, sid);
+                memset(sd_fil, 0, sizeof(sd_fil));
+                res = F_OPEN(sd_fil, path, 0x01u); /* FA_READ */
                 if (res != 0) {
-                    F_CLOSE(sd_fil);
-                    rc = 3u;
+                    rc = 2u;
                 } else {
-                    rsmp_fil_open = 1u;
-                    rc = 0u;
+                    nio = 0u;
+                    res = F_READ(sd_fil, hdr, 44u, &nio);
+                    if (res != 0 || nio != 44u ||
+                        hdr[0] != 'R' || hdr[1] != 'I' || hdr[2] != 'F' || hdr[3] != 'F' ||
+                        hdr[8] != 'W' || hdr[9] != 'A' || hdr[10] != 'V' || hdr[11] != 'E' ||
+                        hdr[12] != 'f' || hdr[13] != 'm' || hdr[14] != 't' || hdr[15] != ' ' ||
+                        hdr[20] != 1u || hdr[21] != 0u ||
+                        hdr[22] != 1u || hdr[23] != 0u ||
+                        hdr[34] != 16u || hdr[35] != 0u ||
+                        hdr[36] != 'd' || hdr[37] != 'a' || hdr[38] != 't' || hdr[39] != 'a') {
+                        F_CLOSE(sd_fil);
+                        rc = 3u;
+                    } else {
+                        uint32_t ns = rsmp_read_u32_le(hdr + 40u) >> 1;
+                        if (ns > RSMP_MAX_SAMPLES) ns = RSMP_MAX_SAMPLES;
+                        if (rsmp_max_samples > 0u && ns > rsmp_max_samples) ns = rsmp_max_samples;
+                        if (ns < RSMP_MIN_SAMPLES) {
+                            F_CLOSE(sd_fil);
+                            rc = 3u;
+                        } else {
+                            rsmp_rec_samples = ns;
+                            rsmp_fil_open = 1u;
+                            rc = 0u;
+                        }
+                    }
                 }
             }
         } else if (subcmd == 14u) {
@@ -2810,7 +2965,49 @@ static inline uint32_t rsmp_ov_get(uint32_t d, uint32_t slot, uint32_t *addr, ui
     return 1u;
 }
 
-static uint32_t rsmp_ov_set(uint32_t d, uint32_t slot, uint32_t addr, uint32_t len, const uint8_t orig_par4[4])
+static void rsmp_proj_upsert(uint32_t d, uint32_t slot, uint16_t sid, uint8_t norm_q4)
+{
+    uint8_t tag = (uint8_t)(((d & 3u) << 6) | (slot & 63u));
+    uint32_t i;
+    if (sid == 0u) return;
+    for (i = 0u; i < rsmp_proj_cnt; i++) {
+        if (rsmp_proj_list[i][0] == tag) {
+            rsmp_proj_list[i][1] = (uint8_t)(sid & 0xFFu);
+            rsmp_proj_list[i][2] = (uint8_t)((sid >> 8) & 0xFFu);
+            rsmp_proj_list[i][3] = norm_q4;
+            return;
+        }
+    }
+    if (rsmp_proj_cnt < RSMP_PROJ_MAX) {
+        uint8_t *dst = rsmp_proj_list[rsmp_proj_cnt++];
+        dst[0] = tag;
+        dst[1] = (uint8_t)(sid & 0xFFu);
+        dst[2] = (uint8_t)((sid >> 8) & 0xFFu);
+        dst[3] = norm_q4;
+    }
+}
+
+static void rsmp_proj_remove(uint32_t d, uint32_t slot)
+{
+    uint8_t tag = (uint8_t)(((d & 3u) << 6) | (slot & 63u));
+    uint32_t i, j;
+    for (i = 0u; i < rsmp_proj_cnt; i++) {
+        if (rsmp_proj_list[i][0] == tag) {
+            for (j = i + 1u; j < rsmp_proj_cnt; j++) {
+                rsmp_proj_list[j - 1u][0] = rsmp_proj_list[j][0];
+                rsmp_proj_list[j - 1u][1] = rsmp_proj_list[j][1];
+                rsmp_proj_list[j - 1u][2] = rsmp_proj_list[j][2];
+                rsmp_proj_list[j - 1u][3] = rsmp_proj_list[j][3];
+            }
+            rsmp_proj_cnt--;
+            return;
+        }
+    }
+}
+
+static uint32_t rsmp_ov_set(uint32_t d, uint32_t slot, uint32_t addr, uint32_t len,
+                            const uint8_t orig_par4[4], uint16_t sid, uint8_t norm_q4,
+                            uint32_t apply_neutral)
 {
     uint32_t dd = d & 3u;
     uint32_t ss = slot & 63u;
@@ -2831,16 +3028,20 @@ static uint32_t rsmp_ov_set(uint32_t d, uint32_t slot, uint32_t addr, uint32_t l
     }
     {
         uint8_t *p = RSMP_POOL[idx - 1u];
-        p[0] = (uint8_t)(addr & 0xFFu); p[1] = (uint8_t)((addr >> 8) & 0xFFu); p[2] = (uint8_t)((addr >> 16) & 0xFFu);
-        p[3] = (uint8_t)(len & 0xFFu);  p[4] = (uint8_t)((len >> 8) & 0xFFu);  p[5] = (uint8_t)((len >> 16) & 0xFFu);
+        p[0]  = (uint8_t)(addr & 0xFFu); p[1] = (uint8_t)((addr >> 8) & 0xFFu); p[2] = (uint8_t)((addr >> 16) & 0xFFu);
+        p[3]  = (uint8_t)(len & 0xFFu);  p[4] = (uint8_t)((len >> 8) & 0xFFu);  p[5] = (uint8_t)((len >> 16) & 0xFFu);
         if (is_new) {
             p[6] = orig_par4[0] & 127u; /* orig pitch */
             p[7] = orig_par4[1] & 127u; /* orig decay */
             p[8] = orig_par4[2] & 127u; /* orig start */
             p[9] = orig_par4[3] & 127u; /* orig end */
         }
+        p[10] = (uint8_t)(sid & 0xFFu);
+        p[11] = (uint8_t)((sid >> 8) & 0xFFu);
+        p[12] = norm_q4;
+        p[13] = 0u;
     }
-    {
+    if (apply_neutral != 0u) {
         uint8_t *dp = DRUM_PAD_PAR[dd][ss];
         dp[1] = 64u;  /* neutral pitch (1:1 rate) */
         dp[2] = 127u; /* infinite sustain (X:$A5 = 0) so recorded samples play full length */
@@ -2869,7 +3070,7 @@ static void rsmp_ov_clear(uint32_t d, uint32_t slot, uint32_t restore_par)
             drum_pad_set_mod(dd, ss);
             rsmp_par_push_mask |= (uint8_t)(1u << dd);
         }
-        memset(p, 0, 10u);
+        memset(p, 0, 14u);
     }
     rsmp_slot_idx[dd][ss] = 0u;
     rsmp_ov_dirty |= (uint8_t)(1u << dd);
@@ -2884,8 +3085,10 @@ static void rsmp_evict_overlapping(uint32_t keep_d, uint32_t keep_slot, uint32_t
             uint32_t oa = 0u, ol = 0u;
             if (od == keep_d && os == keep_slot) continue;
             if (!rsmp_ov_get(od, os, &oa, &ol)) continue;
-            if (oa < new_end && new_addr < (oa + ol + 256u))
+            if (oa < new_end && new_addr < (oa + ol + 256u)) {
                 rsmp_ov_clear(od, os, 1u);
+                rsmp_proj_remove(od, os);
+            }
         }
     }
 }
@@ -2915,7 +3118,7 @@ static void rsmp_ov_clear_all(uint32_t mark_dirty, uint32_t restore_par)
         rsmp_par_push_mask = 0u;
     }
     memset(rsmp_slot_idx, 0, sizeof(rsmp_slot_idx));
-    memset(RSMP_POOL, 0, RSMP_POOL_MAX * 10u);
+    memset(RSMP_POOL, 0, RSMP_POOL_MAX * 14u);
     if (mark_dirty) {
         rsmp_ov_dirty = 0x0Fu;
     } else {
@@ -2951,46 +3154,6 @@ static void rsmp_flush_pad_params(uint32_t d)
     }
     meta->sync_guard = 0u;
     telem_force = 1u;
-}
-
-static void rsmp_reapply_after_proj_load(void)
-{
-    uint32_t d, s;
-    for (d = 0u; d < 4u; d++)
-        drum_pad_switch(d, (uint32_t)stock_drum_get(7u * d) & 63u);
-    for (d = 0u; d < 4u; d++) {
-        for (s = 0u; s < 64u; s++) {
-            uint8_t idx = rsmp_slot_idx[d][s];
-            uint8_t *p;
-            if (idx == 0u || idx > RSMP_POOL_MAX) continue;
-            p = RSMP_POOL[idx - 1u];
-            if ((p[3] | p[4] | p[5]) == 0u) continue;
-            if (!drum_pad_is_mod(d, s)) {
-                uint8_t *dp = DRUM_PAD_PAR[d][s];
-                p[6] = dp[1] & 127u;
-                p[7] = dp[2] & 127u;
-                p[8] = dp[5] & 127u;
-                p[9] = dp[6] & 127u;
-                dp[1] = 64u;
-                dp[2] = 127u;
-                dp[5] = 0u;
-                dp[6] = 127u;
-                drum_pad_set_mod(d, s);
-                rsmp_par_push_mask |= (uint8_t)(1u << d);
-            } else {
-                p[6] = DRUM_PAD_DEF[1];
-                p[7] = DRUM_PAD_DEF[2];
-                p[8] = DRUM_PAD_DEF[5];
-                p[9] = DRUM_PAD_DEF[6];
-            }
-        }
-    }
-    if (rsmp_par_push_mask != 0u) {
-        for (d = 0u; d < 4u; d++) {
-            if (rsmp_par_push_mask & (1u << d))
-                rsmp_flush_pad_params(d);
-        }
-    }
 }
 
 static void rsmp_sync_drum_dsp(uint32_t d)
@@ -3164,18 +3327,51 @@ static void de_rsmp_dsp_tick(void)
         uint32_t addr = rsmp_ul_sdram_addr & ~0xFFu;
         uint32_t nsamp = rsmp_ul_pos;
         uint32_t next_addr = addr + nsamp + 0x100u;
-        rsmp_evict_overlapping(d, slot, addr, nsamp);
-        if (!rsmp_ov_set(d, slot, addr, nsamp, rsmp_rec_orig_par)) {
-            rsmp_ul_err = 1u;
+        if (rsmp_load_active != 0u) {
+            uint8_t orig_par[4];
+            uint32_t apply_neutral;
+            if (drum_pad_is_mod(d, slot)) {
+                orig_par[0] = DRUM_PAD_DEF[1];
+                orig_par[1] = DRUM_PAD_DEF[2];
+                orig_par[2] = DRUM_PAD_DEF[5];
+                orig_par[3] = DRUM_PAD_DEF[6];
+                apply_neutral = 0u;
+            } else {
+                const uint8_t *dp = DRUM_PAD_PAR[d][slot];
+                orig_par[0] = dp[1] & 127u;
+                orig_par[1] = dp[2] & 127u;
+                orig_par[2] = dp[5] & 127u;
+                orig_par[3] = dp[6] & 127u;
+                apply_neutral = 1u;
+            }
+            if (!rsmp_ov_set(d, slot, addr, nsamp, orig_par, rsmp_active_sid, rsmp_active_norm_q4, apply_neutral)) {
+                rsmp_ul_err = 1u;
+            } else {
+                uint32_t od;
+                rsmp_sdram_cursor = (next_addr + 0x1FFu) & ~0xFFu;
+                if (rsmp_sdram_cursor >= RSMP_SDRAM_LIMIT - 0x200u)
+                    rsmp_sdram_cursor = RSMP_SDRAM_LIMIT - 0x200u;
+                rsmp_sync_drum_dsp(d);
+                for (od = 0u; od < 4u; od++) {
+                    if (rsmp_ov_dirty & (1u << od))
+                        rsmp_sync_drum_dsp(od);
+                }
+            }
         } else {
-            uint32_t od;
-            rsmp_sdram_cursor = (next_addr + 0x1FFu) & ~0xFFu;
-            if (rsmp_sdram_cursor >= RSMP_SDRAM_LIMIT - 0x200u)
-                rsmp_sdram_cursor = rsmp_sdram_base;
-            rsmp_sync_drum_dsp(d);
-            for (od = 0u; od < 4u; od++) {
-                if (rsmp_ov_dirty & (1u << od))
-                    rsmp_sync_drum_dsp(od);
+            rsmp_evict_overlapping(d, slot, addr, nsamp);
+            if (!rsmp_ov_set(d, slot, addr, nsamp, rsmp_rec_orig_par, rsmp_active_sid, rsmp_active_norm_q4, 1u)) {
+                rsmp_ul_err = 1u;
+            } else {
+                uint32_t od;
+                rsmp_proj_upsert(d, slot, rsmp_active_sid, rsmp_active_norm_q4);
+                rsmp_sdram_cursor = (next_addr + 0x1FFu) & ~0xFFu;
+                if (rsmp_sdram_cursor >= RSMP_SDRAM_LIMIT - 0x200u)
+                    rsmp_sdram_cursor = rsmp_sdram_base;
+                rsmp_sync_drum_dsp(d);
+                for (od = 0u; od < 4u; od++) {
+                    if (rsmp_ov_dirty & (1u << od))
+                        rsmp_sync_drum_dsp(od);
+                }
             }
         }
         RSMP_ADDR_CACHE = 0xFFFFu;
@@ -3335,7 +3531,7 @@ static void rsmp_sd_pump(void)
         } else if (rsmp_rec_sub == RSMP_REC_FIN) {
             if (rsmp_sd_poll_done(&rc)) {
                 if (rc == 0u && rsmp_rec_samples >= RSMP_MIN_SAMPLES) {
-                    if (rsmp_sd_post_async(13u, (((uint32_t)rsmp_target_drum & 3u) << 6) | ((uint32_t)rsmp_target_slot & 63u), 0u)) {
+                    if (rsmp_sd_post_async(13u, (uint32_t)rsmp_active_sid, 0u)) {
                         rsmp_rec_sub = RSMP_REC_OPENRD;
                     } else {
                         rsmp_rec_sub = RSMP_REC_IDLE;
@@ -3351,6 +3547,7 @@ static void rsmp_sd_pump(void)
         } else if (rsmp_rec_sub == RSMP_REC_OPENRD) {
             if (rsmp_sd_poll_done(&rc)) {
                 if (rc == 0u) {
+                    uint32_t g = 256u;
                     rsmp_ul_sdram_addr = rsmp_sdram_cursor & ~0xFFu;
                     rsmp_ul_pos = 0u;
                     rsmp_ul_bytes_rem = rsmp_rec_samples << 1;
@@ -3368,16 +3565,16 @@ static void rsmp_sd_pump(void)
                     rsmp_ul_guard_pending = 0u;
                     rsmp_ul_err = 0u;
                     if (rsmp_rec_peak >= 64u) {
-                        uint32_t g = (29000u << 8) / rsmp_rec_peak;
+                        g = (29000u << 8) / rsmp_rec_peak;
                         if (g < 256u) g = 256u;
                         else if (g > 2048u) g = 2048u;
-                        rsmp_norm_q8 = g;
-                    } else {
-                        rsmp_norm_q8 = 256u;
                     }
+                    rsmp_active_norm_q4 = (uint8_t)(g >> 4);
+                    rsmp_norm_q8 = (uint32_t)rsmp_active_norm_q4 << 4;
                     rsmp_dc_x = 0;
                     rsmp_dc_y = 0;
                     rsmp_ul_read_pos = 0u;
+                    rsmp_load_active = 0u;
                     rsmp_rec_sub = RSMP_REC_IDLE;
                     rsmp_ul_sub = RSMP_UL_READ;
                     rsmp_state = RSMP_UPLOADING;
@@ -3388,8 +3585,81 @@ static void rsmp_sd_pump(void)
                 }
             }
         }
+    } else if (rsmp_state == RSMP_IDLE && rsmp_load_pending &&
+               !rsmp_need_close && !rsmp_sd_busy && rsmp_dsp_cmd == RSMP_DSP_NONE && !rsmp_hold_active) {
+        uint32_t core0_ready = 1u;
+#ifndef HOST_TEST
+        core0_ready = (*((volatile const uint8_t *)0x20046011u) != 0u &&
+                       *((volatile const uint8_t *)0x20046012u) == 0u) ? 1u : 0u;
+#endif
+        if (core0_ready) {
+            if (rsmp_load_idx >= rsmp_proj_cnt) {
+                rsmp_load_pending = 0u;
+            } else if (rsmp_sdram_base == 0u) {
+                rsmp_scan_idx = 0u;
+                rsmp_dsp_cmd = RSMP_DSP_SCAN_SDRAM;
+            } else {
+                uint32_t avail = (rsmp_sdram_cursor < RSMP_SDRAM_LIMIT - 0x200u)
+                               ? ((RSMP_SDRAM_LIMIT - 0x200u) - rsmp_sdram_cursor) : 0u;
+                rsmp_max_samples = (avail > RSMP_MAX_SAMPLES) ? RSMP_MAX_SAMPLES : avail;
+                if (rsmp_max_samples < RSMP_MIN_SAMPLES) {
+                    rsmp_load_pending = 0u;
+                } else {
+                    const uint8_t *ent = rsmp_proj_list[rsmp_load_idx];
+                    uint8_t tag = ent[0];
+                    uint16_t sid = (uint16_t)ent[1] | ((uint16_t)ent[2] << 8);
+                    if (sid == 0u) {
+                        rsmp_load_idx++;
+                        if (rsmp_load_idx >= rsmp_proj_cnt) rsmp_load_pending = 0u;
+                    } else {
+                        rsmp_target_drum = (uint8_t)((tag >> 6) & 3u);
+                        rsmp_target_slot = (uint8_t)(tag & 63u);
+                        rsmp_active_sid = sid;
+                        rsmp_active_norm_q4 = ent[3];
+                        if (rsmp_sd_post_async(13u, (uint32_t)sid, 0u)) {
+                            rsmp_load_active = 1u;
+                            rsmp_ul_sub = RSMP_UL_OPENRD_W;
+                            rsmp_state = RSMP_UPLOADING;
+                        }
+                    }
+                }
+            }
+        }
     } else if (rsmp_state == RSMP_UPLOADING) {
-        if (rsmp_ul_sub == RSMP_UL_READ) {
+        if (rsmp_ul_sub == RSMP_UL_OPENRD_W) {
+            if (rsmp_sd_poll_done(&rc)) {
+                if (rc == 0u) {
+                    uint8_t nq4 = rsmp_active_norm_q4;
+                    rsmp_ul_sdram_addr = rsmp_sdram_cursor & ~0xFFu;
+                    rsmp_ul_pos = 0u;
+                    rsmp_ul_bytes_rem = rsmp_rec_samples << 1;
+                    rsmp_ul_dma_bytes = 0u;
+                    rsmp_ul_chunk_bytes = 0u;
+                    rsmp_ul_prev[0] = 0;
+                    rsmp_ul_prev[1] = 0;
+                    rsmp_ul_sub_off = 0u;
+                    rsmp_ul_chunk_samples = 0u;
+                    rsmp_ul_dma_addr = 0u;
+                    rsmp_ul_dma_off = 0u;
+                    rsmp_ul_sub_take = 0u;
+                    rsmp_ul_guard_prev[0] = 0;
+                    rsmp_ul_guard_prev[1] = 0;
+                    rsmp_ul_guard_pending = 0u;
+                    rsmp_ul_err = 0u;
+                    rsmp_norm_q8 = (nq4 >= 16u && nq4 <= 128u) ? ((uint32_t)nq4 << 4) : 256u;
+                    rsmp_dc_x = 0;
+                    rsmp_dc_y = 0;
+                    rsmp_ul_read_pos = 0u;
+                    rsmp_ul_sub = RSMP_UL_READ;
+                } else {
+                    rsmp_load_idx++;
+                    rsmp_load_active = 0u;
+                    rsmp_ul_sub = RSMP_UL_IDLE;
+                    rsmp_state = RSMP_IDLE;
+                    if (rsmp_load_idx >= rsmp_proj_cnt) rsmp_load_pending = 0u;
+                }
+            }
+        } else if (rsmp_ul_sub == RSMP_UL_READ) {
             if (rsmp_dsp_cmd == RSMP_DSP_NONE && !rsmp_sd_busy) {
                 if (rsmp_ul_bytes_rem > 0u) {
                     uint32_t want = (rsmp_ul_bytes_rem > RSMP_CHUNK_BYTES) ? RSMP_CHUNK_BYTES : rsmp_ul_bytes_rem;
@@ -3410,7 +3680,13 @@ static void rsmp_sd_pump(void)
                         rsmp_need_close = 1u;
                         rsmp_ul_sub = RSMP_UL_IDLE;
                         rsmp_state = RSMP_IDLE;
-                        rsmp_set_flash(2u, 0xFFu, 600u);
+                        if (rsmp_load_active) {
+                            rsmp_load_idx++;
+                            rsmp_load_active = 0u;
+                            if (rsmp_load_idx >= rsmp_proj_cnt) rsmp_load_pending = 0u;
+                        } else {
+                            rsmp_set_flash(2u, 0xFFu, 600u);
+                        }
                     }
                 } else {
                     uint32_t nw = rsmp_ul_chunk_bytes >> 1;
@@ -3479,14 +3755,26 @@ static void rsmp_sd_pump(void)
                 } else {
                     rsmp_ul_sub = RSMP_UL_IDLE;
                     rsmp_state = RSMP_IDLE;
-                    rsmp_set_flash(2u, 0xFFu, 600u);
+                    if (rsmp_load_active) {
+                        rsmp_load_idx++;
+                        rsmp_load_active = 0u;
+                        if (rsmp_load_idx >= rsmp_proj_cnt) rsmp_load_pending = 0u;
+                    } else {
+                        rsmp_set_flash(2u, 0xFFu, 600u);
+                    }
                 }
             }
         } else if (rsmp_ul_sub == RSMP_UL_FINISH) {
             if (rsmp_dsp_cmd == RSMP_DSP_NONE) {
                 rsmp_ul_sub = RSMP_UL_IDLE;
                 rsmp_state = RSMP_IDLE;
-                rsmp_set_flash(rsmp_ul_err ? 2u : 1u, 0xFFu, rsmp_ul_err ? 600u : 350u);
+                if (rsmp_load_active) {
+                    rsmp_load_idx++;
+                    rsmp_load_active = 0u;
+                    if (rsmp_load_idx >= rsmp_proj_cnt) rsmp_load_pending = 0u;
+                } else {
+                    rsmp_set_flash(rsmp_ul_err ? 2u : 1u, 0xFFu, rsmp_ul_err ? 600u : 350u);
+                }
             }
         }
     }
@@ -3501,6 +3789,9 @@ static void rsmp_ui_tick(uint16_t *out_buf, uint32_t in_drum_normal, uint32_t cu
         rsmp_pack_seen = pid;
     } else if (pid != rsmp_pack_seen && rsmp_state == RSMP_IDLE) {
         rsmp_pack_seen = pid;
+        rsmp_proj_cnt = 0u;
+        rsmp_load_idx = 0u;
+        rsmp_load_pending = 0u;
         rsmp_ov_clear_all(1u, 1u);
         rsmp_sdram_base = 0u;
         rsmp_sdram_cursor = 0u;
@@ -3572,7 +3863,7 @@ static void rsmp_ui_tick(uint16_t *out_buf, uint32_t in_drum_normal, uint32_t cu
     if (out_buf) {
         if (rsmp_state == RSMP_RECORDING)
             out_buf[RSMP_LED_REC_IDX] = RSMP_COL_RED;
-        else if (rsmp_state == RSMP_UPLOADING)
+        else if (rsmp_state == RSMP_UPLOADING && !rsmp_load_active)
             out_buf[RSMP_LED_REC_IDX] = ((now >> 6) & 1u) ? RSMP_COL_ORANGE : RSMP_COL_WHITE;
     }
 
@@ -3617,10 +3908,11 @@ uint32_t de_rsmp_event(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3)
             return 1u;
         }
         if (rsmp_state == RSMP_UPLOADING) {
+            if (rsmp_load_active) return 0u;
             rsmp_hold_swallow_rel = 1u;
             return 1u;
         }
-        if (rsmp_state == RSMP_IDLE && !rsmp_need_close && a2 == 0u && (a3 & 0x80u) != 0u) {
+        if (rsmp_state == RSMP_IDLE && !rsmp_load_pending && !rsmp_need_close && a2 == 0u && (a3 & 0x80u) != 0u) {
             rsmp_hold_swallow_rel = 0u;
             rsmp_hold_active = 1u;
             rsmp_hold_start_ms = RSMP_HAL_TICK;
@@ -3650,6 +3942,7 @@ uint32_t de_rsmp_event(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3)
         if (a2 != 0u && a1 < 32u && rsmp_state == RSMP_IDLE &&
             rsmp_dsp_cmd == RSMP_DSP_NONE && rsmp_ov_get(d, slot, &oa, &ol)) {
             rsmp_ov_clear(d, slot, 1u);
+            rsmp_proj_remove(d, slot);
             rsmp_flush_pad_params(d);
             rsmp_clr_swal |= (1u << a1);
             rsmp_set_flash(3u, (uint8_t)a1, 250u);
@@ -3674,10 +3967,14 @@ uint32_t de_rsmp_event(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3)
         /* Core 0 Mode-0 reboot abort (non-blocking: defer close to rsmp_ui_tick) */
         uint8_t was_open = rsmp_fil_open;
         rsmp_reset_all();
-        rsmp_ov_clear_all(0u, 1u);
+        rsmp_ov_clear_all(0u, (rsmp_proj_cnt == 0u) ? 1u : 0u);
         rsmp_sdram_base = 0u;
         rsmp_sdram_cursor = 0u;
         rsmp_need_close = was_open;
+        if (rsmp_proj_cnt > 0u) {
+            rsmp_load_idx = 0u;
+            rsmp_load_pending = 1u;
+        }
 #ifndef HOST_TEST
         RSMP_IN_BULK = 0u;
 #endif

@@ -622,7 +622,40 @@ def main() -> int:
         f"LV_BITS v=15 (rms={rms_bits:.0f}), SH_ASYM DC ({abs(dc_a)/(rms_a+1):.4f})"
     )
 
-    print("EMU LXR DSP RESULT: ALL 10 TESTS PASSED")
+    # ------------------------------------------------------------------
+    # Test 11: SH_BITE pre-emphasis state continuity across 32-sample blocks
+    # ------------------------------------------------------------------
+    v_bite = make_voice(LXR.V_DRUM1, osc_wave=LXR.W_SINE, osc_hz=60.0, aeg_atk=0x7FFFFF,
+                        aeg_dec=0, vol=0x7FFFFF, drive=0x400000, shape=LXR.SH_BITE, ftype=LXR.F_OFF)
+    r_bite, _ = run(pw, lbl["stub_multiblk"],
+                    mem=base_lxr_mem() + [v_bite, ("x", CAP_CNT_ADDR, [4, CAP_Y_BASE])],
+                    dumps=[("y", CAP_Y_BASE, 4 * 64), ("x", LXR.LXR_BITE_Z, 1)],
+                    maxins=2_000_000)
+    l_bite, _ = unpack_stereo(r_bite[("y", CAP_Y_BASE)])
+    check_no_wrap(l_bite, label="Test 11 SH_BITE")
+    bite_z_after = r_bite[("x", LXR.LXR_BITE_Z)][0]
+    assert bite_z_after != 0, "Test 11 SH_BITE did not persist LXR_BITE_Z across blocks"
+    interior_diffs = [abs(l_bite[i] - l_bite[i - 1]) for i in range(1, len(l_bite)) if i % 32 != 0]
+    boundary_diffs = [abs(l_bite[i] - l_bite[i - 1]) for i in (32, 64, 96)]
+    max_int = max(interior_diffs)
+    max_bnd = max(boundary_diffs)
+    assert max_bnd <= 2.5 * max_int, (
+        f"Test 11 SH_BITE block-boundary discontinuity: max_bnd={max_bnd} vs max_int={max_int} "
+        f"(boundaries={boundary_diffs})"
+    )
+    # Re-triggering voice with zeroed input/gain must reset LXR_BITE_Z to 0
+    v_bite_rst = make_voice(LXR.V_DRUM1, trig=2, osc_wave=LXR.W_SINE, osc_hz=60.0, aeg_atk=0x7FFFFF,
+                            aeg_dec=0, vol=0, drive=0, shape=LXR.SH_BITE, ftype=LXR.F_OFF)
+    r_bite_rst, _ = run(pw, lbl["stub_multiblk"],
+                        mem=base_lxr_mem() + [v_bite_rst, ("x", LXR.LXR_BITE_Z, [0x123456]),
+                                              ("x", CAP_CNT_ADDR, [1, CAP_Y_BASE])],
+                        dumps=[("x", LXR.LXR_BITE_Z, 1)], maxins=2_000_000)
+    assert r_bite_rst[("x", LXR.LXR_BITE_Z)][0] == 0, (
+        f"Test 11 SH_BITE did not reset LXR_BITE_Z on trigger: {hex(r_bite_rst[('x', LXR.LXR_BITE_Z)][0])}"
+    )
+    print(f"[PASS] Test 11 — SH_BITE block continuity (max_bnd={max_bnd} <= 2.5*{max_int}, LXR_BITE_Z={hex(bite_z_after)}, trig->0)")
+
+    print("EMU LXR DSP RESULT: ALL 11 TESTS PASSED")
     return 0
 
 

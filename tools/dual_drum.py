@@ -1,4 +1,4 @@
-"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.190 (dual_drum.py).
+"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.192 (dual_drum.py).
 
 Synth 1 Engine: Native DSP56300 Mutable Instruments Warps (Parasites Firmware) + ZDF Filter
                 (14 engines (8 Warps + 6 Plaits/Braids), 4-voice + Mono/Legato/Unison4, 96 factory presets, 10-source Audio Input Matrix).
@@ -2610,6 +2610,8 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(b_cond, "wm_0", "eq")
     E(movs_imm, 1, 0)
     E(bl, PARAM_GET)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "wm_0", "eq")
     E(ldrb_imm, 0, 0, 0)
     E(cmp_imm, 0, 0)
     E(it, "ne")
@@ -2627,6 +2629,8 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(mov_reg, 4, 0)                         # r4 = track mute store ptr
     E(bl, PARAM_GET)
     E(mov_reg, 5, 0)                         # r5 = ptr to stock mute value
+    E(cmp_imm, 5, 0)
+    E(b_cond, "smc_ret", "eq")
     E(ldrb_imm, 0, 5, 0)
     E(cmp_imm, 0, 0)
     E(b_cond, "smc_ret", "eq")               # unmuted fast path
@@ -2894,6 +2898,8 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(b_cond, "esd_nx", "eq")
     E(movs_imm, 1, 0)
     E(bl, PARAM_GET)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "esd_nx", "eq")
     E(ldrb_imm, 0, 0, 0)
     E(cmp_imm, 0, 0)
     E(b_cond, "esd_nx", "eq")
@@ -3179,6 +3185,8 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(b_cond, "s1nl_fallback", "eq")          # NULL guard (stock skips this; avoid a fault)
     E(movs_imm, 1, 0)
     E(bl, PARAM_GET)                          # r0 = &idx byte (clobbers r0/r2/r3 only)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "s1nl_fallback", "eq")
     E(ldrb_imm, 3, 0, 0)                      # r3 = live track idx (stock range 4..7)
     E(cmp_imm, 3, 4)
     E(b_cond, "s1nl_fallback", "lo")          # idx < 4 -> not a track slot
@@ -3195,6 +3203,8 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(b_cond, "s1nl_fallback", "eq")
     E(movs_imm, 1, 0)
     E(bl, PARAM_GET)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "s1nl_fallback", "eq")
     E(ldrb_imm, 4, 0, 0)                      # r4 = live octave 0..4
     imm32(0, RAM_STATE)
     E(strb_imm, 4, 0, O_S1_OCT_POS)           # self-sync the echo byte from the live read
@@ -3479,6 +3489,10 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(bl, labels["c_s2_is_noteview"])
     E(cmp_imm, 0, 0)
     E(b_cond, "lw_mute_sk", "eq")
+    E(mov_reg, 0, 4)
+    E(bl, labels["c_s2_is_clr_dup"])
+    E(cmp_imm, 0, 0)
+    E(b_cond, "lw_mute_sk", "ne")
     imm32(0, RAM_STATE)
     E(ldrh_imm, 1, 0, O_S2_MUTE)
     E(cmp_imm, 1, 0)
@@ -3662,6 +3676,8 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(b_cond, "ppe_load", "eq")              # no param store -> normal load
     E(movs_imm, 1, 0)
     E(bl, PARAM_GET)                         # r0 = store; clobbers r0/r2/r3
+    E(cmp_imm, 0, 0)
+    E(b_cond, "ppe_load", "eq")
     E(ldrb_imm, 1, 0, 0)
     E(movs_imm, 2, 3)
     E(ands_reg, 1, 2)
@@ -3771,8 +3787,12 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     a.label("plx_track_ok")
 
     E(ldr_imm, 0, 4, 0x20)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "plx_exit", "eq")
     E(movs_imm, 1, 0)
     E(bl, PARAM_GET)
+    E(cmp_imm, 0, 0)
+    E(b_cond, "plx_exit", "eq")
     E(ldrb_imm, 7, 0, 0)
     E(lsls_imm, 7, 7, 5)                     # r7 = page * 32
 

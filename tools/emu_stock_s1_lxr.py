@@ -664,6 +664,46 @@ def test_arm_unicorn(mod_fw: bytes):
         mu.hook_del(h_rs)
         mu.hook_del(h_ns)
 
+    # 3.10 c_led_wrap skips muted-drum COL_RED overlay when Clear/Duplicate held;
+    #      c_preset_leds handles [view+0x20] == 0 cleanly without faulting.
+    CLR_OBJ, CLR_STORE, CLR_BYTE = 0x2004EB80, 0x2004EB98, 0x2004EB9C
+    mu.mem_write(CLR_OBJ + 0x0C, CLR_STORE.to_bytes(4, "little"))
+    mu.mem_write(MGR + 0x20, CLR_OBJ.to_bytes(4, "little"))
+    mu.mem_write(MGR + 0x6C, (0).to_bytes(4, "little"))
+    mu.mem_write(dd.CTRL_MGR + 0x6C, (0).to_bytes(4, "little"))
+    mu.mem_write(MGR + 0x152, bytes([dd.S2_NOTE_SUB]))
+    mu.mem_write(dd.RAM_STATE + dd.O_S2_MUTE, (0x0001).to_bytes(2, "little"))  # drum 0 (pad 16) muted
+    mu._param_routes[(CLR_STORE, 0)] = CLR_BYTE
+
+    # Clear NOT held -> pad 16 gets COL_RED
+    mu.mem_write(CLR_BYTE, bytes([0]))
+    mu.mem_write(LED_BUF, b"\x00" * 160)
+    run_arm(mu, labels["c_led_wrap"], SENTINEL, {UC_ARM_REG_R0: MGR, UC_ARM_REG_R1: LED_BUF, UC_ARM_REG_LR: SENTINEL | 1})
+    pad16_normal = int.from_bytes(mu.mem_read(LED_BUF + 32, 2), "little")
+    check(pad16_normal == dd.COL_RED, f"c_led_wrap paints COL_RED on muted drum 0 when Clear not held (got {pad16_normal:#x})")
+
+    # Clear held -> mute overlay skipped, pad 16 left untouched
+    mu.mem_write(CLR_BYTE, bytes([1]))
+    mu.mem_write(LED_BUF, b"\x00" * 160)
+    run_arm(mu, labels["c_led_wrap"], SENTINEL, {UC_ARM_REG_R0: MGR, UC_ARM_REG_R1: LED_BUF, UC_ARM_REG_LR: SENTINEL | 1})
+    pad16_clr = int.from_bytes(mu.mem_read(LED_BUF + 32, 2), "little")
+    check(pad16_clr == 0, f"c_led_wrap skips COL_RED mute overlay while Clear is held (got {pad16_clr:#x})")
+
+    # Duplicate held -> mute overlay skipped, pad 16 left untouched
+    mu.mem_write(CLR_BYTE, bytes([2]))
+    mu.mem_write(LED_BUF, b"\x00" * 160)
+    run_arm(mu, labels["c_led_wrap"], SENTINEL, {UC_ARM_REG_R0: MGR, UC_ARM_REG_R1: LED_BUF, UC_ARM_REG_LR: SENTINEL | 1})
+    pad16_dup = int.from_bytes(mu.mem_read(LED_BUF + 32, 2), "little")
+    check(pad16_dup == 0, f"c_led_wrap skips COL_RED mute overlay while Duplicate is held (got {pad16_dup:#x})")
+    mu.mem_write(dd.RAM_STATE + dd.O_S2_MUTE, (0).to_bytes(2, "little"))
+
+    # c_preset_leds on S2 with [view+0x20] == 0 exits cleanly without faulting
+    mu.mem_write(VIEW_OBJ + 0x20, (0).to_bytes(4, "little"))
+    mu.mem_write(LED_BUF, b"\x44" * 64)
+    set_scur(9)  # S2 Preset View
+    run_arm(mu, labels["c_preset_leds"], SENTINEL, {UC_ARM_REG_R0: VIEW_OBJ, UC_ARM_REG_LR: SENTINEL | 1})
+    check(bytes(mu.mem_read(LED_BUF, 64)) == b"\x44" * 64, "c_preset_leds(S2) exits cleanly when [view+0x20] == 0")
+
 
 def main():
     stock_fw = STOCK_BIN.read_bytes()

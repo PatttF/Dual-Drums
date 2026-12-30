@@ -227,7 +227,7 @@
   <header class="topbar">
     <div class="brand">
       <span id="connDot" class="dot"></span>
-      <h1>CT Live Monitor <span style="color:var(--muted);font-weight:500">v5.2.190</span></h1>
+      <h1>CT Live Monitor <span style="color:var(--muted);font-weight:500">v5.2.192</span></h1>
       <span id="connTxt" style="font-size:12px;color:var(--dim)">Disconnected</span>
     </div>
     <div class="conn-row">
@@ -310,7 +310,7 @@
   </section>
 
   <footer>
-    Novation Circuit Tracks v5.2.190 USB-MIDI Live Telemetry ·
+    Novation Circuit Tracks v5.2.192 USB-MIDI Live Telemetry ·
     <a href="index.html">Home</a> ·
     <a href="manual.html">Mod Manual</a> ·
     <a href="ct_uploader.html">Firmware Patcher</a> ·
@@ -944,7 +944,7 @@ function render() {
     el("sdBadge").className = "badge badge-cyan";
     extPill.style.display = "inline-block";
     extPill.textContent = `Macros 1–8 · Ch ${st.s1Ch + 1} CC 80–87`;
-    pr.innerHTML = `<span class="badge badge-cyan">Stock Synth 1 (S0ECB detected) · Macros 1–8 · Bidirectional Ch ${st.s1Ch + 1} CC 80–87</span>`;
+    pr.innerHTML = `<span class="badge badge-cyan">Stock Synth 1 (S31AF detected) · Macros 1–8 · Bidirectional Ch ${st.s1Ch + 1} CC 80–87</span>`;
   } else {
     hitBtn.style.display = "none";
     el("chassisLegend").textContent = "Top Row: K2 · K4 · K6 · K8   |   Bottom Row: K1 · K3 · K5 · K7";
