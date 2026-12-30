@@ -1,4 +1,4 @@
-"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.189 (dual_drum.py).
+"""Circuit Tracks 4486 — Warps Parasites + 16-Pad LXR-02 Custom Firmware Mod v5.2.190 (dual_drum.py).
 
 Synth 1 Engine: Native DSP56300 Mutable Instruments Warps (Parasites Firmware) + ZDF Filter
                 (14 engines (8 Warps + 6 Plaits/Braids), 4-voice + Mono/Legato/Unison4, 96 factory presets, 10-source Audio Input Matrix).
@@ -4744,7 +4744,10 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(cmp_imm, 3, 0)
     E(b_cond, "car_chk_pid", "eq")
     E(cmp_imm, 3, 2)
-    E(b_cond, "car_stock", "ne")
+    E(b_cond, "car_chk_pid", "eq")
+    E(cmp_imm, 3, 3)                         # ch == 3: external MIDI CC / ct_live.html Drum edits
+    E(b_cond, "car_chk_drum_ed", "eq")
+    E(b, "car_stock")
     a.label("car_chk_pid")
     if not stock_s1:
         E(cmp_imm, 1, 7)
@@ -4755,8 +4758,8 @@ def arm_code_ext(base_addr: int, labels: dict[str, int], *, stock_s1: bool = Fal
     E(b_cond, "car_chk_drum_ed", "hi")
     E(b, "car_s2_go")
     a.label("car_chk_drum_ed")
-    E(cmp_imm, 3, 0)                         # Live Drum edits ONLY (ch == 0); ch == 2 passes to stock!
-    E(b_cond, "car_stock", "ne")
+    E(cmp_imm, 3, 2)                         # Allow live (ch == 0) & MIDI CC (ch == 3); skip seq auto (ch == 2)!
+    E(b_cond, "car_stock", "eq")
     # Volume (0x51..0x54) -> field 0
     E(cmp_imm, 1, 0x51)
     E(b_cond, "car_ded_top", "lo")

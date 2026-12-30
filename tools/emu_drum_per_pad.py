@@ -259,7 +259,19 @@ def verify_variant(label: str, bin_path: Path):
     got_d2p0 = h.get_drum7(1)
     assert got_d2p0[0] == 88 and got_d2p0[5] == 22, f"{label} reload D2P0 failed: {got_d2p0}"
 
-    print(f"[ok] {label}: ALL 9 per-pad per-track Drum checks PASSED!")
+    # 10. v5.2.190: External MIDI CC / ct_live.html (ch == 3) Drum 1..4 edits persist across pad switches!
+    h.router(0x2C, 0, 0)
+    h.router(0x51, 61, 3)    # Drum 1 Volume = 61 via ch == 3
+    h.router(0x28, 77, 3)    # Drum 1 Pitch = 77 via ch == 3
+    assert h.get_drum7(0)[0] == 61 and h.get_drum7(0)[1] == 77
+    h.router(0x2C, 5, 0)     # Switch to Pad 5
+    assert h.get_drum7(0)[0] == 71 and h.get_drum7(0)[1] == 95
+    h.router(0x2C, 0, 0)     # Switch back to Pad 0 -> ch == 3 edits MUST persist!
+    assert h.get_drum7(0)[0] == 61 and h.get_drum7(0)[1] == 77, (
+        f"{label} ch==3 MIDI CC Drum edits lost on pad switch: {h.get_drum7(0)}"
+    )
+
+    print(f"[ok] {label}: ALL 10 per-pad per-track Drum checks PASSED!")
 
 
 def main():

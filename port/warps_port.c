@@ -373,7 +373,10 @@ void warps_note_on(uint8_t note, uint8_t vel)
         voice_trigger(0u, note, vel, re, 0);
         voices[0].vel_q23 = (voices[0].vel_q23 * 3u) >> 1;
         if (voices[0].vel_q23 > 0x7FFFFFu) voices[0].vel_q23 = 0x7FFFFFu;
-        for (i = 1u; i < NV; i++) voices[i].gate = 0u;
+        for (i = 1u; i < NV; i++) {
+            voices[i].gate = 0u;
+            voices[i].held_pedal = 0u;
+        }
         return;
     }
     uint32_t mv = warps_max_voices();

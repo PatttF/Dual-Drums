@@ -5240,6 +5240,38 @@ def test_v52189_audit_fixes(labels: dict[str, int]):
           f"Warps sidecar load syncs cur_preset & S1_PRESET_REG to 129 (rc={rc_load}, cur={cur_idx}, reg={reg_idx}, posts={posts})")
 
 
+def test_v52190_audit_fixes(labels: dict[str, int]):
+    """v5.2.190: warps_note_on in Mono/Legato clears voices[1..3].held_pedal."""
+    import subprocess
+    print("33. v5.2.190 Audit Fix (Warps Mono/Legato clears stale held_pedal on voices 1..3):")
+
+    sym_out = subprocess.check_output(
+        ["arm-none-eabi-nm", str(ROOT / "port/build/dual_engine.elf")], text=True
+    )
+    syms = {}
+    for line in sym_out.splitlines():
+        parts = line.split()
+        if len(parts) == 3:
+            syms[parts[2]] = int(parts[0], 16)
+
+    mu = make_mu()
+    run(mu, labels["ensure_init"], SENTINEL, {UC_ARM_REG_LR: SENTINEL | 1})
+    # Switch to Mono (vmode=1) via DE_MIDI_CC(0, 26, 40) -> 40 >> 5 = 1
+    run(mu, dual_drum.DE_MIDI_CC, SENTINEL, {
+        UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 26, UC_ARM_REG_R2: 40, UC_ARM_REG_R3: 0, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    vbase = syms["voices"]
+    for i in range(1, 4):
+        mu.mem_write(vbase + i * 24 + 2, bytes([1, 1]))  # gate=1, held_pedal=1
+    run(mu, dual_drum.DE_NOTE, SENTINEL, {
+        UC_ARM_REG_R0: 0, UC_ARM_REG_R1: 60, UC_ARM_REG_R2: 100, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    hp = [rbyte(mu, vbase + i * 24 + 3) for i in range(1, 4)]
+    gt = [rbyte(mu, vbase + i * 24 + 2) for i in range(1, 4)]
+    check(hp == [0, 0, 0] and gt == [0, 0, 0],
+          f"Mono warps_note_on clears gate & held_pedal on voices 1..3 (gate={gt}, held_pedal={hp})")
+
+
 if __name__ == "__main__":
     import json
     man_patches = json.loads((ROOT / "build/dual_drum/manifest.json").read_text())["report"]["arm_patches"]
@@ -5277,6 +5309,7 @@ if __name__ == "__main__":
     test_v52184_audit_fixes(labels)
     test_v52188_audit_fixes(labels)
     test_v52189_audit_fixes(labels)
+    test_v52190_audit_fixes(labels)
     print(f"\n{'[+] ALL UNICORN EXEC & NATIVE DSP56300 AUDIO TESTS PASSED' if FAIL == 0 else f'[-] {FAIL} FAILURES'} "
           f"({PASS} ok)\n")
     sys.exit(1 if FAIL else 0)

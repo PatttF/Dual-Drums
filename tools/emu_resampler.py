@@ -1222,7 +1222,116 @@ def main():
     assert "BTN_REL_CONT" not in h15.stock_hits, "Mid-hold drum switch leaked unpaired stock Record release!"
     print("[ok] 15. v5.2.188 de_project_load active-RSMP preserve/refresh & mid-hold view/drum cancel verified")
 
-    print("\n[+] ALL 15 RESAMPLER END-TO-END TESTS PASSED!")
+    # 16. v5.2.190:
+    #     (a) Pack switch & Mode-0 reload (op=5) restore backed-up stock (Pitch, Decay, Start, End)
+    #     (b) Paired Record release swallow in RSMP_COUNTIN, RSMP_RECORDING, and RSMP_UPLOADING
+    h16 = ResamplerHarness(bin_path)
+    def rec_h16(drum_idx: int, slot: int, amp: int, ns: int, t0: int):
+        h16.drum_sample_idx[drum_idx] = slot
+        h16.mu.mem_write(CTRL_MGR + 0x152, bytes([37 + 8 * drum_idx]))
+        h16.set_ms(t0)
+        h16.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+        h16.set_ms(t0 + 500)
+        h16.ui_tick(1, drum_idx)
+        for _ in range(6):
+            h16.svc_tick()
+        h16.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
+        h16.set_ms(t0 + 510)
+        h16.ui_tick(1, drum_idx)
+        h16.set_ms(t0 + 510 + 4 * 500 + 10)
+        h16.ui_tick(1, drum_idx)
+        h16.svc_tick()
+        h16.run_sd_worker_step()
+        h16.svc_tick()
+        h16.set_ms(t0 + 510 + 4 * 500 + 15)
+        h16.ui_tick(1, drum_idx)
+        h16.push_stereo([(amp, amp)] * ns)
+        h16.svc_tick()
+        h16.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+        h16.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
+        for s in range(60):
+            h16.set_ms(t0 + 3000 + s)
+            h16.svc_tick()
+            h16.run_sd_worker_step()
+        h16.ui_tick(1, drum_idx)
+
+    # (a1) Pack switch restores Pitch=52, Decay=38
+    h16.mu.mem_write(0x20044200, bytes([1]))
+    h16.ui_tick(1, 0)
+    h16.drum_sample_idx[0] = 0
+    h16.drum_params[(0x10, 2)] = 52
+    h16.drum_params[(0x10, 3)] = 38
+    rec_h16(0, 0, 6000, 600, 1000)
+    assert h16.drum_params[(0x10, 2)] == 64 and h16.drum_params[(0x10, 3)] == 127
+    h16.mu.mem_write(0x20044200, bytes([2]))  # switch pack 1 -> 2
+    h16.ui_tick(1, 0)
+    dp16 = list(h16.mu.mem_read(0x2004B600, 7))
+    assert h16.mu.mem_read(syms["rsmp_slot_idx"] + 0, 1)[0] == 0
+    assert dp16[1] == 52 and dp16[2] == 38 and h16.drum_params[(0x10, 2)] == 52 and h16.drum_params[(0x10, 3)] == 38, (
+        f"Pack switch failed to restore stock Pitch/Decay: dp={dp16}, stk={(h16.drum_params[(0x10, 2)], h16.drum_params[(0x10, 3)])}"
+    )
+
+    # (a2) Mode-0 reboot (op=5) restores Pitch=52, Decay=38
+    rec_h16(0, 0, 6000, 600, 6000)
+    assert h16.drum_params[(0x10, 2)] == 64 and h16.drum_params[(0x10, 3)] == 127
+    h16.call(DE_RSMP_EVENT, 5, 0, 0, 0)
+    h16.ui_tick(1, 0)
+    dp16_b = list(h16.mu.mem_read(0x2004B600, 7))
+    assert dp16_b[1] == 52 and dp16_b[2] == 38 and h16.drum_params[(0x10, 2)] == 52 and h16.drum_params[(0x10, 3)] == 38, (
+        f"Mode-0 op=5 failed to restore stock Pitch/Decay: dp={dp16_b}, stk={(h16.drum_params[(0x10, 2)], h16.drum_params[(0x10, 3)])}"
+    )
+
+    # (b1) Cancel COUNTIN -> paired release swallowed
+    h16.set_ms(12000)
+    h16.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+    h16.set_ms(12500)
+    h16.ui_tick(1, 0)
+    h16.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
+    assert h16.mu.mem_read(syms["rsmp_state"], 1)[0] == 1  # RSMP_COUNTIN
+    h16.stock_hits.clear()
+    h16.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+    h16.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
+    assert h16.mu.mem_read(syms["rsmp_state"], 1)[0] == 0 and "BTN_REL_CONT" not in h16.stock_hits, (
+        f"COUNTIN cancel leaked Record release: hits={h16.stock_hits}"
+    )
+
+    # (b2) Stop RECORDING -> paired release swallowed
+    h16.set_ms(14000)
+    h16.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+    h16.set_ms(14500)
+    h16.ui_tick(1, 0)
+    for _ in range(6):
+        h16.svc_tick()
+    h16.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
+    h16.set_ms(16600)
+    h16.ui_tick(1, 0)
+    assert h16.mu.mem_read(syms["rsmp_state"], 1)[0] == 2  # RSMP_RECORDING
+    h16.stock_hits.clear()
+    h16.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+    h16.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
+    assert "BTN_REL_CONT" not in h16.stock_hits, f"RECORDING stop leaked Record release: hits={h16.stock_hits}"
+
+    # (b3) Tap during UPLOADING -> paired release swallowed
+    h16.mu.mem_write(syms["rsmp_state"], bytes([3]))  # RSMP_UPLOADING
+    h16.stock_hits.clear()
+    h16.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+    h16.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
+    assert "BTN_REL_CONT" not in h16.stock_hits, f"UPLOADING tap leaked Record release: hits={h16.stock_hits}"
+
+    # Back in IDLE: short tap still replays stock press + release cleanly
+    h16.mu.mem_write(syms["rsmp_state"], bytes([0]))
+    h16.mu.mem_write(syms["rsmp_rec_sub"], bytes([0]))
+    h16.stock_hits.clear()
+    h16.set_ms(18000)
+    h16.call(BTN_PRESS_ENTRY, FAKE_MGR, 16, 0, 0)
+    h16.set_ms(18100)
+    h16.call(BTN_RELEASE, FAKE_MGR, 16, 0, 0)
+    assert "BTN_PRESS_CONT" in h16.stock_hits and "BTN_REL_CONT" in h16.stock_hits, (
+        f"IDLE short tap broken after swallowed active releases: hits={h16.stock_hits}"
+    )
+    print("[ok] 16. v5.2.190 pack-switch/op=5 backup restore & active-state Record release swallow verified")
+
+    print("\n[+] ALL 16 RESAMPLER END-TO-END TESTS PASSED!")
 
 
 if __name__ == "__main__":
