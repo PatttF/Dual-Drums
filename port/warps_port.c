@@ -205,8 +205,10 @@ static uint8_t leg_pop(uint8_t note)
 
 static void sync_ext_regs(void)
 {
+#ifndef HOST_TEST
     S1_EXTSRC_REG = wp.ext_src;
     S1_EXTMODE_REG = (uint8_t)((wp.ext_role & 1u) | ((wp.ext_gate & 1u) << 1));
+#endif
 }
 
 static void reset_voice_stack_on_mode(uint32_t new_vmode)
@@ -228,9 +230,10 @@ void warps_load_preset(uint32_t idx)
         osc1_drv = (uint8_t)(16u + (wp.shape1 >> 3));
         reset_voice_stack_on_mode(wp.vmode);
         warps_trim_voices();
+#ifndef HOST_TEST
         S1_PRESET_REG = (uint8_t)idx;
+#endif
         sync_ext_regs();
-        retune_active_voices();
     }
 }
 
@@ -273,7 +276,6 @@ void warps_set_state(const uint8_t *in52)
     S1_PRESET_REG = cur_preset;
 #endif
     sync_ext_regs();
-    retune_active_voices();
 }
 
 void warps_set_preset_idx(uint8_t idx)

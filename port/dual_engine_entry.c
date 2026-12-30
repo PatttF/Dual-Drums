@@ -1809,9 +1809,7 @@ static int pack_load_slot(uint32_t track, uint32_t slot)
         memcpy(sd_rec, pack_bank + (index & 7u) * PACK_PATCH_STRIDE + PACK_PAD_OFFSET, 64u);
         if (!rec_valid(sd_rec, 'W', 'P', 52u) || sd_rec[8] != (uint8_t)slot) return 4;
         warps_set_state(sd_rec + 8u);
-#ifndef HOST_TEST
-        *((volatile uint8_t *)0x20046014u) = (uint8_t)slot;
-#endif
+        warps_set_preset_idx((uint8_t)slot);
         warps_dirty = 1u;
         telem_force = 1u;
         return 0;
@@ -1842,10 +1840,14 @@ static int pack_delete_slot(uint32_t track, uint32_t slot)
     if (track == 0u) {
         uint32_t index = slot - PACK_WARPS_FIRST;
         uint8_t bank = (uint8_t)(index >> 3);
+        uint8_t *pad;
         if (slot < PACK_WARPS_FIRST || index >= PACK_WARPS_BANKS * 8u) return 1;
         if (!pack_read_bank(pack_id, bank, &size)) return 1;
-        memset(pack_bank + (index & 7u) * PACK_PATCH_STRIDE + PACK_PAD_OFFSET, 0xFFu, PACK_PAD_SIZE);
-        if (!pack_write_bank(pack_id, bank, size)) return 3;
+        pad = pack_bank + (index & 7u) * PACK_PATCH_STRIDE + PACK_PAD_OFFSET;
+        if (rec_valid(pad, 'W', 'P', 52u) && pad[8] == (uint8_t)slot) {
+            memset(pad, 0xFFu, PACK_PAD_SIZE);
+            if (!pack_write_bank(pack_id, bank, size)) return 3;
+        }
         pack_mask_w[slot >> 5] &= ~(1u << (slot & 31u));
         return 0;
     }
@@ -1853,9 +1855,16 @@ static int pack_delete_slot(uint32_t track, uint32_t slot)
     {
         uint8_t bank = (uint8_t)(PACK_LXR_BANK_FIRST + slot - PACK_LXR_FIRST);
         if (!pack_read_bank(pack_id, bank, &size)) return 1;
+        memset(sd_rec, 0xFF, sizeof(sd_rec));
         for (row = 0u; row < 7u; row++)
-            memset(pack_bank + row * PACK_PATCH_STRIDE + PACK_PAD_OFFSET, 0xFFu, PACK_PAD_SIZE);
-        if (!pack_write_bank(pack_id, bank, size)) return 3;
+            memcpy(sd_rec + row * PACK_PAD_SIZE,
+                   pack_bank + row * PACK_PATCH_STRIDE + PACK_PAD_OFFSET,
+                   PACK_PAD_SIZE);
+        if (rec_valid(sd_rec, 'L', 'X', 1192u) && sd_rec[8] == (uint8_t)slot) {
+            for (row = 0u; row < 7u; row++)
+                memset(pack_bank + row * PACK_PATCH_STRIDE + PACK_PAD_OFFSET, 0xFFu, PACK_PAD_SIZE);
+            if (!pack_write_bank(pack_id, bank, size)) return 3;
+        }
         pack_mask_l[slot >> 5] &= ~(1u << (slot & 31u));
         return 0;
     }
@@ -2385,9 +2394,7 @@ uint32_t de_sd_preset_op(uint32_t op, uint32_t track, uint32_t slot)
             if (post_storage_op(track == 0u ? 2u : 4u, slot) == 0u) {
                 if (track == 0u) {
                     warps_set_state(sd_rec + 8u);
-#ifndef HOST_TEST
-                    *((volatile uint8_t *)0x20046014u) = (uint8_t)slot;
-#endif
+                    warps_set_preset_idx((uint8_t)slot);
                     warps_dirty = 1u;
                 } else {
                     lxr_deserialize_full_kit(sd_rec + 8u, (uint8_t)slot);
@@ -2421,9 +2428,11 @@ uint32_t de_sd_preset_op(uint32_t op, uint32_t track, uint32_t slot)
         {
             uint32_t failed = 0u;
             uint32_t posted = 0u;
+            uint32_t pack_hit = 0u;
             uint32_t *pm = (track == 0u) ? pack_mask_w : pack_mask_l;
             uint32_t *m = (track == 0u) ? sd_mask_w : sd_mask_l;
             if (pack_slot_present(pm, slot)) {
+                pack_hit = 1u;
                 if (pack_delete_slot(track, slot) != 0u) failed = 1u;
             } else {
                 pm[slot >> 5] &= ~(1u << (slot & 31u));
@@ -2438,7 +2447,7 @@ uint32_t de_sd_preset_op(uint32_t op, uint32_t track, uint32_t slot)
             }
             if (posted)
                 m[slot >> 5] &= ~(1u << (slot & 31u));
-            if (posted || failed) telem_force = 1u;
+            if (pack_hit || posted || failed) telem_force = 1u;
             return failed ? 1u : 0u;
         }
     }

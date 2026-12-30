@@ -5122,6 +5122,124 @@ def test_v52188_audit_fixes(labels: dict[str, int]):
           f"lxr_deserialize_full_kit chokes all 6 slots & clears bank_mod_touched (chokes={chokes}, bmt={bmt:#x})")
 
 
+def test_v52189_audit_fixes(labels: dict[str, int]):
+    """v5.2.189: lxr_load_kit_a choke+clear, pack_delete_slot overlap validation + pack-only telem_force, Warps sidecar preset sync."""
+    import subprocess
+    print("32. v5.2.189 Audit Fixes (LXR kit-A choke, pack delete safety & telem_force, Warps sidecar preset sync):")
+
+    sym_out = subprocess.check_output(
+        ["arm-none-eabi-nm", str(ROOT / "port/build/dual_engine.elf")], text=True
+    )
+    syms = {}
+    for line in sym_out.splitlines():
+        parts = line.split()
+        if len(parts) == 3:
+            syms[parts[2]] = int(parts[0], 16)
+
+    def crc16_ccitt(data: bytes) -> int:
+        crc = 0xFFFF
+        for b in data:
+            crc ^= b << 8
+            for _ in range(8):
+                crc = ((crc << 1) ^ 0x1021) & 0xFFFF if (crc & 0x8000) else (crc << 1) & 0xFFFF
+        return crc
+
+    mu = make_mu()
+    pack_files = attach_pack_api(mu, current_pack=1)
+    STORAGE_WORKER_PTR = 0x20006794
+    WORKER_POST = 0x08022A46
+    mu.mem_write(STORAGE_WORKER_PTR, (0x20044000).to_bytes(4, "little"))
+    mu.mem_write(WORKER_POST, b"\x70\x47\x00\xbf")
+    posts: list[tuple[int, int]] = []
+    sidecar_wp51: bytes | None = None
+
+    def _wp_hook(uc: Uc, addr: int, size: int, user_data):
+        req_ptr = uc.reg_read(UC_ARM_REG_R1)
+        _, subcmd, arg1 = struct.unpack("<III", uc.mem_read(req_ptr, 12))
+        posts.append((subcmd, arg1))
+        if subcmd == 2 and sidecar_wp51 is not None:
+            uc.mem_write(syms["sd_rec"], sidecar_wp51)
+        uc.reg_write(UC_ARM_REG_R0, 0)
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR) | 1)
+
+    mu.hook_add(UC_HOOK_CODE, _wp_hook, begin=WORKER_POST, end=WORKER_POST)
+    run(mu, labels["ensure_init"], SENTINEL, {UC_ARM_REG_LR: SENTINEL | 1})
+
+    # 32a: Switching factory kit via DE_KNOB Page -2 K1 (delta=+4 for divider=4) chokes all 6 slots & clears bank_mod_touched
+    run(mu, dual_drum.DE_NOTE, SENTINEL, {
+        UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 36, UC_ARM_REG_R2: 120, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    mu.mem_write(syms["bank_mod_touched"], (0x5678).to_bytes(4, "little"))
+    mu.mem_write(syms["slot_choke"], bytes(6))
+    mu.mem_write(S - 8, (4).to_bytes(4, "little") + (0).to_bytes(4, "little"))
+    run(mu, dual_drum.DE_KNOB, SENTINEL, {
+        UC_ARM_REG_R0: 1, UC_ARM_REG_R1: (-2) & 0xFFFFFFFF, UC_ARM_REG_R2: 0, UC_ARM_REG_R3: 0,
+        UC_ARM_REG_SP: S - 8, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    chokes = list(mu.mem_read(syms["slot_choke"], 6))
+    bmt = rword(mu, syms["bank_mod_touched"])
+    check(chokes == [1, 1, 1, 1, 1, 1] and bmt == 0,
+          f"lxr_load_kit_a (Page -2 K1) chokes all 6 slots & clears bank_mod_touched (chokes={chokes}, bmt={bmt:#x})")
+
+    # 32b-i: Save LXR slot 85 in bank 4, set stale pack_mask_w bit for slot 128, delete Warps 128 -> keeps LX51!
+    run(mu, dual_drum.DE_SD_OP, SENTINEL, {
+        UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 1, UC_ARM_REG_R2: 85, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(bytes(pack_files[(1, 4)][340:344]) == b"LX51", "setup: LXR slot 85 saved LX51 in bank 4 row 0")
+    pmw_addr = syms["pack_mask_w"] + (128 >> 5) * 4
+    mu.mem_write(pmw_addr, (rword(mu, pmw_addr) | (1 << (128 & 31))).to_bytes(4, "little"))
+    mu.mem_write(syms["sd_scanned"], bytes([1]))
+    run(mu, dual_drum.DE_SD_OP, SENTINEL, {
+        UC_ARM_REG_R0: 4, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 128, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    pmw_cleared = (rword(mu, pmw_addr) & (1 << (128 & 31))) == 0
+    check(mu.reg_read(UC_ARM_REG_R0) == 0 and bytes(pack_files[(1, 4)][340:344]) == b"LX51" and pmw_cleared,
+          f"pack_delete_slot(Warps 128) spares LX51 in bank 4 & clears stale mask (rc={mu.reg_read(UC_ARM_REG_R0)}, cleared={pmw_cleared})")
+
+    # 32b-ii: Save Warps slot 136 in bank 5, set stale pack_mask_l bit for slot 86, delete LXR 86 -> keeps WP51!
+    run(mu, dual_drum.DE_SD_OP, SENTINEL, {
+        UC_ARM_REG_R0: 1, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 136, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    check(bytes(pack_files[(1, 5)][340:344]) == b"WP51", "setup: Warps slot 136 saved WP51 in bank 5 row 0")
+    pml_addr = syms["pack_mask_l"] + (86 >> 5) * 4
+    mu.mem_write(pml_addr, (rword(mu, pml_addr) | (1 << (86 & 31))).to_bytes(4, "little"))
+    run(mu, dual_drum.DE_SD_OP, SENTINEL, {
+        UC_ARM_REG_R0: 4, UC_ARM_REG_R1: 1, UC_ARM_REG_R2: 86, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    pml_cleared = (rword(mu, pml_addr) & (1 << (86 & 31))) == 0
+    check(mu.reg_read(UC_ARM_REG_R0) == 0 and bytes(pack_files[(1, 5)][340:344]) == b"WP51" and pml_cleared,
+          f"pack_delete_slot(LXR 86) spares WP51 in bank 5 & clears stale mask (rc={mu.reg_read(UC_ARM_REG_R0)}, cleared={pml_cleared})")
+
+    # 32b-iii: Pack-only delete of real Warps slot 136 (sd_scanned=1, sd_mask_w=0) wipes WP51 & sets telem_force=1
+    mu.mem_write(syms["sd_mask_w"], bytes(20))
+    mu.mem_write(syms["sd_scanned"], bytes([1]))
+    mu.mem_write(syms["telem_force"], bytes([0]))
+    run(mu, dual_drum.DE_SD_OP, SENTINEL, {
+        UC_ARM_REG_R0: 4, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 136, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    tf = rbyte(mu, syms["telem_force"])
+    wiped = bytes(pack_files[(1, 5)][340:344]) == b"\xFF\xFF\xFF\xFF"
+    check(mu.reg_read(UC_ARM_REG_R0) == 0 and wiped and tf == 1,
+          f"pack-only delete of Warps 136 wipes record & sets telem_force=1 (rc={mu.reg_read(UC_ARM_REG_R0)}, wiped={wiped}, tf={tf})")
+
+    # 32c: Warps SD sidecar load with sd_rec[8]=99 into slot 129 syncs both warps_get_preset_idx() and 0x20046014
+    payload = bytearray(52)
+    payload[0] = 99
+    crc = crc16_ccitt(bytes(payload))
+    sidecar_wp51 = b"WP51" + struct.pack("<HH", 52, crc) + bytes(payload) + b"\xFF" * 4
+    sdw_addr = syms["sd_mask_w"] + (129 >> 5) * 4
+    mu.mem_write(sdw_addr, (rword(mu, sdw_addr) | (1 << (129 & 31))).to_bytes(4, "little"))
+    posts.clear()
+    run(mu, dual_drum.DE_SD_OP, SENTINEL, {
+        UC_ARM_REG_R0: 2, UC_ARM_REG_R1: 0, UC_ARM_REG_R2: 129, UC_ARM_REG_LR: SENTINEL | 1,
+    })
+    rc_load = mu.reg_read(UC_ARM_REG_R0)
+    cur_idx = rbyte(mu, syms["cur_preset"])
+    reg_idx = rbyte(mu, 0x20046014)
+    check(rc_load == 0 and cur_idx == 129 and reg_idx == 129 and posts == [(2, 129)],
+          f"Warps sidecar load syncs cur_preset & S1_PRESET_REG to 129 (rc={rc_load}, cur={cur_idx}, reg={reg_idx}, posts={posts})")
+
+
 if __name__ == "__main__":
     import json
     man_patches = json.loads((ROOT / "build/dual_drum/manifest.json").read_text())["report"]["arm_patches"]
@@ -5158,6 +5276,7 @@ if __name__ == "__main__":
     test_v52182_audit_fixes(labels)
     test_v52184_audit_fixes(labels)
     test_v52188_audit_fixes(labels)
+    test_v52189_audit_fixes(labels)
     print(f"\n{'[+] ALL UNICORN EXEC & NATIVE DSP56300 AUDIO TESTS PASSED' if FAIL == 0 else f'[-] {FAIL} FAILURES'} "
           f"({PASS} ok)\n")
     sys.exit(1 if FAIL else 0)

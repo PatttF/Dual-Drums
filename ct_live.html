@@ -227,7 +227,7 @@
   <header class="topbar">
     <div class="brand">
       <span id="connDot" class="dot"></span>
-      <h1>CT Live Monitor <span style="color:var(--muted);font-weight:500">v5.2.188</span></h1>
+      <h1>CT Live Monitor <span style="color:var(--muted);font-weight:500">v5.2.189</span></h1>
       <span id="connTxt" style="font-size:12px;color:var(--dim)">Disconnected</span>
     </div>
     <div class="conn-row">
@@ -310,7 +310,7 @@
   </section>
 
   <footer>
-    Novation Circuit Tracks v5.2.188 USB-MIDI Live Telemetry ·
+    Novation Circuit Tracks v5.2.189 USB-MIDI Live Telemetry ·
     <a href="index.html">Home</a> ·
     <a href="manual.html">Mod Manual</a> ·
     <a href="ct_uploader.html">Firmware Patcher</a> ·
@@ -754,13 +754,28 @@ function attachKnobDrag(card, k) {
       }
       return;
     }
+    let fullRender = false;
     if (trk === 0 && sh) st.shRaw[k] = nv;
     else {
       st.raw[k] = nv;
-      if (trk === 0 && !st.stockS1 && pg === 0 && k === 1) st.s1Algo = nv & 15;
+      if (trk === 0 && !st.stockS1) {
+        if (pg === 0 && k === 1) {
+          st.s1Algo = nv & 15;
+          fullRender = true;
+        } else if (pg === -1 && k === 0) {
+          st.extSrc = nv % EXT_SRCS.length;
+          fullRender = true;
+        } else if (pg === -1 && k === 1) {
+          st.extMode = (st.extMode & 2) | (nv & 1);
+          fullRender = true;
+        } else if (pg === -1 && k === 2) {
+          st.extMode = (st.extMode & 1) | ((nv & 1) << 1);
+          fullRender = true;
+        }
+      }
     }
     st.txStamp[k] = now;
-    if (trk === 0 && !st.stockS1 && pg === 0 && k === 1) render();
+    if (fullRender) render();
     else renderKnob(k);
     if (now - lastSent > 28) {
       lastSent = now;
@@ -929,7 +944,7 @@ function render() {
     el("sdBadge").className = "badge badge-cyan";
     extPill.style.display = "inline-block";
     extPill.textContent = `Macros 1–8 · Ch ${st.s1Ch + 1} CC 80–87`;
-    pr.innerHTML = `<span class="badge badge-cyan">Stock Synth 1 (S978A detected) · Macros 1–8 · Bidirectional Ch ${st.s1Ch + 1} CC 80–87</span>`;
+    pr.innerHTML = `<span class="badge badge-cyan">Stock Synth 1 (S0C24 detected) · Macros 1–8 · Bidirectional Ch ${st.s1Ch + 1} CC 80–87</span>`;
   } else {
     hitBtn.style.display = "none";
     el("chassisLegend").textContent = "Top Row: K2 · K4 · K6 · K8   |   Bottom Row: K1 · K3 · K5 · K7";
@@ -1170,8 +1185,6 @@ function onMidiMsg(ev) {
   st.s2Vc = d[9] & 15;
   st.s1Pre = (d[10] & 127) | (((d[15] >> 1) & 1) << 7);
   st.s2Pre = (d[11] & 127) | (((d[15] >> 2) & 1) << 7);
-  st.extSrc = d[12] & 15;
-  st.extMode = d[13] & 3;
   st.hwShift = d[14] & 1;
   st.psaveArm = d[15] & 1;
   st.flags = d[16] & 127;
@@ -1201,6 +1214,16 @@ function onMidiMsg(ev) {
   }
   if (!st.stockS1 && !(st.qTrk === 0 && st.s1Pg === 0 && now - st.txStamp[1] <= 180)) {
     st.s1Algo = (d[13] >> 2) & 15;
+  }
+  const onS1Ext = !st.stockS1 && st.qTrk === 0 && st.s1Pg === -1;
+  if (!(onS1Ext && now - st.txStamp[0] <= 180)) {
+    st.extSrc = d[12] & 15;
+  }
+  {
+    const rxMode = d[13] & 3;
+    const roleBit = (onS1Ext && now - st.txStamp[1] <= 180) ? (st.extMode & 1) : (rxMode & 1);
+    const gateBit = (onS1Ext && now - st.txStamp[2] <= 180) ? (st.extMode & 2) : (rxMode & 2);
+    st.extMode = roleBit | gateBit;
   }
   if (st.qTrk >= 4 && st.qTrk <= 7) {
     const di = st.qTrk - 4;

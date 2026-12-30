@@ -1166,15 +1166,27 @@ static void unpack_16pad_kit(uint32_t f, uint8_t *dst0, uint8_t *dst1, uint8_t *
     }
 }
 
+static void lxr_reset_voices_for_kit(void)
+{
+    uint32_t i;
+    for (i = 0u; i < NVOICE; i++) slot_choke[i] = 1u;
+    for (i = 0u; i < NPAD; i++) {
+        pad_vc[i].aeg.state = EG_STOPPED;
+        pad_vc[i].aeg.value = 0;
+        pad_vc[i].aeg.hold = 0;
+        pad_vc[i].choking = 0u;
+        pad_vc[i].lfo.rnd = 32768;
+        pad_vc[i].lfo.phase = 0x40000000u;
+    }
+    memset(bank_mod_touched, 0, sizeof(bank_mod_touched));
+}
+
 static void lxr_load_kit_a(uint32_t f)
 {
-    uint32_t p;
+    lxr_reset_voices_for_kit();
     unpack_16pad_kit(f, bank_par[0], bank_par[1], bank_par[2], 1);
-    for (p = 0u; p < NPAD; p++) {
-        pad_vc[p].lfo.rnd = 32768;
-        pad_vc[p].lfo.phase = 0x40000000u;
-    }
     snd_refresh_all();
+    lxr_slot_dirty = 0x3Fu;
 }
 
 static void lxr_load_kit_b(uint32_t f)
@@ -1247,8 +1259,8 @@ void lxr_init(void)
         pad_decim[p] = 65536u;
     }
 
-    kit_a = 0u;   /* Badonka */
-    kit_b = 1u;   /* Shortcir */
+    kit_a = 0u;
+    kit_b = 1u;
     lxr_cur_slot = 0u;
     morph_amt = 0u;
     lxr_nrpn_msb = 0u;
@@ -2184,20 +2196,13 @@ uint32_t lxr_serialize_project(uint8_t *dst, uint32_t max_len, uint8_t *scratch)
 
 void lxr_deserialize_project(const uint8_t *src, uint32_t len)
 {
-    uint32_t i, pos;
+    uint32_t pos;
     if (len < 4u) {
         lxr_load_kit(0u);
         lxr_cur_slot = 0u;
         return;
     }
-    for (i = 0u; i < NVOICE; i++) slot_choke[i] = 1u;
-    for (i = 0u; i < NPAD; i++) {
-        pad_vc[i].aeg.state = EG_STOPPED;
-        pad_vc[i].aeg.value = 0;
-        pad_vc[i].aeg.hold = 0;
-        pad_vc[i].choking = 0u;
-    }
-    memset(bank_mod_touched, 0, sizeof(bank_mod_touched));
+    lxr_reset_voices_for_kit();
 
     lxr_cur_slot = (uint8_t)(src[0] & 0x7Fu);
     kit_a = (src[1] < FACTORY_NKITS) ? src[1] : 0u;
@@ -2205,10 +2210,6 @@ void lxr_deserialize_project(const uint8_t *src, uint32_t len)
     morph_amt = src[3];
 
     unpack_16pad_kit(kit_a, bank_par[0], bank_par[1], bank_par[2], 1);
-    for (i = 0u; i < NPAD; i++) {
-        pad_vc[i].lfo.rnd = 32768;
-        pad_vc[i].lfo.phase = 0x40000000u;
-    }
     unpack_16pad_kit(kit_b, bank_morph[0], bank_morph[1], bank_morph[2], 0);
 
     if (src[0] & 0x80u) {
@@ -2250,17 +2251,7 @@ uint32_t lxr_serialize_full_kit(uint8_t *dst)
 
 void lxr_deserialize_full_kit(const uint8_t *src, uint8_t slot)
 {
-    uint32_t i;
-    for (i = 0u; i < NVOICE; i++) slot_choke[i] = 1u;
-    for (i = 0u; i < NPAD; i++) {
-        pad_vc[i].aeg.state = EG_STOPPED;
-        pad_vc[i].aeg.value = 0;
-        pad_vc[i].aeg.hold = 0;
-        pad_vc[i].choking = 0u;
-        pad_vc[i].lfo.rnd = 32768;
-        pad_vc[i].lfo.phase = 0x40000000u;
-    }
-    memset(bank_mod_touched, 0, sizeof(bank_mod_touched));
+    lxr_reset_voices_for_kit();
 
     lxr_cur_slot = (slot < 160u) ? slot : 0u;
     kit_a = (src[1] < FACTORY_NKITS) ? src[1] : 0u;
